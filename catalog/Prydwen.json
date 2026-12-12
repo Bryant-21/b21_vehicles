@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles.esp|000970": {
+      "editor_id": "B21_Veh_Prydwen",
+      "build_class": "flagship",
+      "dock_build": { "Fallout4.esm|00000F": 20000, "Fallout4.esm|075FE4": 10 },
+      "trunk": 500,
+      "paints": [ { "name": "Standard", "swap": "B21_Vehicles.esp|000971" }, { "name": "Enclave", "swap": "B21_Vehicles.esp|000972", "vehicle_name": "America" },
+                  { "name": "Minutemen", "swap": "B21_Vehicles.esp|000973", "vehicle_name": "Liberty" },
+                  { "name": "Brotherhood", "swap": "B21_Vehicles.esp|000974", "vehicle_name": "Clarent" },
+                  { "name": "Air Force", "swap": "B21_Vehicles.esp|000975", "vehicle_name": "Commonwealth" },
+                  { "name": "Army Olive", "swap": "B21_Vehicles.esp|000976", "vehicle_name": "Eisenhower" },
+                  { "name": "B21", "swap": "B21_Vehicles.esp|000977", "vehicle_name": "Bryant" } ],
+      "health": 30000, "explosion": "Fallout4.esm|023D3B", "wreck": "B21_Vehicles.esp|000BF0", "fuel_rate": 4.0,
+      "repair": { "steel": 300, "rubber": 20, "oil": 30, "gears": 40, "screws": 60, "circuitry": 40 },
+      "hide_driver": true,
+      "first_person": false,
+      "chase_distance": 10000.0,
+      "sounds": {
+        "motor": { "start_sndr": "Fallout4.esm|18C255", "rtpc": "throttle", "pitch": [0.85, 1.15] },
+        "flight": { "start_sndr": "Fallout4.esm|0A0F4B", "rtpc": "throttle", "pitch": [0.9, 1.1] }
+      },
+      "back": true,
+      "airship": {
+        "cruise_kmh": 50.0, "boost_kmh": 90.0, "accel": 0.8, "climb": 6.0, "sink": 5.0, "vertical": 2.0, "turn_deg_per_s": 5.0, "turn_accel_deg_per_s2": 2.0,
+        "hull_min": [-1445.0, -9076.0, -728.0], "hull_max": [1445.0, 4776.0, 2674.0],
+        "exit": [0.0, -200.0, 20.0],
+        "home": { "door": [0.0, 1172.0, 258.0, 0.0], "deck": [0.0, 1120.0, 256.0, 180.0], "arrival": [0.0, -600.0, 0.0, 0.0],
+                  "fore_door": [0.0, 2068.0, 2.0, 180.0], "fore_deck": [2.0, 2116.0, 0.0, 0.0],
+                  "fixtures": [ { "ref": "B21_Vehicles.esp|000A81", "at": [0.0, -1510.0, 256.0, 0.0] },
+                                { "ref": "B21_Vehicles.esp|000A82", "at": [-180.0, -2005.0, 256.0, 270.0] },
+                                { "ref": "B21_Vehicles.esp|000A83", "at": [-240.0, -1770.0, 256.0, 270.0] },
+                                { "ref": "B21_Vehicles.esp|000A84", "at": [234.0, -2010.0, 256.0, 90.0] },
+                                { "ref": "B21_Vehicles.esp|000A85", "at": [210.0, -1710.0, 256.0, 0.0] },
+                                { "ref": "B21_Vehicles.esp|000A86", "at": [210.0, -1710.0, 256.0, 0.0], "loose": true } ] },
+        "docks": [ { "at": [960.0, -876.0, -64.0, 90.0], "exit": [1000.0, -620.0, -54.0], "arm": [
+                     { "node": "DockArm01", "deg": -11.5 }, { "node": "DockArm02", "deg": 42.5 }, { "node": "DockArm03", "deg": 63.6 },
+                     { "node": "DockArm04", "deg": -80.9 }, { "node": "DockArm05", "deg": -8.9 } ] },
+                   { "at": [960.0, -108.0, -64.0, 90.0], "exit": [1000.0, -380.0, -54.0], "arm": [
+                     { "node": "DockArm01B", "deg": -11.5 }, { "node": "DockArm02B", "deg": 42.5 }, { "node": "DockArm03B", "deg": 63.6 },
+                     { "node": "DockArm04B", "deg": -80.9 }, { "node": "DockArm05B", "deg": -8.9 } ] },
+                   { "at": [-960.0, -876.0, -64.0, 270.0], "exit": [-1000.0, -620.0, -54.0], "arm": [
+                     { "node": "DockArm01C", "deg": -11.5 }, { "node": "DockArm02C", "deg": 42.5 }, { "node": "DockArm03C", "deg": 63.6 },
+                     { "node": "DockArm04C", "deg": -80.9 }, { "node": "DockArm05C", "deg": -8.9 } ] },
+                   { "at": [-960.0, -108.0, -64.0, 270.0], "exit": [-1000.0, -380.0, -54.0], "arm": [
+                     { "node": "DockArm01D", "deg": -11.5 }, { "node": "DockArm02D", "deg": 42.5 }, { "node": "DockArm03D", "deg": 63.6 },
+                     { "node": "DockArm04D", "deg": -80.9 }, { "node": "DockArm05D", "deg": -8.9 } ] } ],
+        "spotlights": ["Spotlight_Swivel", "Spotlight_Swivel001", "Spotlight_Swivel002", "Spotlight_Swivel003"],
+        "jets": { "ahead_deg": 75.0, "nodes": [ { "node": "JetFR", "axis": [1.0, 0.0, 0.0] }, { "node": "JetFL", "axis": [1.0, 0.0, 0.0] },
+                                                { "node": "JetAR", "axis": [1.0, 0.0, 0.0] }, { "node": "JetAL", "axis": [1.0, 0.0, 0.0] } ] },
+        "props": { "rpm": 72, "nodes": [ { "node": "BigProp01", "axis": [0.0, 1.0, 0.0] }, { "node": "BigProp002", "axis": [0.0, 1.0, 0.0] },
+                                         { "node": "BigProp003", "axis": [0.0, 1.0, 0.0] }, { "node": "BigProp004", "axis": [0.0, 1.0, 0.0] } ] }
+      }
+    }
+  }
+}

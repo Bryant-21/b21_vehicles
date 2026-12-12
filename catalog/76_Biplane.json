@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles76.esp|000877": {
+      "editor_id": "B21_Veh76_Biplane",
+      "build_class": "light_aircraft",
+      "paints": [{ "name": "Blue" }, { "name": "Red", "swap": "SeventySix.esm|12C3D1" }, { "name": "Yellow", "swap": "SeventySix.esm|12C3D2" }, { "name": "Green", "swap": "SeventySix.esm|12C3D3" }],
+      "health": 700, "armor": 0.4, "explosion": "Fallout4.esm|248435", "fuel_rate": 1.2, "fuel_type": "coolant",
+      "dock_build": { "Fallout4.esm|00000F": 1500 },
+      "dock": { "mark": [0.0, 210.0, -155.0], "level": true, "splay_deg": 10.0 },
+      "wreck": "B21_Vehicles76.esp|000A01", "repair": { "steel": 12, "rubber": 3, "oil": 3, "gears": 4, "screws": 8, "circuitry": 2 },
+      "first_person": false,
+      "hide_driver": false,
+      "chase_distance": 1100.0,
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.043, 1.386, 0.963] }, { "marker": "PassengerSeat", "offset": [-0.06, 0.161, 0.774] } ],
+      "plane": {
+        "flaps": {
+          "seconds": 1.5,
+          "parts": [
+            { "node": "FlapL", "axis": [0.9913, 0.0, -0.1314], "deg": 25.0 },
+            { "node": "FlapR", "axis": [0.9993, 0.0, -0.0385], "deg": 25.0 }
+          ]
+        },
+        "ailerons": {
+          "seconds": 0.4,
+          "parts": [
+            { "node": "FlapL", "axis": [0.9913, 0.0, -0.1314], "deg": 15.0 },
+            { "node": "FlapR", "axis": [0.9993, 0.0, -0.0385], "deg": -15.0 }
+          ]
+        },
+        "elevators": {
+          "seconds": 0.4,
+          "parts": [
+            { "node": "ElevatorL", "axis": [0.996, 0.0, -0.0889], "deg": -22.0 },
+            { "node": "ElevatorR", "axis": [0.9965, 0.0, -0.0833], "deg": -22.0 }
+          ]
+        },
+        "rudders": {
+          "seconds": 0.4,
+          "parts": [
+            { "node": "Rudder", "axis": [0.0925, -0.1336, 0.9867], "deg": 22.0 }
+          ]
+        },
+        "trim": { "pitch_deg": 8.8, "roll_deg": 5.0 },
+        "propeller": { "node": "B21Veh_Propeller", "axis": [0.014, 0.988, 0.153], "rpm": 700 }
+      },
+      "rider": {
+        "steering": { "node": "Steering", "axis": [0.014, 0.988, 0.153], "turn_deg": 15.0,
+                      "left_hand": [3.79, 86.93, 44.03], "right_hand": [4.53, 87.3, 52.99],
+                      "left_grip": [-0.082, -0.041, -0.996], "right_grip": [-0.082, -0.041, -0.996], "grip_radius": 1.2 },
+        "lean_deg_per_g": 5.0
+      },
+      "sounds": {
+        "engine_start": { "start_sndr": "B21_Vehicles.esp|000845" },
+        "motor": { "start_sndr": "B21_Vehicles.esp|000846", "stop_sndr": "B21_Vehicles.esp|000849", "rtpc": "throttle", "pitch": [1.0, 1.3], "throttle_db": [0.0, 24.0] },
+        "flight": { "start_sndr": "B21_Vehicles.esp|000848", "rtpc": "throttle", "pitch": [0.85, 1.1], "throttle_db": [20.0, 0.0] }
+      },
+      "wheels": [
+        { "node": "WheelL", "axle": 0, "handbrake": true },
+        { "node": "WheelR", "axle": 0, "handbrake": true },
+        { "node": "WheelT", "axle": 1, "counter_steers": true, "radius": 0.16, "width": 0.128 }
+      ],
+      "physics": {
+        "chassis": { "mass": 900.0, "unit_inertia_yaw": 6.0, "unit_inertia_roll": 5.0, "unit_inertia_pitch": 6.0 },
+        "driver_input": { "steer_seconds": 0.4, "auto_reverse": false },
+        "steering": { "max_steering_angle_deg": 40.0, "max_speed_full_steering_angle_kmh": 30.0 },
+        "engine": { "resistance_factor_at_min_rpm": 0.0, "resistance_factor_at_opt_rpm": 0.0, "resistance_factor_at_max_rpm": 0.0 },
+        "transmission": { "gear_ratios": [1.0], "top_speed_kmh": 200.0 },
+        "wheel": { "radius": 0.424, "width": 0.2, "mass": 15.0, "friction": 1.2 },
+        "suspension": { "suspension_length": 0.3, "suspension_sag": 0.08, "suspension_strength": 40.0,
+                        "damping_compression": 3.0, "damping_relaxation": 2.0 },
+        "aerodynamics": { "drag_coefficient": 0.0, "lift_coefficient": 0.0, "extra_gravity": [0.0, 0.0, 0.0] },
+        "velocity_damper": { "normal_spin_damping": 0.0, "collision_threshold": 100.0 }
+      }
+    }
+  }
+}

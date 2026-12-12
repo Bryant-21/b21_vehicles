@@ -1,0 +1,31 @@
+#pragma once
+
+#include "fusionframework/CoSave.h"
+
+#include <cstdint>
+#include <vector>
+
+namespace RE {
+class PlayerCharacter;
+class TESObjectREFR;
+}
+
+// The player's vehicles (rules: RepairRules.h Owners): theirs from the first drive, kept in the co-save, marked with
+// their name on Fusion HUD's compass (FUSIONHUD_Provider::compassMarkers) while within repair::kCompassRange and on
+// FusionMap wherever they are (its marker message; repair::MapStale).
+namespace vehicles::owned {
+// Plugin load, for fusionframework::cosave::Add.
+fusionframework::cosave::Handler CoSave();
+// kGameDataReady: the compass provider (nothing without Fusion HUD).
+void Register();
+// Main thread, getting in: the first drive makes the vehicle the player's.
+void Drive(const RE::TESObjectREFR& vehicle);
+bool Owns(const RE::TESObjectREFR& vehicle);
+// Main thread: no longer the player's (Scrap vehicle): off the list, its map marker cleared, the compass refreshed.
+void Forget(RE::TESObjectREFR& vehicle);
+// The player's vehicles, by FormID (ascending).
+std::vector<std::uint32_t> Ids();
+// Main thread, every frame: the compass points, refreshed a few times a second, and the map markers every
+// two seconds. `driving`: the vehicle the player sits in, which has no compass point.
+void Update(RE::PlayerCharacter& player, const RE::TESObjectREFR* driving, float delta);
+}

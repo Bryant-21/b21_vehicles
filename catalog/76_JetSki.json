@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles76.esp|000878": {
+      "editor_id": "B21_Veh76_JetSki",
+      "build_class": "motorboat",
+      "hulks": ["SeventySix.esm|51FD6E", "SeventySix.esm|51FD6F"],
+      "paints": [{ "name": "Weathered" }, { "name": "Clean", "swap": "SeventySix.esm|51FD70" }],
+      "trunk": 20,
+      "health": 400, "armor": 0.3, "explosion": "Fallout4.esm|248435", "fuel_rate": 0.6, "fuel_type": "coolant",
+      "wreck": "B21_Vehicles76.esp|000A09", "repair": { "steel": 6, "rubber": 2, "oil": 2, "gears": 2, "screws": 4, "circuitry": 1 },
+      "first_person_eye": [0.0, -25.0, -11.0], "first_person_pitch": 4,
+      "chase_distance": 400.0,
+      "boat": { "draft": 30.0, "half_beam": 38.0, "half_length": 115.0, "propeller": [0.0, -109.6, -3.1],
+                "thrust": 4.5, "top_speed_kmh": 80.0, "turn_deg_per_s": 60.0, "trim_deg": 6.0 },
+      "seats": [ { "marker": "DriverSeat", "offset": [0.0, -0.123, 0.326] }, { "offset": [0, -0.58, 0.412] } ],
+      "wheels": [
+        { "node": "BoatWheelFL", "axle": 0, "steers": true },
+        { "node": "BoatWheelFR", "axle": 0, "steers": true },
+        { "node": "BoatWheelRL", "axle": 1 },
+        { "node": "BoatWheelRR", "axle": 1 }
+      ],
+      "rider": {
+        "steering": { "node": "Steering", "axis": [0.0, 0.712, -0.702], "turn_deg": 25.0,
+                      "left_hand": [-20.16, -10.7, 10.54], "right_hand": [20.16, -10.7, 10.54],
+                      "left_grip": [-0.989, -0.148, 0.0], "right_grip": [0.989, -0.148, 0.0], "grip_radius": 1.6 },
+        "lean_deg_per_g": -10.0
+      },
+      "sounds": {
+        "water_idle": { "start_sndr": "B21_Vehicles.esp|000C60", "rtpc": "speed", "throttle_db": [-40, 40] },
+        "water": { "start_sndr": "B21_Vehicles.esp|000C61", "rtpc": "speed", "pitch": [0.8, 1.2], "throttle_db": [40, -40] }, "horn": { "start_sndr": "B21_Vehicles.esp|000831" },
+        "motor": { "start_sndr": "Fallout4.esm|1D64DA", "rtpc": "rpm" }
+      },
+      "physics": {
+        "chassis": { "mass": 300.0, "unit_inertia_yaw": 1.18, "unit_inertia_roll": 0.21, "unit_inertia_pitch": 1.09 },
+        "driver_input": { "steer_seconds": 0.3 },
+        "transmission": { "gear_ratios": [1.0] },
+        "wheel": { "radius": 0.3, "width": 0.2, "mass": 5.0 },
+        "suspension": { "suspension_length": 0.2 },
+        "aerodynamics": { "drag_coefficient": 0.0, "lift_coefficient": 0.0, "extra_gravity": [0.0, 0.0, 0.0] },
+        "velocity_damper": { "normal_spin_damping": 0.0, "collision_threshold": 100.0 }
+      }
+    }
+  }
+}

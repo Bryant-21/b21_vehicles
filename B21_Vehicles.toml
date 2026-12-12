@@ -1,0 +1,87 @@
+# Fusion Vehicles: drivable vehicles for Fallout 4.
+# Changes to this file take effect the next time Fallout 4 starts.
+
+[General]
+# trace|debug|info|warn|error|off
+sLogLevel = "info"
+
+[Vehicles]
+# Your companions ride along in a vehicle's seats, or in its back.
+bPassengers = true
+# Vehicles have health: gunfire, explosions and hard crashes wear it down, and at 0 they blow up.
+bHealth = true
+# How much damage every vehicle stands, 0.25 to 10: at 2 hits and crashes hurt it half as much, at 0.5 twice as much.
+# A vehicle on fire burns as fast either way.
+fDurability = 1.0
+# With bHealth on, a vehicle takes the damage meant for you and your passenger: all of it in a closed cab, part of it
+# on an open seat (a motorcycle, a jet ski; the catalog's `armor`). Crash and fall damage only spares you: the vehicle
+# already took its own crash damage.
+bAbsorbDamage = true
+# Vehicles run on fuel from your inventory: most fill a tank of 10 Coolant (collected from coolant pumps, once a game
+# day each), the motorcycles, tractors and forklift 10 Oil, and the tank, APC, vertibirds and jets take a fusion core
+# (your most charged; one that runs dry is swapped for your next). Without fuel the engine is dead.
+bFuel = true
+# How fast every vehicle burns its fuel, 0.1 to 5: 0.5 makes it last twice as long, 2 half as long.
+fFuelUse = 1.0
+# Vehicle guns load their rounds from your inventory (the APC's 5.56 and cannonballs, the tank's cannonballs): each
+# reload takes what its magazine has room for, and a partly loaded magazine stays in the vehicle. Off: unlimited.
+bAmmo = true
+# Ground vehicles resist rolling over: the chassis is turned back toward upright, gently on all its wheels and harder
+# as it tips or its wheels leave the ground, and levelled in the air so jumps land on the wheels. Each vehicle's
+# strength is its catalog's `reorient`. Boats, hover cars and aircraft have their own handling.
+bRollAssist = true
+# Wheels feel the ground with one ray down from each hub (Starfield's REV-8 drives this way): rock faces and kerb
+# edges never push a tyre back, and the wheel only rises once the hub is over them. Off sweeps the whole tyre down
+# its suspension instead, which rides up a kerb with its front. A vehicle's catalog "wheel_collide" overrides it.
+# Takes effect the next time you get in.
+bRayCastWheels = true
+# Skidding wheels leave tyre marks: dark on roads and concrete, ruts on dirt and grass, none in water. They stay for
+# about a minute and a half, then fade.
+bTyreMarks = true
+# How loud a honk is to enemies, as a gunshot or an explosion is: off|quiet|normal|loud|very_loud. Hostiles near
+# enough hear it and come looking: loud is most guns' level, very_loud is heard from further off (the game's own
+# detection distances and sound level settings decide how far).
+sHornAlert = "loud"
+# The gamepad layout: triggers (the default), a racing game's, or standard (left stick up and down drives, RT fires,
+# LT aims, RB the handbrake). Triggers: in ground vehicles, boats, hover cars and planes RT accelerates and LT brakes and then reverses, the
+# stick only steers; in rotorcraft, airships and the USS Constitution RT takes off and climbs and LT descends. Fire
+# moves to RB, aim to LB, the handbrake to Y, survey to D-pad up. Keyboard and mouse are the same in both. Changes at
+# once from the settings page.
+sGamepadLayout = "triggers"
+# How loosely riders sit, 0 to 2: their upper body lags the vehicle's speeding up, braking and turns, leans past and
+# settles back, and bounces over bumps, while the hands stay on the steering and the feet on the pegs. 1 is each
+# vehicle's own (lively on the motorcycle and dirt bike, subtle in cars), 0 holds riders stiff. Third person, and the
+# first-person head with bHeadSway.
+fRiderLooseness = 1.0
+# Running someone over, 0 to 5: 1 is a car taking some health from about 15 km/h and all of it at 70 km/h; the
+# vehicle's mass scales it (a motorcycle half, a bus twice). 0: struck actors are only knocked down.
+fRamDamage = 1.0
+# First person: your head lags, nods and leans a little with the vehicle (pushed back as it speeds up, forward as it
+# brakes, away from a turn), bounces over bumps. fRiderLooseness sets how
+# lively it is. Off: the view rides rigidly with the seat.
+bHeadSway = true
+# The first-person camera: free_cam stays level and the mouse or stick looks around freely. fixed_cam tilts
+# with the vehicle and faces the way you sit; hold aim or fire to look around, and it swings back when you let go.
+# free_look (the default) tilts with the vehicle and looks around freely. Changes at once from the settings page.
+sCamera = "free_look"
+# First person: the camera follows hills and leans but not every small bump. Off: it moves exactly with the vehicle.
+bSmoothCamera = true
+# With bHealth on, a vehicle below this share of its health catches fire (vanilla's fire and its crackle, sized to the
+# vehicle), parked or driven, until it is repaired above it. Under 0.2 it also burns down to a wreck. 0: no fires.
+fCriticalFire = 0.25
+# Burned-out wrecks in the world (a coupe, sedan, pickup, sports car, truck, Vault-Tec van, Mini or Fusion Flea hulk, a
+# crashed vertibird, a tank or an APC) show Salvage, then Restore: it turns the wreck into that working vehicle for two and a half
+# full repairs' scrap, times this (0.1 to 10), plus Fusion Cores for the tank, the APC, the vertibird and the Flea.
+# A wreck built into the game's precombined meshes cannot be hidden: it stays, and the vehicle is set down beside it.
+fRestoreCost = 1.0
+# Off: those precombined wrecks (most of the static ones along the roads) show no prompt: no Salvage,
+# Restore or Loot.
+bPrecombinedWrecks = true
+# Which wrecks in the world can be restored: all, bikes (the motorcycles, dirt bike, bicycles and tricycle) or none.
+sRestoreWrecks = "all"
+# Wrecks in the world can be searched for loot (Salvage, then Loot). Off: no Loot, and a wreck that cannot be restored
+# shows no prompt. What a wreck you already searched holds stays in it.
+bLootWrecks = true
+# Changing a vehicle's paint (Customize) takes 2 adhesive and 2 oil, junk counting for what it scraps into: once a
+# visit to the menu, on the first step away from the paint it had. God mode repaints free. Off: repainting is free.
+bPaintCost = true

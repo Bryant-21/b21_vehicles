@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_VehiclesNV.esp|000922": {
+      "editor_id": "B21_VehNV_Bomber",
+      "build_class": "bomber",
+      "trunk": 200,
+      "health": 4000, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 3.0, "fuel_type": "coolant",
+      "wreck": "B21_VehiclesNV.esp|000A05", "repair": { "steel": 60, "rubber": 10, "oil": 12, "gears": 12, "screws": 24, "circuitry": 8 },
+      "first_person": false,
+      "hide_driver": true,
+      "chase_distance": 3600.0,
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.429, 10.0, 2.429] }, { "marker": "PassengerSeat", "offset": [0.429, 10.0, 2.429] } ],
+      "plane": {
+        "flaps": {
+          "seconds": 3.0,
+          "parts": [
+            { "node": "FlapL", "axis": [0.998, 0.0, -0.0626], "deg": 30.0 },
+            { "node": "FlapR", "axis": [0.998, 0.0, 0.0626], "deg": 30.0 }
+          ]
+        },
+        "ailerons": {
+          "seconds": 0.4,
+          "parts": [
+            { "node": "AileronL", "axis": [0.9971, 0.0, -0.0755], "deg": 18.0 },
+            { "node": "AileronR", "axis": [0.9971, 0.0, 0.0755], "deg": -18.0 }
+          ]
+        },
+        "elevators": {
+          "seconds": 0.4,
+          "parts": [
+            { "node": "ElevatorL", "axis": [0.9995, 0.0306, 0.0], "deg": -18.0 },
+            { "node": "ElevatorR", "axis": [0.9995, -0.0306, 0.0], "deg": -18.0 }
+          ]
+        },
+        "rudders": {
+          "seconds": 0.4,
+          "parts": [
+            { "node": "Rudder", "axis": [0.0, 0.0, 1.0], "deg": 20.0 }
+          ]
+        },
+        "flight": { "stall_kmh": 120.0, "top_speed_kmh": 320.0, "thrust": 12.0, "roll_deg_per_s": 30.0, "pitch_deg_per_s": 20.0 },
+        "gear": {
+          "seconds": 5.0,
+          "parts": [
+            { "node": "GearL", "axis": [1.0, 0.0, 0.0], "deg": 90.0 },
+            { "node": "GearR", "axis": [1.0, 0.0, 0.0], "deg": 90.0 },
+            { "node": "GearN", "axis": [1.0, 0.0, 0.0], "deg": -90.0 },
+            { "node": "GearDoors" },
+            { "node": "WellDoorL", "closes": true },
+            { "node": "WellDoorR", "closes": true },
+            { "node": "WellDoorNose", "closes": true }
+          ]
+        },
+        "propeller": { "nodes": ["PropL1", "PropL2", "PropR2", "PropR1"], "axis": [0.0, 1.0, 0.0], "rpm": 700 }
+      },
+      "weapons": [
+        { "weapon": "Fallout4.esm|17D52A", "name": "Bombs", "muzzles": ["BombBayF", "BombBayR"], "drop": true,
+          "shots_per_charge": 12, "recharge_seconds": 30.0 }
+      ],
+      "sounds": {
+        "engine_start": { "start_sndr": "B21_Vehicles.esp|000845" },
+        "motor": { "start_sndr": "B21_Vehicles.esp|000846", "stop_sndr": "B21_Vehicles.esp|000849", "rtpc": "throttle", "pitch": [0.7, 0.95], "throttle_db": [0.0, 20.0] },
+        "flight": { "start_sndr": "B21_Vehicles.esp|000847", "rtpc": "throttle", "pitch": [0.7, 0.9], "throttle_db": [16.0, 0.0] }
+      },
+      "back": true,
+      "wheels": [
+        { "node": "WheelN", "axle": 0, "steers": true, "radius": 0.509, "width": 1.0 },
+        { "node": "WheelL", "axle": 1, "handbrake": true },
+        { "node": "WheelR", "axle": 1, "handbrake": true }
+      ],
+      "physics": {
+        "chassis": { "mass": 30000.0, "unit_inertia_yaw": 60.0, "unit_inertia_roll": 50.0, "unit_inertia_pitch": 40.0 },
+        "driver_input": { "steer_seconds": 0.6, "auto_reverse": false },
+        "steering": { "max_steering_angle_deg": 45.0, "max_speed_full_steering_angle_kmh": 20.0 },
+        "engine": { "resistance_factor_at_min_rpm": 0.0, "resistance_factor_at_opt_rpm": 0.0, "resistance_factor_at_max_rpm": 0.0 },
+        "transmission": { "gear_ratios": [1.0], "top_speed_kmh": 200.0 },
+        "brake": { "max_braking_torque": 30000.0 },
+        "wheel": { "radius": 0.837, "width": 1.75, "mass": 120.0, "friction": 1.2 },
+        "suspension": { "suspension_length": 0.3, "suspension_sag": 0.08, "suspension_strength": 40.0,
+                        "damping_compression": 3.0, "damping_relaxation": 2.0 },
+        "aerodynamics": { "drag_coefficient": 0.0, "lift_coefficient": 0.0, "extra_gravity": [0.0, 0.0, 0.0] },
+        "velocity_damper": { "normal_spin_damping": 0.0, "collision_threshold": 100.0 }
+      }
+    }
+  }
+}

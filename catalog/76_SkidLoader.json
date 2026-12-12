@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles76.esp|000874": {
+      "editor_id": "B21_Veh76_SkidLoader",
+      "build_class": "heavy",
+      "hulks": ["SeventySix.esm|004EAF"],
+      "paints": [{ "name": "Yellow" }, { "name": "Black", "swap": "SeventySix.esm|06713E" }, { "name": "Red", "swap": "SeventySix.esm|067141" }, { "name": "Blue", "swap": "SeventySix.esm|34D510" }, { "name": "Rusty", "swap": "SeventySix.esm|06714C" }],
+      "reorient": { "strength": 10.0, "damping": 4.0 },
+      "trunk": 50,
+      "health": 1000, "armor": 0.6, "explosion": "Fallout4.esm|248435", "fuel_rate": 0.8, "fuel_type": "coolant",
+      "wreck": "B21_Vehicles76.esp|000A0A", "repair": { "steel": 20, "rubber": 6, "oil": 5, "gears": 6, "screws": 8, "circuitry": 1 },
+      "pivot_deg_per_s": 60.0,
+      "chase_distance": 550.0,
+      "first_person_eye": [0.0, -14.0, -3.0], "first_person_pitch": 15.0,
+      "seats": [ { "marker": "DriverSeat", "offset": [0.0, -0.2, 0.386] } ],
+      "wheels": [
+        { "node": "WheelFL", "axle": 0, "steers": true },
+        { "node": "WheelFR", "axle": 0, "steers": true },
+        { "node": "WheelRL", "axle": 1, "counter_steers": true, "handbrake": true,
+          "suspension_strength": 98.04, "damping_compression": 2.75, "damping_relaxation": 2.75 },
+        { "node": "WheelRR", "axle": 1, "counter_steers": true, "handbrake": true,
+          "suspension_strength": 98.04, "damping_compression": 2.75, "damping_relaxation": 2.75 }
+      ],
+      "lift": {
+        "node": "B21Veh_LiftArms", "level_node": "B21Veh_LiftBucket", "max_deg": 33.0, "seconds": 3.0,
+        "cylinders": [
+          { "node": "B21Veh_LiftCylinderL", "rod": "B21Veh_LiftRodL", "attach": [-53.45, 22.41, 59.66] },
+          { "node": "B21Veh_LiftCylinderR", "rod": "B21Veh_LiftRodR", "attach": [53.45, 22.41, 59.66] }
+        ]
+      },
+      "rider": { "roof": 142.9,
+        "steering": { "node": "Steering", "axis": [0.0, 0.334, -0.943], "turn_deg": 12.0,
+                      "left_hand": [-29.06, -11.48, 26.08], "right_hand": [29.06, -11.48, 26.08],
+                      "left_grip": [0.0, 0.277, -0.961], "right_grip": [0.0, 0.277, -0.961], "grip_radius": 1.45 },
+        "lean_deg_per_g": 10.0
+      },
+      "physics": {
+        "chassis": { "mass": 3000.0, "torque_roll_factor": 0.3, "unit_inertia_yaw": 0.45, "unit_inertia_pitch": 0.51, "unit_inertia_roll": 0.42 },
+        "driver_input": { "steer_seconds": 0.3 },
+        "steering": { "max_steering_angle_deg": 30.0, "max_speed_full_steering_angle_kmh": 15.0, "shown_steering_angle_deg": 0.1 },
+        "engine": { "max_torque": 35.0 },
+        "transmission": { "top_speed_kmh": 15.0 },
+        "wheel": { "radius": 0.339, "width": 0.297, "mass": 30.0, "friction": 1.2 },
+        "suspension": { "suspension_length": 0.15, "suspension_sag": 0.05, "suspension_strength": 49.96,
+                        "damping_compression": 12.29, "damping_relaxation": 12.29 }
+      },
+      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[-34.86, 30.2, 149.31], [34.86, 30.2, 149.31]] } },
+      "sounds": { "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" }, "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" }, "horn": { "start_sndr": "B21_Vehicles.esp|000839" }, "motor": { "start_sndr": "B21_Vehicles.esp|00084D", "rtpc": "rpm", "pitch": [0.9, 1.5] }, "reverse": { "start_sndr": "B21_Vehicles.esp|000842" }, "lift": { "start_sndr": "B21_Vehicles.esp|000843", "stop_sndr": "B21_Vehicles.esp|000844" } }
+    }
+  }
+}

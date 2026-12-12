@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_VehiclesNV.esp|000911": {
+      "editor_id": "B21_VehNV_CabinCruiser",
+      "build_class": "motorboat",
+      "hulks": ["FNV.esm|0453BD", "FNV.esm|0453BC", "FNV.esm|045365", "FNV.esm|045301", "FNV.esm|0452FF"],
+      "paints": [{ "name": "Steel Blue", "swap": "B21_VehiclesNV.esp|000917" }, { "name": "Cream", "swap": "B21_VehiclesNV.esp|000918" }, { "name": "Red", "swap": "B21_VehiclesNV.esp|000919" }, { "name": "Blue", "swap": "B21_VehiclesNV.esp|00091A" }],
+      "trunk": 200,
+      "health": 1200, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 1.0, "fuel_type": "coolant",
+      "wreck": "B21_VehiclesNV.esp|000A0D", "repair": { "steel": 24, "rubber": 2, "oil": 5, "gears": 5, "screws": 10, "circuitry": 2 },
+      "first_person_eye": [0.0, -17.0, -3.0], "first_person_pitch": 2,
+      "chase_distance": 900.0,
+      "boat": { "draft": 72.0, "half_beam": 90.0, "half_length": 210.0, "propeller": [0.0, -255.0, 40.0],
+                "thrust": 2.0, "top_speed_kmh": 45.0, "turn_deg_per_s": 28.0 },
+      "seats": [ { "marker": "Helm", "offset": [-0.971, 1.543, 1.143] }, { "offset": [0.571, 0.429, 0.861], "stand": true }, { "offset": [-0.143, -0.143, 0.861], "stand": true }, { "offset": [0.857, -0.714, 0.861], "stand": true }, { "offset": [0.0, -1.429, 0.861], "stand": true } ],
+      "rider": {
+        "steering": { "node": "SteeringWheel", "axis": [0.0, 1.0, 0.0], "turn_deg": 120.0,
+                      "left_hand": [-14.19, 0.0, 8.19], "right_hand": [14.19, 0.0, 8.19], "grip_radius": 1.39 },
+        "lean_deg_per_g": 0.0, "roof": 191.6
+      },
+      "sounds": {
+        "water_idle": { "start_sndr": "B21_Vehicles.esp|000C60", "rtpc": "speed", "throttle_db": [-40, 40] },
+        "water": { "start_sndr": "B21_Vehicles.esp|000C61", "rtpc": "speed", "pitch": [0.8, 1.2], "throttle_db": [40, -40] },
+        "creak": { "start_sndr": "B21_Vehicles.esp|000C62" }, "horn": { "start_sndr": "B21_Vehicles.esp|000836" },
+        "motor": { "start_sndr": "Fallout4.esm|062BC7", "rtpc": "rpm" }
+      },
+      "back": true,
+      "wheels": [
+        { "node": "BoatWheelFL", "axle": 0, "steers": true },
+        { "node": "BoatWheelFR", "axle": 0, "steers": true },
+        { "node": "BoatWheelRL", "axle": 1 },
+        { "node": "BoatWheelRR", "axle": 1 }
+      ],
+      "physics": {
+        "chassis": { "mass": 6000.0, "unit_inertia_yaw": 4.6, "unit_inertia_roll": 0.95, "unit_inertia_pitch": 4.0 },
+        "transmission": { "gear_ratios": [1.0] },
+        "wheel": { "radius": 0.3, "width": 0.2, "mass": 20.0 },
+        "suspension": { "suspension_length": 0.2 },
+        "aerodynamics": { "drag_coefficient": 0.0, "lift_coefficient": 0.0, "extra_gravity": [0.0, 0.0, 0.0] },
+        "velocity_damper": { "normal_spin_damping": 0.0, "collision_threshold": 100.0 }
+      }
+    }
+  }
+}

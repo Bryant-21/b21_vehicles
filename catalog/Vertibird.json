@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles.esp|000920": {
+      "editor_id": "B21_Veh_Vertibird01",
+      "build_class": "advanced_aircraft",
+      "trunk": 100,
+      "paints": [ { "name": "Standard" }, { "name": "Enclave", "swap": "B21_Vehicles.esp|0009B1" }, { "name": "Enclave President", "swap": "B21_Vehicles.esp|0009B8" }, { "name": "Minutemen", "swap": "B21_Vehicles.esp|0009B2" }, { "name": "Brotherhood", "swap": "B21_Vehicles.esp|0009B3" }, { "name": "Institute", "swap": "B21_Vehicles.esp|0009B6" }, { "name": "Gunners", "swap": "B21_Vehicles.esp|0009B7" }, { "name": "Atom Cats", "swap": "B21_Vehicles.esp|0009B9" }, { "name": "Army Olive", "swap": "B21_Vehicles.esp|0009B4" }, { "name": "Air Force", "swap": "B21_Vehicles.esp|0009BA" }, { "name": "B21", "swap": "B21_Vehicles.esp|0009BB" }, { "name": "Steel", "swap": "B21_Vehicles.esp|0009B5" } ],
+      "health": 3000, "explosion": "Fallout4.esm|023D3B", "wreck": "B21_Vehicles.esp|000BE1", "fuel_rate": 2.5,
+      "dock_build": { "Fallout4.esm|00000F": 5000, "Fallout4.esm|075FE4": 4 },
+      "repair": { "steel": 50, "rubber": 8, "oil": 10, "gears": 10, "screws": 20, "circuitry": 10 },
+      "hulks": ["Fallout4.esm|028A1D", "Fallout4.esm|089778", "Fallout4.esm|0A8478",
+        "SeventySix.esm|028A1D", "SeventySix.esm|089778", "SeventySix.esm|0A8478", "SeventySix.esm|5AD246"], "restore_items": { "Fallout4.esm|075FE4": 2 },
+      "chase_distance": 1800.0,
+      "first_person_eye": [0.0, -7.0, -3.0],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.8, 4.286, 2.286] }, { "marker": "PassengerSeat", "stand": true, "offset": [1.0, 0.571, 1.771] }, { "offset": [-1, 0.571, 1.772], "stand": true }, { "offset": [1, 1.714, 1.772], "stand": true }, { "offset": [-1, 1.714, 1.772], "stand": true }, { "offset": [0, 2.286, 1.772], "stand": true } ],
+      "rider": {
+        "steering": { "node": "Stick", "axis": [0.0, 1.0, 0.0], "turn_deg": 10.0, "pitch_deg": 10.0,
+                      "left_hand": [0.0, -11.5, 44.0], "right_hand": [0.0, -9.0, 55.0],
+                      "left_grip": [0.0, -0.2, -0.98], "right_grip": [0.0, -0.2, -0.98], "grip_radius": 2.5 }
+      },
+      "rotor": {
+        "flight": { "cruise_kmh": 72.0, "boost_kmh": 113.0, "climb": 8.6, "sink": 7.1, "turn_deg_per_s": 52.0 },
+        "rotors": { "rpm": 400, "nodes": [ { "node": "RotorL", "axis": [0.0, 1.0, 0.0] }, { "node": "RotorR", "axis": [0.0, -1.0, 0.0] } ] },
+        "nacelles": { "nodes": ["NacelleL", "NacelleR"], "axis": [1.0, 0.0, 0.0], "hover_deg": 90.0, "cruise_deg": 0.0 },
+        "gear": { "seconds": 1.0, "parts": [ { "node": "GearN", "axis": [1.0, 0.0, 0.0], "deg": -90.0 }, { "node": "GearL", "axis": [1.0, 0.0, 0.0], "deg": -90.0 },
+                                             { "node": "GearR", "axis": [1.0, 0.0, 0.0], "deg": -90.0 }, { "node": "GearT", "axis": [1.0, 0.0, 0.0], "deg": -90.0 } ] }
+      },
+      "dock": { "mark": [0.0, 79.0, 0.0], "rotor_deg": 30.0,
+                "fold": [ {"nodes": ["WingR", "NacelleR"], "pivot": [110.7, 44.0, 397.0], "axis": [-0.048, -0.13, -0.99], "deg": 85.0},
+                          {"nodes": ["WingL", "NacelleL"], "pivot": [-110.7, 44.0, 397.0], "axis": [-0.048, 0.13, 0.99], "deg": 85.0},
+                          {"nodes": ["BladeRootL1"], "pivot": [0.3, -29.2, 38.0], "axis": [0.001, 0.0, -1.0], "deg": 45.0},
+                          {"nodes": ["BladeL1"], "pivot": [-11.8, -34.2, 100.0], "axis": [0.872, 0.361, -0.331], "deg": 102.8},
+                          {"nodes": ["BladeRootL2"], "pivot": [-33.1, -29.2, -18.7], "axis": [0.866, 0.0, 0.501], "deg": 45.0},
+                          {"nodes": ["BladeL2"], "pivot": [-80.7, -34.2, -60.2], "axis": [-0.15, 0.362, 0.92], "deg": 102.7},
+                          {"nodes": ["BladeRootL3"], "pivot": [32.7, -29.2, -19.3], "axis": [-0.866, 0.0, 0.501], "deg": 45.0},
+                          {"nodes": ["BladeL3"], "pivot": [92.8, -34.0, -40.6], "axis": [-0.76, 0.354, -0.545], "deg": 94.1},
+                          {"nodes": ["BladeRootR1"], "pivot": [-0.3, -29.2, 38.0], "axis": [0.001, 0.0, 1.0], "deg": 45.0},
+                          {"nodes": ["BladeR1"], "pivot": [12.0, -34.3, 99.7], "axis": [0.88, -0.365, 0.305], "deg": 107.2},
+                          {"nodes": ["BladeRootR2"], "pivot": [33.1, -29.2, -18.7], "axis": [0.866, 0.0, -0.5], "deg": 45.0},
+                          {"nodes": ["BladeR2"], "pivot": [80.7, -34.2, -60.2], "axis": [-0.149, -0.362, -0.92], "deg": 102.8},
+                          {"nodes": ["BladeRootR3"], "pivot": [-32.7, -29.2, -19.3], "axis": [-0.866, 0.0, -0.5], "deg": 45.0},
+                          {"nodes": ["BladeR3"], "pivot": [-92.8, -34.0, -40.6], "axis": [-0.76, -0.354, 0.545], "deg": 94.1} ],
+                "moves": [ {"node": "RoofFlap", "keys": [[5.2, 0.0, -73.0, 533.6], [5.43, -0.4, -73.0, 533.6], [5.67, -4.1, -73.0, 533.6], [5.9, -11.1, -73.0, 533.6], [6.13, -20.5, -73.0, 533.6], [6.37, -31.5, -73.0, 533.6], [6.6, -43.3, -73.0, 533.6], [6.83, -55.1, -73.0, 533.6], [7.07, -65.9, -73.0, 533.6], [7.3, -75.0, -73.0, 533.6], [7.53, -81.6, -73.0, 533.6], [7.77, -84.8, -73.0, 533.6], [8.0, -85.0, -73.0, 533.6]]},
+                           {"node": "CraneArm", "keys": [[5.2, 0.0, -512.3, 409.3], [5.43, 0.1, -512.3, 409.3], [5.67, 1.2, -512.3, 409.3], [5.9, 3.3, -512.3, 409.3], [6.13, 6.0, -512.3, 409.3], [6.37, 9.3, -512.3, 409.3], [6.6, 12.7, -512.3, 409.3], [6.83, 16.2, -512.3, 409.3], [7.07, 19.4, -512.3, 409.3], [7.3, 22.0, -512.3, 409.3], [7.53, 24.0, -512.3, 409.3], [7.77, 24.9, -512.3, 409.3], [8.0, 25.0, -512.3, 409.3]]},
+                           {"node": "CraneSlide", "keys": [[5.2, 0.0, -341.0, 451.8], [5.43, 0.1, -339.6, 452.5], [5.67, 1.2, -326.7, 459.8], [5.9, 3.3, -303.5, 474.7], [6.13, 6.0, -274.1, 497.4], [6.37, 9.3, -242.5, 527.2], [6.6, 12.7, -212.9, 563.0], [6.83, 16.2, -188.1, 601.7], [7.07, 19.4, -170.2, 639.3], [7.3, 22.1, -160.2, 670.9], [7.53, 24.0, -158.2, 691.7], [7.77, 25.0, -176.3, 686.3], [8.0, 25.0, -181.7, 682.4]]},
+                           {"node": "CraneLink1", "keys": [[5.2, 0.0, -257.2, 469.9], [5.43, 0.3, -255.8, 470.7], [5.67, 3.0, -243.3, 479.7], [5.9, 8.1, -220.9, 497.5], [6.13, 14.9, -192.6, 524.2], [6.37, 22.4, -162.7, 558.6], [6.6, 30.2, -135.2, 599.2], [6.83, 37.5, -112.7, 642.5], [7.07, 43.6, -97.2, 684.2], [7.3, 47.7, -89.3, 719.2], [7.53, 44.2, -89.0, 742.3], [7.77, 50.9, -108.0, 738.1], [8.0, 50.7, -113.4, 734.2]]},
+                           {"node": "CraneLink2", "keys": [[5.2, 0.0, -181.2, 478.9], [5.43, 0.3, -179.8, 479.8], [5.67, 3.0, -167.5, 490.3], [5.9, 8.1, -145.5, 510.8], [6.13, 14.9, -118.0, 541.2], [6.37, 22.4, -89.2, 579.7], [6.6, 30.2, -63.0, 624.7], [6.83, 37.5, -42.2, 672.3], [7.07, 43.6, -28.5, 717.9], [7.3, 47.7, -22.3, 756.1], [7.53, 44.2, -23.2, 781.5], [7.77, 50.9, -42.9, 778.3], [8.0, 50.7, -48.3, 774.5]]},
+                           {"node": "CraneHook", "keys": [[5.2, 0.0, -161.1, 513.3], [5.43, -0.2, -159.9, 514.3], [5.67, -0.9, -149.3, 525.7], [5.9, -2.5, -130.5, 547.7], [6.13, -4.9, -107.4, 579.6], [6.37, -7.6, -83.7, 619.1], [6.6, -9.9, -63.0, 664.5], [6.83, -11.3, -47.2, 711.8], [7.07, -11.6, -37.6, 756.6], [7.3, -10.5, -34.2, 794.1], [7.53, -2.2, -32.7, 820.1], [7.77, -8.0, -56.8, 815.6], [8.0, -7.7, -62.2, 811.8]]} ] },
+      "weapons": [
+        { "weapon": "Fallout4.esm|064B87", "name": "Miniguns", "muzzles": ["GunL", "GunR"], "fire_sndr": "Fallout4.esm|0B21DA",
+          "aim": { "yaw_deg": 45.0, "pitch_deg": [-60.0, 15.0] }, "shots_per_charge": 120, "recharge_seconds": 8.0 }
+      ],
+      "sounds": {
+        "engine_start": { "start_sndr": "Fallout4.esm|1886EF" },
+        "motor": { "start_sndr": "Fallout4.esm|2216C4", "stop_sndr": "Fallout4.esm|2216C9", "rtpc": "throttle", "pitch": [0.9, 1.1] },
+        "flight": { "start_sndr": "Fallout4.esm|2305D4", "rtpc": "throttle", "pitch": [0.9, 1.2] }
+      },
+      "back": true,
+      "wheels": [
+        { "node": "WheelN", "axle": 0 },
+        { "node": "WheelT", "axle": 0 },
+        { "node": "WheelL", "axle": 1, "handbrake": true },
+        { "node": "WheelR", "axle": 1, "handbrake": true }
+      ],
+      "physics": {
+        "chassis": { "mass": 8000.0, "unit_inertia_yaw": 20.0, "unit_inertia_roll": 15.0, "unit_inertia_pitch": 20.0 },
+        "driver_input": { "steer_seconds": 0.4, "auto_reverse": false },
+        "engine": { "resistance_factor_at_min_rpm": 0.0, "resistance_factor_at_opt_rpm": 0.0, "resistance_factor_at_max_rpm": 0.0 },
+        "transmission": { "gear_ratios": [1.0], "top_speed_kmh": 120.0 },
+        "brake": { "max_braking_torque": 12000.0 },
+        "wheel": { "radius": 0.457, "width": 0.286, "mass": 40.0, "friction": 1.2 },
+        "suspension": { "suspension_length": 0.3, "suspension_sag": 0.08, "suspension_strength": 30.0,
+                        "damping_compression": 3.0, "damping_relaxation": 2.0 },
+        "aerodynamics": { "drag_coefficient": 0.0, "lift_coefficient": 0.0, "extra_gravity": [0.0, 0.0, 0.0] },
+        "velocity_damper": { "normal_spin_damping": 0.0, "collision_threshold": 100.0 }
+      }
+    }
+  }
+}

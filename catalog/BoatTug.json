@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles.esp|000851": {
+      "editor_id": "B21_Veh_BoatTug",
+      "build_class": "big_boat",
+      "trunk": 600,
+      "health": 6000, "explosion": "Fallout4.esm|023D3B", "wreck": "B21_Vehicles.esp|000BE2", "fuel_rate": 1.2, "fuel_type": "coolant",
+      "repair": { "steel": 120, "rubber": 6, "oil": 20, "gears": 16, "screws": 40, "circuitry": 4 },
+      "chase_distance": 3000.0,
+      "boat": { "draft": 310.0, "half_beam": 330.0, "half_length": 1000.0, "propeller": [0.0, -1100.0, 100.0], "propeller_spin": { "nodes": ["B21Veh_Propeller", "B21Veh_PropellerL", "B21Veh_PropellerR"], "axis": [0.0, 0.9964, 0.0851], "rpm": 200.0 },
+                "thrust": 0.8, "top_speed_kmh": 25.0, "turn_deg_per_s": 12.0 },
+      "seats": [ { "marker": "Bridge", "offset": [0.0, 0.0, 0.0] }, { "marker": "AftDeck", "stand": true, "offset": [2.143, -23.431, -11.644] }, { "offset": [-2.143, -23.432, -11.644], "stand": true }, { "offset": [2.143, -22.289, -11.701], "stand": true }, { "offset": [-2.143, -22.289, -11.701], "stand": true } ],
+      "rider": { "lean_deg_per_g": 0.0, "roof": 1564.0 },
+      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[7.5, 698.2, 1628.0]] } },
+      "sounds": {
+        "water_idle": { "start_sndr": "B21_Vehicles.esp|000C60", "rtpc": "speed", "throttle_db": [-40, 40] },
+        "water": { "start_sndr": "B21_Vehicles.esp|000C61", "rtpc": "speed", "pitch": [0.8, 1.2], "throttle_db": [40, -40] }, "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" }, "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" },
+        "horn": { "start_sndr": "B21_Vehicles.esp|000836" },
+        "motor": { "start_sndr": "Fallout4.esm|062BC7", "rtpc": "rpm" }
+      },
+      "back": true,
+      "wheels": [
+        { "node": "BoatWheelFL", "axle": 0 },
+        { "node": "BoatWheelFR", "axle": 0 },
+        { "node": "BoatWheelRL", "axle": 1 },
+        { "node": "BoatWheelRR", "axle": 1 }
+      ],
+      "physics": {
+        "chassis": { "mass": 600000.0, "unit_inertia_yaw": 102.0, "unit_inertia_roll": 19.0, "unit_inertia_pitch": 99.0 },
+        "transmission": { "gear_ratios": [1.0] },
+        "wheel": { "radius": 0.3, "width": 0.2, "mass": 20.0 },
+        "suspension": { "suspension_length": 0.2 },
+        "aerodynamics": { "drag_coefficient": 0.0, "lift_coefficient": 0.0, "extra_gravity": [0.0, 0.0, 0.0] },
+        "velocity_damper": { "normal_spin_damping": 0.0, "collision_threshold": 100.0 }
+      }
+    }
+  }
+}

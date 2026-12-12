@@ -1,0 +1,825 @@
+# Vehicle reference
+
+If you are new to this, start with [Make your own vehicle](adding-vehicles.md). It takes you from nothing to a driving
+car. This page is the full reference: every model part and every catalog field.
+
+Fusion Vehicles can drive any model that follows a few rules. You need three things, all in your own mod:
+
+1. **A model** (NIF) laid out the way the plugin expects: the nose along +Y, a chassis collision body on the root,
+   and a node for each wheel and other moving part.
+2. **A furniture record** (FURN) in your own plugin that uses that model. To the game, every vehicle is a chair.
+3. **A catalog** (a JSON file) in `Data/F4SE/Plugins/B21_Vehicles/` that says which FURN is a vehicle and how it
+   drives.
+
+You write no scripts and no DLL. The players need Fusion Vehicles, Fusion Framework and F4SE, as for the shipped
+vehicles.
+
+The shipped vehicles are working examples of everything below. Their catalogs are installed at
+`Data/F4SE/Plugins/B21_Vehicles/*.json` (Coupe, Motorcycle, APC, Tank and so on), and their models are in
+`B21_Vehicles - Main.ba2` under `Meshes/B21_Vehicles/`.
+
+## Units and axes
+
+- The model uses game units. About 70 game units make one metre (one unit is 0.0142875 m).
+- The catalog's physics uses metres, kilograms and seconds. Engine speeds are in RPM. Keys ending in `_deg`
+  are degrees, and keys ending in `_kmh` are km/h. Positions in the catalog (lamps, steering-wheel hands, the
+  first-person eye) are game units, in the model's frame.
+- The model's frame is the vehicle's frame: +X to the right, +Y forward (the nose), +Z up. A model built
+  facing another way drives sideways or backwards.
+
+## 1. The model
+
+### What the plugin looks for
+
+| Part | Where | Required | What the plugin does with it |
+|---|---|---|---|
+| Root node | the top of the NIF, with no rotation and scale 1 | yes | its axes are the vehicle's axes |
+| `BSXFlags` named `BSX` | under the root, `Integer Data` 706 | yes | 706 is Havok, Dynamic, Articulated and External Emit, the value every shipped model uses |
+| Chassis collision | a `bhkNPCollisionObject` on the root, holding a `bhkPhysicsSystem` with one body | yes | becomes the vehicle's physics body (the plugin gives it the catalog's mass) |
+| Wheel nodes | an `NiNode` per wheel, at the wheel's hub, with that wheel's mesh under it | yes, 2 to 16 | where the physics wheels go; the plugin spins and steers these nodes |
+| Body shapes | under the root (or under the lean node) | yes | what you see |
+| Steering node | an `NiNode` directly under the root (or under the lean node), at the steering wheel's or handlebar's centre | no | turns as you steer; the driver's hands hold it |
+| Lean node | an `NiNode` under the root, at the root's origin, with everything drawn under it | no, two-wheelers only | leans into turns, rider and all |
+| `B21Veh_Lens` | an `NiNode` under the root (or under the steering node), with the headlamps' lens shapes under it | no | the lens shapes glow while the headlights are on |
+| `B21Veh_BrakeLens` | an `NiNode` under the root (or under the lean node), with the tail lamps' lens shapes under it | no | the lens shapes glow red while the handbrake is held |
+| Other parts | nodes named in the catalog: muzzles, a `TurretBase`, track wheels, lift arms, landing gear, suspension links | no | see [Other features](#other-features) |
+
+The plugin finds every node by name anywhere under the root. The names are yours to choose, as long as the
+catalog uses the same names. The shipped models use `WheelFL`, `WheelFR`, `WheelRL`, `WheelRR`,
+`SteeringWheel` and `Lean`.
+
+The shipped coupe's main parts (it also has suspension and tail-lamp nodes), as
+`modkit nif inspect --path Coupe01.nif --block -1` shows them:
+
+```
+NiNode Coupe01                      root: no rotation, scale 1, origin on the ground
+  BSXFlags BSX                      Integer Data 706
+  bhkNPCollisionObject              the chassis body (layer ANIMSTATIC)
+    bhkPhysicsSystem
+  BSTriShape Coupe01:12 ...         body shapes, with their vanilla materials
+  BSTriShape Coupe01:4              glass (an effect-shader material)
+  BSTriShape Coupe01:11
+  BSTriShape Coupe01:13 ...
+  NiNode WheelFL                    at the front-left hub
+    BSTriShape WheelFL:0            the wheel's mesh, centred on its node
+  NiNode WheelFR
+    BSTriShape WheelFR:3
+  NiNode WheelRL
+    BSTriShape WheelRL:1
+  NiNode WheelRR
+    BSTriShape WheelRR:2
+  NiNode SteeringWheel              at the rim's centre, on the steering column
+    BSTriShape SteeringWheel:6
+  NiNode B21Veh_Lens                the headlamps' lenses
+    BSTriShape B21Veh_Lens:4
+```
+
+### Origin and orientation
+
+- Point the nose along +Y, with +Z up.
+- Put the origin on the ground, under the middle of the vehicle. The game places the vehicle by its origin, and
+  the plugin treats the origin as the bottom of the hull for water: splashes, and flooding when no `flood_depth`
+  is set.
+- Bake every turn and offset into the vertices, so the root has no rotation and a scale of 1.
+
+### The chassis collision
+
+The plugin drives the collision body on the root.
+
+- It must be one body, made of one or more convex hulls fitted to the body shapes. (A moving part may have a keyframed body of its own on its node, as the Megaloader's forks do: the engine keeps it on the node.)
+- Leave the wheels out of it. The body has to clear the ground with the car on its wheels. If the hull reaches
+  the ground, the car rests on its body, its wheels carry no weight, and the pedal does nothing.
+- Leave out anything that hangs low between the wheels: a frame, a belly pan, side pods. The shipped road vehicles
+  drop everything below their axle height, so the belly clears a rock the tyres can climb and the low bodywork
+  clips through it instead; the tank drops its tracks.
+- Give it a motion. Use layer `ANIMSTATIC`, which gives a keyframed body with a motion, as the shipped models
+  do; the plugin then sets the mass from the catalog. A body without a motion, such as a `STATIC`-layer one,
+  can't be driven, and the log says the chassis body has no dynamic motion.
+
+NifSkope and Outfit Studio can't build FO4 Havok collision. Either start from one of our NIFs, which have it, or use
+`modkit` (free: [download](https://github.com/Bryant-21/modkit21/releases)); see step 7 of
+[Build it by hand](#2-build-it-by-hand).
+
+### Wheels
+
+- Each wheel is its own shape under its own node. The node sits at the wheel's hub centre, and the shape is
+  centred on the node.
+- The plugin spins the node about the vehicle's X axis through the node's origin, and steers it about Z. A wheel
+  whose mesh is off its node's centre wobbles.
+- The node's rotation can be anything; keeping it the same as the root's is simplest.
+- Where the wheel node sits in the model is where the physics wheel rests. Set `suspension_sag` in the catalog if
+  the model shows the car standing on compressed springs (see [Wheels](#wheels-1)).
+- A wheel can hang under the steering node, as the motorcycle's front wheel hangs under its fork. It then turns
+  with the fork, not on its own.
+
+### Steering wheel or handlebars
+
+- Use one node directly under the root (on a two-wheeler, under the lean node), its origin at the centre of what
+  turns: the rim's centre on the steering column, or the fork's head.
+- The mesh under it must turn about that point. If the pivot is off, the wheel swings round the dashboard instead
+  of turning in place.
+- The catalog's `rider.steering.axis` gives the axis it turns about.
+
+### Two-wheelers: the lean node
+
+- Add a node under the root, at the root's origin, and hang everything drawn under it: the body, the steering
+  node and the wheel nodes.
+- Leave the collision on the root. The physics body stays upright; only the drawn bike and its rider lean.
+
+### Headlamp lenses
+
+- Put the shapes that should glow under a node named `B21Veh_Lens`: the glass, or the bulb and reflector behind
+  it.
+- They must use a lighting-shader material (a `.bgsm`, `BSLightingShaderProperty`). While the lights are on, the
+  plugin turns up those shapes' own emissive colour on that one vehicle; your material files stay unchanged.
+- Shapes with an effect-shader material (a `.bgem`, as most vehicle glass has) are not lit. With clear `.bgem`
+  glass in front, light the bulb or reflector behind it instead.
+- Vanilla cars are one fused mesh, so cut the lens triangles out into their own shape and keep its material.
+- List each lens's middle in the catalog's `fx.lamps.at`; the headlight beam starts at their average.
+- Tail lamps work the same way under `B21Veh_BrakeLens`, lit red while the handbrake is held (Space / RB); they need
+  no catalog entry.
+
+## 2. Build it by hand
+
+Here are the steps the shipped models were built with, done by hand. Work on a copy of the model, saved
+under your own folder. Never edit or replace a vanilla file in place.
+
+1. Copy the model to `Meshes/<YourMod>/<YourVehicle>.nif`.
+2. Remove what the drivable copy can't use: destruction stages (`BSDamageStage`, `BSBlastNode` and what is
+   under them) and the model's own collision. In NifSkope, right-click a block and choose Block > Remove Branch.
+   The collision is also replaced in step 7.
+3. Turn the nose to +Y and set the origin on the ground, then bake the transform into the vertices.
+   - Blender: rotate the objects, then apply the rotation (Ctrl+A).
+   - A NIF whose shapes you turned in NifSkope: `modkit nif process apply-transform <in.nif> --output <out.nif>`
+     moves the turn into the vertices.
+   - Vanilla vehicle shapes are often `BSMeshLODTriShape`, which keeps its triangles in per-LOD runs. Before
+     cutting triangles out of one, make it a plain `BSTriShape` with
+     `modkit nif process convert-block-type <nif> --from BSMeshLODTriShape --to BSTriShape --in-place`. Otherwise
+     parts of it can disappear.
+4. Split the moving parts out of the body: each wheel, the steering wheel, and anything else that moves.
+   - Outfit Studio: mask the part's vertices, then use Separate Vertices to move them to a new shape.
+   - Blender: in Edit Mode, select the part (L selects a connected piece), then P > Selection.
+   - Check that every triangle of the part left the body. Left-over vertices also stretch the collision fit
+     (step 7) down to the ground.
+5. Add a node for each part, named as the catalog will name it, at the part's pivot: the hub for a wheel, the
+   rim's centre for a steering wheel. Then move the part's shape under its node and give the shape the opposite
+   translation, so nothing moves on screen. The part now turns about its pivot.
+   - NifSkope: right-click the root and choose Node > Attach Node, set the node's Translation, and reparent the
+     shape by editing the parents' `Children` lists.
+   - Blender: parent each part to an empty with the node's name (a NIF exporter such as PyNifly writes it as an
+     `NiNode`).
+6. Set the `BSX` block's `Integer Data` to 706. Add a `BSXFlags` block named `BSX` under the root if the
+   model has none.
+7. Fit the chassis collision with modkit:
+
+   ```
+   modkit nif open Meshes/MyMod/MyCar.nif
+   modkit nif inspect --session <session id> --block -1
+   modkit nif collision <session id> --node 0 --shape-type convex_fit --source-blocks <body shape ids> --layer ANIMSTATIC --replace
+   modkit nif save <session id>
+   modkit nif close <session id>
+   ```
+
+   - `open` prints the session id. `inspect` lists every block with its id: pass the body shapes' ids, never
+     the wheels'.
+   - The fit adds Havok's convex radius, about 3.5 units, all round.
+   - To leave out low parts, duplicate the body shape, delete everything below the floor height from the copy,
+     fit the collision to the copy alone, then delete the copy. The collision keeps its shape.
+8. Cut the headlamp lenses (optional): move the lens triangles into a shape of their own, under a node named
+   `B21Veh_Lens`.
+9. Check the result ([Check your work](#6-check-your-work)).
+
+### Measuring a model
+
+This needs the mod's source code: the `tools` folder isn't in the download. Without it, read positions off the model in
+Blender or NifSkope.
+
+The shipped models are cut from the vanilla ones by `tools/make_model.py`, from an entry in its `SPECS`. To fill in
+an entry, and the catalog, measure the model with `tools/measure_model.py` (it needs `modkit` on PATH):
+
+```
+uv run python tools/measure_model.py <command> <model> ...
+```
+
+`<model>` is a NIF path or a `SPECS` name. A name reads that entry's vanilla source from `--extracted` (the
+extracted FO4 files), turned and raised as `make_model.py` turns and raises it, so the numbers go straight into
+`SPECS`. To read a NIF path in that frame, pass `--yaw` (and `--raise`). Every number is in game units, in the
+vehicle's frame (+Y forward).
+
+1. Find the parts.
+   - `tree <model>` prints the node tree with each shape's bounds.
+   - `pieces <model> --min 50` lists each shape's separate mesh pieces. `make_model.py` cuts whole pieces.
+   - `pieces <model> --near x y z 10 --axis` lists the pieces round a point with their main axis, for rods and arms.
+2. Wheels. Draw a box round one wheel from the `pieces` bounds, then run `rim <model> x0 x1 y0 y1 z0 z1`.
+   - The `hub` is the wheel's centre (`SPECS` `wheels`).
+   - `outer radius` and `ring width` are its size (`wheel_radius`, `wheel_width`). The catalog's `radius` and
+     `width` are these in metres (times 0.0142875).
+3. Steering wheel. Run `rim` on a box round it.
+   - The `hub` is the rim's centre: the node's origin, and the `centre` of the `SPECS` `boxes` entry.
+   - The `axis` runs forward along the column (`rider.steering.axis`).
+   - `left_hand` and `right_hand` are the hands on the rim (`rider.steering`).
+   - If the rim is fused to the dashboard, add `--vertices`: it then uses every vertex in the box, not whole
+     pieces.
+4. Roof. `roof <model> x y z` casts up from z (under the roof, over the seated driver's head at x, y) on a
+   small grid. The lowest hit is `rider.roof`. `floor` casts down: it gives the seat's height, or, cast from high
+   above, the top of the roof.
+5. Lenses. `lens <model> x z` lists the forward-facing triangles round a headlamp's axis (through x, z), by
+   depth. The frontmost band is the lens' face: its y and its radius go into `SPECS` `lenses` (`at`, `radius`) and
+   the catalog's `fx.lamps.at`.
+6. Check a spec before cutting. `classify <name> [part ...]` lists the pieces each part would take (`TAKE`),
+   and the pieces it holds only partly, which stay on the body. For those, widen the part's box, or list the part
+   in `split`. For an FO76 spec, pass `--extracted` set to the converted meshes, and name the spec as
+   `fo76_vehicles.json#GolfCart`.
+7. Check the built model. After `make_model.py <name>`:
+   - `nodes catalog/<Name>.json <built NIF>` checks that every node the catalog names is in the model.
+   - `hull <built NIF>` prints the collision's bounds. Its floor should clear the ground under the tyres.
+   - `compare <old NIF> <new NIF>` lists what a re-cut changed.
+
+For a part fused into one piece with the body, use `box <model> x0 x1 y0 y1 z0 z1`. It counts the vertices in the
+box; `--slice y` bands them along an axis, and `--list` prints each vertex with its UV.
+
+## 3. The furniture record (FURN)
+
+Make one FURN per vehicle, in your own plugin. The easiest start is a copy of the vanilla single-seat chair
+`NpcChairAirplaneSit01` (`Fallout4.esm`, `149E92`). In the Creation Kit, duplicate it; in xEdit, copy it as a new
+record into your plugin. Then set:
+
+| Field | Value |
+|---|---|
+| EditorID | your own, with your mod's prefix |
+| Name (FULL) | what the player sees |
+| Model (MODL) | your model's path under `Meshes`, e.g. `MyMod\MyCar.nif` |
+| Object Bounds | the model's extents, in game units |
+| Keywords | keep the chair's two: `AnimFurnChairSitAnims` (`Fallout4.esm` `030BB2`) and `AnimFurnAllowEating` (`144A65`) |
+| Active markers | one: marker 0 (`InteractionPoint0`) |
+| Marker 0 offset | the driver's seat, in the model's frame (X right, Y forward, Z up) |
+| Marker 0 rotation | 0, facing the nose |
+| Marker 0 entry points | all (front, rear, left, right), as the chair has |
+| Workbench | none |
+
+- Marker 0 is always the driver's seat. It is where the seated actor is placed, as for any chair. Find the
+  height by trying it in game. For example, the coupe's marker is at X -33.9, Y -4.0, Z 18, and the motorcycle's
+  at X 0, Y -18, Z 30.
+- The plugin does the rest at load:
+  - it lets anyone sit in marker 0;
+  - it adds `FurnitureCantWait`, so there is no Wait menu at the wheel;
+  - it changes the prompt from "Sit" to "Drive";
+  - it gives the vehicle health from the catalog.
+- Don't attach a script to the FURN.
+
+## 4. The catalog
+
+### Where it goes and how it is read
+
+Put a `.json` file in `Data/F4SE/Plugins/B21_Vehicles/`.
+
+- Name it after your mod, e.g. `MyMod.json`. A file with the same name as one of ours (`Coupe.json` ...)
+  replaces it.
+- When the game's data has loaded, the plugin reads every `.json` file in that folder and merges them.
+- It reads the folder from disk, so the catalog must be a loose file: a catalog inside a BA2 is never read.
+- Each vehicle is keyed by its FURN: `"<plugin file>|<object ID>"`.
+  - The plugin file is its name with the extension, e.g. `MyMod.esp`.
+  - The object ID is six hex digits: the FormID without the load-order digits. FormID `0A000801` in a regular
+    plugin, or `FE00A801` in a light one, becomes `MyMod.esp|000801`.
+- A key that two catalogs both list is used only once, and which entry wins is not defined. Don't list another
+  mod's vehicles.
+- To add paint jobs to another mod's vehicle, list them in a top-level `paints` object instead, keyed by that
+  vehicle's FURN: `{ "version": 1, "paints": { "B21_Vehicles.esp|000812": [{ "name": "Red" }, { "name": "Green",
+  "swap": "MyMod.esp|000900" }] } }`. They follow the vehicle's own paints in Customize, whichever file is read
+  first. An entry with no `swap` (the model's own look) is used only when the vehicle has no paints yet, so list
+  it first for a vehicle that has none, as the shipped tractor.
+- Unknown keys are ignored.
+- A vehicle with a malformed required part is skipped. The log names the file and counts it (see
+  [Check your work](#6-check-your-work)).
+- A malformed optional field only leaves that feature off.
+
+### A minimal catalog
+
+This is enough to drive. Everything else falls back to defaults: a 5-speed automatic, a 130 km/h top speed,
+1000 health, the vanilla car explosion and a fusion core for fuel. The springs are stiff and the model's pose is taken as
+fully extended, so set `suspension` for a real car, as the [guide's catalog](adding-vehicles.md#3-write-the-json-file) does.
+
+```json
+{
+  "version": 1,
+  "vehicles": {
+    "MyMod.esp|000800": {
+      "editor_id": "MyMod_Buggy",
+      "wheels": [
+        { "node": "WheelFL", "axle": 0, "steers": true },
+        { "node": "WheelFR", "axle": 0, "steers": true },
+        { "node": "WheelRL", "axle": 1, "handbrake": true },
+        { "node": "WheelRR", "axle": 1, "handbrake": true }
+      ],
+      "physics": {
+        "chassis": { "mass": 1200.0 },
+        "wheel": { "radius": 0.4, "width": 0.25 }
+      }
+    }
+  }
+}
+```
+
+Set `physics.wheel.radius` and `width` to your wheels' size in metres: game units × 0.0142875. A 28-unit wheel
+radius is 0.4 m.
+
+### A fuller catalog
+
+This is the shipped coupe's catalog with its key and name changed. It adds the driver's pose on the steering wheel, a
+first-person eye, headlights, sounds and tuned physics.
+
+```json
+{
+  "version": 1,
+  "vehicles": {
+    "MyMod.esp|000801": {
+      "editor_id": "MyMod_Coupe",
+      "health": 800, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 1.0,
+      "first_person_eye": [0.0, 5.0, 0.0],
+      "wheels": [
+        { "node": "WheelFL", "axle": 0, "steers": true, "suspension_sag": 0.12 },
+        { "node": "WheelFR", "axle": 0, "steers": true, "suspension_sag": 0.12 },
+        { "node": "WheelRL", "axle": 1, "handbrake": true, "suspension_sag": 0.08 },
+        { "node": "WheelRR", "axle": 1, "handbrake": true, "suspension_sag": 0.08 }
+      ],
+      "rider": { "roof": 117.5,
+        "steering": { "node": "SteeringWheel", "axis": [0.0, 0.667, -0.745], "turn_deg": 80.0,
+                      "left_hand": [-12.0, 4.8, 5.0], "right_hand": [12.0, 4.8, 5.0] },
+        "lean_deg_per_g": 10.0
+      },
+      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[-76.75, 199.35, 39.0], [76.75, 199.35, 39.0]] } },
+      "sounds": {
+        "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" },
+        "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" },
+        "horn": { "start_sndr": "B21_Vehicles.esp|000833" },
+        "motor": { "start_sndr": "Fallout4.esm|116872", "stop_sndr": "Fallout4.esm|116873", "rtpc": "rpm" }
+      },
+      "physics": {
+        "chassis": { "mass": 1500.0, "torque_roll_factor": 0.3 },
+        "driver_input": { "steer_seconds": 0.25 },
+        "steering": { "max_steering_angle_deg": 30.0, "max_speed_full_steering_angle_kmh": 30.0, "shown_steering_angle_deg": 16.0 },
+        "engine": { "max_torque": 120.0 },
+        "transmission": { "top_speed_kmh": 110.0 },
+        "wheel": { "radius": 0.4, "width": 0.29, "mass": 20.0, "friction": 1.2 },
+        "suspension": { "suspension_length": 0.25, "suspension_strength": 35.0, "damping_compression": 3.0, "damping_relaxation": 1.75 }
+      }
+    }
+  }
+}
+```
+
+Forms in the catalog are `"<plugin>|<object ID>"` too.
+
+- They are looked up when the game loads; they are not plugin masters. You can use vanilla forms, as above, and
+  Fusion Vehicles' own forms, such as the horns `B21_Vehicles.esp|000830` to `00083D`, the back-up alarms `000841`
+  (big rig) and `000842` (construction), the lift `000843` (loop) and `000844` (stop), and the propeller engine
+  `000845` (start), `000846` (idle), `000847` / `000848` (flight), `000849` (wind-down), without adding a master.
+- A form that isn't loaded is logged and left out.
+
+### Field reference
+
+Every field is optional except `wheels` (and an airship has none).
+
+#### The vehicle
+
+| Field | Default | Meaning |
+|---|---|---|
+| `editor_id` | none | a name for the log |
+| `health` | 1000 | hit points (at least 1) |
+| `explosion` | `Fallout4.esm\|023D3B` (the car nuke) | the EXPL it goes off with at 0 health. The motorcycle uses the smaller `Fallout4.esm\|248435` |
+| `fuel` | true | `false` runs on nothing (the bicycle) |
+| `fuel_rate` | 1.0 | tanks or fusion cores used per half hour at full throttle (1 is a car) |
+| `fuel_type` | `"fusion_core"` | `"coolant"` or `"oil"` to run on the player's Coolant or Oil instead: a tank of 10 that fills when you get in and when it runs dry; a full tank lasts as long as a core at the same `fuel_rate`. Or an item's `"Plugin|ID"`: it runs on that item, one a full tank, taken when you get in with the tank dry and when it runs dry (the HUD and messages use the item's name) |
+| `pedal_fallback` | none | `{ "max_torque": 3.3, "top_speed_kmh": 25.0 }`: with its fuel spent the rider pedals it, with this torque (through the engine's gearing) and top speed, silent and burning nothing. Give it `rider.pedals` too (the Scout 77) |
+| `trunk` | none | the weight its trunk holds (R on foot, Trunk), e.g. 100 for a car |
+| `paints` | none | Customize's paint jobs, its own first: `[{ "name": "Blue", "swap": "Fallout4.esm\|0A8488" }, ...]`, each an MSWP for your model (vanilla's or your own plugin's), or no `swap` for the model's own look. A paint's `vehicle_name` is what a vehicle wearing it is called, unless the player renames it. A FURN with a MODS lists that swap first, and a vehicle with a `turret` gives its own look as a swap too (to copies of its materials: a swap to the same name does nothing), since going back to the own look reloads its 3D. A trailer takes its own |
+| `first_person` | true | false for a vehicle you can't see out of: it drives from the chase view only, and activating it seats you at once |
+| `hide_driver` | the opposite of `first_person` | hides the driver's body while seated |
+| `first_person_eye` | none | moves the first-person camera from the engine's spot above the seat marker, game units: to the seated driver's head, about 14 ahead of the shoulders the arms reach the steering from (the coupe: `[0, 5, 0]`). Further back, the view sits in the seat back and looking down shows the arms' open shoulder ends |
+| `chase_distance` | 650 | game units from the driver to the chase camera |
+| `lean_node` | none | the two-wheeler's lean node |
+| `flood_depth` | half the vehicle's height (its bounds' top) | game units of water above the origin that flood the vehicle: where its engine takes in air |
+| `wheels` | **required** | 2 to 16 entries, [below](#wheels-1) |
+| `wheel_collide` | the `bRayCastWheels` setting (off: `"linearcast"`) | `"raycast"`: each wheel feels the ground with one ray down from its hub, so rock faces and kerb edges never push it back and it rises only once the hub is over them (Starfield's REV-8). `"linearcast"`: the whole tyre is swept down, so it rides up a kerb with its front. Any other value drops the vehicle |
+| `rider` | none | the driver's pose; without it the driver keeps the stock sitting animation |
+| `fx` | none | headlights, [below](#headlights-fx) |
+| `sounds` | none | [below](#sounds) |
+| `physics` | a default car | [below](#physics) |
+| `seats` | none | companions' seats: `[{ "offset": [x, y, z] }, { "offset": [x, y, z] }, ...]`, the driver's and then one for each companion, filled in order. A companion goes where their offset is relative to the first (metres, the vehicle's axes); the driver stays at the FURN's marker. `"stand": true` on one is a deck or cabin floor, where they stand instead of sitting. See `Coupe.json` |
+| `back` | false | true: companions without a seat ride too, out of sight (a van's cargo space). See `Van.json` |
+| `armor` | 1 (0.25 with a `lean_node`) | the share of its riders' damage the vehicle takes, 0 to 1 |
+| `hop_height` | 0.3 | metres the front-wheel hop lifts the front; 0 for none |
+| `reorient` | `{ "strength": 10, "damping": 4 }` | how hard the roll-over assist pushes it back upright |
+| `repair` | a car's, scaled by `health` | the scrap a full repair takes: `{ "steel", "rubber", "oil", "gears", "screws", "circuitry" }` |
+| `wreck` | none (its own model, charred) | a form whose model it becomes when destroyed, such as a STAT |
+| `hulks` | none | wrecks in the world, as base forms (`["Plugin.ext\|ObjectID", ...]`), that can be restored into this vehicle and looted |
+| `kept_wrecks` | none | placed wrecks of those bases, as references (`["Plugin.ext\|ObjectID", ...]`), that stay wrecks: a quest's, or one in a room too small |
+| `restore_items` | none | items a restore takes besides its scrap: `{ "<form>": count }` |
+| `wreck_loot` | `B21_Vehicles.esp\|000940` | the CONT a searched hulk holds |
+| `skid` | tyre marks on, as wide as the tyres | `{ "marks": false }` for none, `"width"` in game units |
+| `weapons`, `turret` | none | [below](#weapons-and-turrets) |
+| `interior` | none | a cell you can walk into, [below](#a-walk-in-interior-interior). A malformed one drops the vehicle |
+| `gunners` | none | guns humanlike companions man when you get in, one each. `yaw_node` (+Y out of the door) and `tilt_node` under it turn onto enemies; `facing_deg` is the door's way, right of the nose; `left_grip` / `right_grip` are in the tilt node's frame; `floor` is the cabin floor's height. The rest is a weapon's, with one muzzle. See `Gunship.json` |
+
+#### Wheels
+
+`wheels` is a list. Every entry needs `node` and `axle`, and both axle 0 and axle 1 must be used: Havok's
+vehicle has exactly two axles.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `node` | **required** | the wheel's node in the model |
+| `axle` | **required** | 0 or 1, normally 0 front and 1 rear |
+| `steers` | false | turns with the steering |
+| `counter_steers` | false | turns the other way, for a rear-steered wheel (the forklift's) |
+| `steer_ratio` | 1 with `steers`, -1 with `counter_steers`, else 0 | the tangent of its steering angle as a share of the steering one's, for wheels between the ends that turn about the same point (the tank's) |
+| `handbrake` | false | locked by the handbrake key, and while the vehicle stands with no pedal pressed |
+| `torque_ratio` | equal share | this wheel's share of the engine's torque. Rear-wheel drive is 0 front, 0.5 each rear. Below 30 km/h every driven wheel takes an equal share, back to these by 40 (for hills) |
+| `driven` | true | false: never driven, whatever the player picks (the APC's middle axle, the shop vac's hidden skid). Implies `torque_ratio` 0 |
+| `track_offset` | 0 | metres to the right of its node. Two entries on one node, at -0.35 and 0.35, hold a two-wheeler up (the motorcycle) |
+| `suspension_sag` | 0 | metres the springs are already compressed in the pose the model shows, which is also how far the wheel drops below that pose when nothing is under it. 0 for wheels modelled hanging; cars use about 0.1 (the coupe 0.12 front and 0.08 rear). For the body to rest where the model shows it, the wheels' `suspension_strength` x `suspension_sag` should add up to about 14.8 (what a kg weighs on them); otherwise it settles lower or higher when the car first moves |
+| any `wheel`, `suspension` or `brake` key from [physics](#physics) | the physics group's value | overrides it for this wheel, e.g. a bigger `radius` on the tractor's rear wheels |
+
+#### Driver's pose (`rider`)
+
+| Field | Default | Meaning |
+|---|---|---|
+| `roof` | none (open) | the height of the roof's underside over the seat (game units): the driver's head ducks under it |
+| `lean_deg_per_g` | 10 | the driver leans this many degrees per g of acceleration: positive away from a turn's centre (a car seat), negative into it (a motorbike); forward under braking either way |
+| `looseness` | 0.25 | how loosely the driver rides, 0 to 1: the upper body lags speeding up, braking and turns, leans past and settles back, and bounces over bumps, while the hands stay on the steering and the feet on `feet`. 0 is stiff; the motorcycle and dirt bike use 0.7. Third person only; `[Vehicles] fRiderLooseness` scales it |
+| `arm_reach` | 0.95 | how straight the first-person arms are, 0.8 to 0.99 (the bikes 0.98) |
+| `steering.node` | none | the steering node; the hands hold it as it turns |
+| `steering.axis` | `[0, 1, 0]` | the axis it turns about, pointing away from the driver (down the steering column) |
+| `steering.turn_deg` | 80 | how far it turns at full lock |
+| `steering.left_hand`, `right_hand` | none | the middle of what each hand holds, game units from the node's centre |
+| `steering.left_grip`, `right_grip` | along the rim | the direction the held bar runs under each hand, index finger to little finger (handlebars) |
+| `steering.grip_radius` | 1.2 | the held bar's radius, game units |
+| `feet.left`, `feet.right` | none (the sit animation's feet) | the middle of each footpeg or footboard, `[x, y, z]` in the model's frame, game units (as `fx.lamps.at`). In third person the driver's legs bend to put the ball of each foot on it. Give both or neither. Measure them from the mesh: the Motorcycle's are the footpads on its frame rails, `[-28.3, 3.9, 31.7]` and `[28.3, 3.9, 31.7]` |
+
+#### Headlights (`fx`)
+
+| Field | Meaning |
+|---|---|
+| `fx.headlight` | the LIGH placed while the lights are on. The shipped vehicles use `Fallout4.esm\|22B18F`, the workshop spotlight's beam: 1024 units' reach, a 70 degree cone, no shadows. Without it the vehicle has no headlights and no R key |
+| `fx.lamps.at` | the middle of each lens's face, `[[x, y, z], ...]` in game units. The beam starts at their average and dips to meet the road |
+
+The lens shapes under `B21Veh_Lens` light up with the beam.
+
+#### Sounds
+
+`sounds` maps an event to `{ "start_sndr": "<plugin>|<SNDR>", "stop_sndr": ... }`. Each entry is optional.
+
+| Event | Played |
+|---|---|
+| `motor` | the engine loop while the engine has power (`stop_sndr` when it stops). Its pitch follows the engine's RPM; `"rtpc": "speed"` makes it follow the speed instead. `"pitch": [idle, full]` sets the pitch range (default `[0.8, 1.6]`; a recorded idle wants `1.0` at idle) |
+| `idle` | a recorded engine's idle beside `motor`, its drive (the motorcycle's). The two cross equal-power by the rpm (the drive alone from a third of the way up its range) or the pedal (half each when it is pressed at idle), gliding, so no `throttle_db` on either |
+| `flight`, `jet` | an aircraft's further engine loops beside `motor` (a propeller's flight note, a burner's roar), each as loud as the throttle with `"throttle_db": [idle, full]` |
+| `engine_start` | once as the engine comes alive (getting in, a fresh fusion core); `motor`, `idle`, `flight`, `jet` and the tracks wait until it has ended, or with `"loops_after": <seconds>` until then, starting under the start's own decay |
+| `tracks`, `tracks_slow` | a tracked vehicle's track loops beside `motor`, pitched and as loud as their `rtpc` says (the tank's: `"rtpc": "speed"`, silent standing) |
+| `gear_change` | once as the gearbox changes up one gear with the pedal down, at 5 km/h or more, at most every 4 s and not within 2 s of a downshift (a kerb drops a gear and climbs straight back) |
+| `horn` | once per press of H |
+| `reverse` | a loop while the gearbox is in reverse and the vehicle backs up or S is held (a back-up alarm) |
+| `lift` | a loop at the lift's arms while they move (`stop_sndr` as they stop) |
+| `headlight_on`, `headlight_off` | when the lights are switched |
+| `tire_front_left`, `tire_front_right`, `tire_rear_left`, `tire_rear_right` | a rolling loop while that wheel is on the ground above 3 km/h. They belong to the first four `wheels` entries, in order, whatever their names |
+
+#### Physics
+
+Every physics key is optional, and a missing one keeps the default car's value. Don't type the `|`: it lists
+alternatives. `unit_inertia_yaw|roll|pitch` stands for three keys: `unit_inertia_yaw`, `unit_inertia_roll` and
+`unit_inertia_pitch`.
+
+| Group | Keys you will most likely set |
+|---|---|
+| `chassis` | `mass` (kg, default 1000), `torque_roll_factor` (lower rolls less in corners) |
+| `driver_input` | `steer_seconds` (time from centre to full lock), `auto_reverse` (S reverses after a stop, default true) |
+| `steering` | `max_steering_angle_deg` (35), `max_speed_full_steering_angle_kmh` (70), `shown_steering_angle_deg` (how far the drawn wheels turn, when fenders allow less) |
+| `engine` | `max_torque` (500), `min_rpm` (1000), `opt_rpm` (5500), `max_rpm` (7500) |
+| `transmission` | `top_speed_kmh` (130), `gear_ratios` (default `[2.0, 1.5, 1.15, 0.9, 0.75]`), `reverse_gear_ratio` (0 = first gear's) |
+| `wheel` | `radius` (0.4 m), `width` (0.2 m), `mass` (10 kg), `friction` (1.5) |
+| `suspension` | `suspension_length` (0.35 m), `suspension_strength` (50), `damping_compression` (2), `damping_relaxation` (2), `suspension_sag` (0) |
+| `brake` | `max_braking_torque` (1500) |
+
+The full key list:
+
+- `chassis`: `mass`, `gravity`, `unit_inertia_yaw|roll|pitch`, `torque_roll|pitch|yaw_factor`, `extra_torque_factor`, `friction_equalizer`, `normal_clipping_angle_cos`, `max_friction_solver_mass_ratio`, `max_velocity_for_positional_friction`
+- `driver_input`: `slope_change_point_x`, `initial_slope`, `dead_zone`, `auto_reverse`, `steer_seconds`
+- `steering`: `max_steering_angle_deg`, `max_speed_full_steering_angle_kmh`, `shown_steering_angle_deg`
+- `engine`: `max_torque`, `min_rpm`, `opt_rpm`, `max_rpm`, `torque_factor_at_min|max_rpm`, `resistance_factor_at_min|opt|max_rpm`, `clutch_slip_rpm`
+- `transmission`: `downshift_rpm`, `upshift_rpm`, `clutch_delay_time`, `reverse_gear_ratio`, `gear_ratios`, `top_speed_kmh`, `primary_transmission_ratio`
+- `brake`: `max_braking_torque`, `min_pedal_input_to_block`, `wheels_min_time_to_block`
+- `wheel`: `radius`, `width`, `mass`, `friction`, `viscosity_friction`, `max_friction`, `slip_angle`, `force_feedback_multiplier`, `max_contact_body_acceleration`, `torque_ratio`
+- `suspension`: `suspension_length`, `suspension_sag`, `suspension_strength`, `damping_compression`, `damping_relaxation`
+- `aerodynamics`: `air_density`, `frontal_area`, `drag_coefficient`, `lift_coefficient`, `extra_gravity`
+- `velocity_damper`: `normal_spin_damping`, `collision_spin_damping`, `collision_threshold`
+
+The shipped catalogs are the best tuning references: a light car (Zip), a heavy one (van), a bike (Motorcycle) and
+a tracked vehicle (Tank).
+
+### Other features
+
+Each shipped catalog that uses these fields shows them working:
+
+| Feature | Fields | Model needs | Example |
+|---|---|---|---|
+| Mounted weapons | `weapons` (or `weapon` + `turret`), [below](#weapons-and-turrets) | muzzle or turret nodes | `APC.json`, `Tank.json` |
+| Turning on the spot | `pivot_deg_per_s` | nothing | `Tank.json`, `Megaloader.json` |
+| Tracks | `tracks` (a road wheel's `wheels`: the physics wheel it rides), `chains` (a pulley's fourth entry: the physics wheel that lifts it; `hinged` links) | a node per track wheel and per link | `Tank.json` |
+| Loader arms | `lift` | arm, carriage and cylinder nodes; to lift anything, a keyframed collision (layer `ANIMSTATIC`) on the forks' or bucket's node, as the drawn lift alone passes through things | `Megaloader.json` |
+| Crane boom and hook | `lift` with `stretch` cylinders (wires and struts with no rod), `hook`: `node`, `reach` (default 150), `beam` (reels the load up: the UFO's) | boom, hook-block and wire nodes; a hook point node under the hook block | `Crane.json` |
+| Planes | `plane`: `flight`, `gear`, `flaps`, `ailerons`, `elevators`, `rudders`, `propeller`, `flames` | a node per moving part | `StingRay.json`, `76_Biplane.json` |
+| Vertibirds | `rotor`: `flight`, `rotors`, `nacelles`, `gear` | rotor and nacelle nodes | `Vertibird.json`, `UFO.json` |
+| Airships | `airship`: speeds, `hull_min`, `hull_max`, `exit`, `props`; no `wheels` | a keyframed collision to walk on | `Prydwen.json` |
+| Hover cars | `hover`: `height`, `half_beam`, `half_length`, `thrust`, `top_speed_kmh`, `turn_deg_per_s` | wheel nodes, as a boat's | `76_FlyingCar.json` |
+| Boost and jump jets | `boost`, `boost_tuning`, `fx.thrusters`, `fx.vertical_thrusters` | thruster nodes | `76_FlyingCar.json` |
+| Pedals, oars, a paddle | `rider.pedals`, `rider.oars`, `rider.paddle` | a node per crank, pedal, oar or paddle | `Tricycle.json`, `Rowboat.json`, `76_Canoe.json` |
+| A trailer | `trailer`: `form` (an ACTI), `hitch`, `kingpin`, `axle`, and its own `wheels` and `physics` | a model of its own | `TruckTrailer.json` |
+| Boats | `boat`: `draft`, `half_beam`, `half_length`, `propeller`, `thrust`, `top_speed_kmh`, `turn_deg_per_s`, `propeller_spin` (screws that turn: `node`/`nodes`, `axis`, `rpm`, as a plane's `propeller`) | the origin at the keel; a node per screw with its origin at the hub, if it is to turn; four empty wheel nodes at the hull's corners (they never touch anything, but `wheels` still needs them); a collision fitted to the hull up to the gunwale, leaving out masts and cabins | `BoatFishing.json`, `BoatTug.json` |
+| Dust from the wheels | `surfaces.dust` | nothing | |
+| Companion remarks | `barks` | nothing | |
+| Moving suspension | `links` | a node per arm, strut, axle or tie rod | below |
+| A walk-in interior | `interior`: `entry`, `exits`, `door` | nothing; an interior cell with its own doors | below |
+
+### A walk-in interior (`interior`)
+
+A houseboat, an RV or a flying house can have a room inside: an interior cell of your own plugin, or of the mod
+you are patching.
+
+```json
+"interior": {
+  "entry": "MyHome.esp|0275F0",
+  "exits": ["MyHome.esp|0275F0", "MyHome.esp|05AD8B"],
+  "door": [-150, 0, 0]
+}
+```
+
+- `entry`: a reference inside the cell, such as a marker or the inside of the exit door. **Go inside**, in the
+  vehicle menu (R on foot), puts the player there. It shows only while the vehicle is parked: nobody at the
+  wheel, not flying a route, not wrecked. Companions come along as they do through any door.
+- `exits`: the cell's doors out (references). Using one never runs the door's own teleport: the player comes out
+  beside the vehicle instead. List every exit door the cell has, or one of them leads somewhere else.
+- `door`: where they come out, in the model's frame and game units (`seats` offsets are metres; this is not). They face
+  away from the vehicle, so pick a point outside its sides.
+
+Which vehicle the exit leads to: the one the player last went inside (the save keeps it). Failing that, the nearest
+loaded vehicle of that kind, then any that still exists. If none does (wrecked, disabled, deleted), the door takes the
+player wherever it always did, so give the exit door a teleport of its own as a fallback.
+
+An interior with fast travel of its own (buttons that leave one exit door enabled, the one leading to where you
+travelled) can take the vehicle along: `stops` maps each exit door to the reference it leads out beside (the
+destination's own APC, say), and `stop_place` is where the vehicle stands, `[x, y, z, yaw degrees]` in that
+reference's frame. Leaving by an exit other than the one enabled when you went inside moves the vehicle to that
+stop first. See the APC Home in B21_VehiclesPatches.
+
+A plugin that is not loaded skips the vehicle, as with any catalog. If the exits' plugin is missing, the log names each one.
+
+### Moving suspension (`links`)
+
+Arms, struts, axles and tie rods modelled into the body stay still. Cut each one onto a node of its own and list
+it in `links`, and the plugin poses it every frame from the same wheel travel and steering it draws the wheels with.
+
+```json
+"links": [
+  { "node": "ArmFL",    "kind": "arm",   "wheels": ["WheelFL"] },
+  { "node": "TieRodFL", "kind": "steer", "wheels": ["WheelFL"], "attach": [-70.0, 92.0, 26.0] },
+  { "node": "StrutFL",  "kind": "strut", "wheels": ["WheelFL"], "attach": [-74.0, 102.6, 34.0],
+    "rod": "StrutFLRod", "spring": "StrutFLSpring", "spring_length": 18.0 },
+  { "node": "AxleR",    "kind": "axle",  "wheels": ["WheelRL", "WheelRR"] }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `node` | the part's node, directly under the root (or the lean node). Put its origin at the end that stays on the body: an arm's inner pivot, a strut's top mount, the middle of an axle |
+| `kind` | `arm`, `steer`, `strut` or `axle` (below) |
+| `wheels` | the wheel node names it follows: one, or two for an `axle` |
+| `attach` | where its other end meets the wheel side, in game units in the model's frame. Default: the first wheel's centre |
+| `target` | instead of `attach`: a node to aim at wherever it has gone, for a skinned part whose far end is weighted to that node (as the converted REV-8's arms are). It never stretches, and it may hang under another link |
+| `rod` | `strut` only: the lower tube, a node right under the strut at the same origin |
+| `spring` | `strut` only: the coil, a node right under the strut with its origin at the spring's top seat |
+| `spring_length` | the spring's length along the strut, game units. Default: from its top seat to `attach` |
+
+- **arm** (wishbone, trailing arm, swingarm): turns about its origin to point at the attach point as the wheel moves
+  up and down, and stretches along its length to keep its end on the hub (the drawn wheel moves straight up, so a
+  sloping arm's reach changes).
+- **steer** (tie rod, drag link): an arm whose attach point also turns with the wheel's steering, about the wheel's
+  centre.
+- **strut** (shock, coilover, oleo leg): turns to point at the attach point without stretching. Its `rod` slides out
+  and in to keep the length from mount to attach point, and its `spring` stretches along the strut by the same
+  amount, keeping the coils' width.
+- **axle** (beam axle, bogie): rides up with its two wheels' average and rolls to stay on both. With one wheel it
+  carries the hub: up and down with it and round with its steering about its own origin, so put that on the
+  steering axis (a knuckle at its kingpin; a motorcycle fork's lower sliders, which can hang under the steering node
+  with their wheel). A wheel node hung under its own one-wheel axle moves with it and only spins itself; put that
+  axle's origin at the wheel's centre.
+
+The plugin poses links in the order they are listed, so list a link after any link it hangs under or aims at. It
+skips a link whose node or target it cannot find (it says so in `B21_Vehicles.log`) and drops an entry with an
+unknown kind or wheel. `tools/make_model.py` cuts these parts the way it cuts a steering wheel: a `boxes` entry per
+part, its `centre` being the node's origin (the pivot), and `split` when the part is fused to the body.
+
+### Weapons and turrets
+
+The shipped APC ([its catalog](#a-full-catalog-the-apc)) has a machine gun in a turret and two cannons in the hull. The
+turret is part of its model: three nodes, each under the one before.
+
+| Node | Where | Moves |
+|---|---|---|
+| `B21Veh_TurretAim` | the turret's pivot | turns left and right |
+| `C_Head` | the barrel's pivot | tilts up and down |
+| `ProjectileNode` | the muzzle | fires |
+
+- All three nodes keep the root's axes, with the gun pointing along +Y.
+- The turret turns toward where the camera aims, at the `turret` rates (degrees a second). The reticle shows where
+  the barrel points.
+- Each `weapons` entry is one weapon. Q switches between them, and the first is selected when you get in.
+  - The machine gun (`1B5EDD`) has no `muzzles`, so it fires from the turret's `ProjectileNode`.
+  - The cannons (`0FD11B`, the Broadsider) name two `muzzles` in the hull and fire them in turn.
+  - A muzzle fixed to the hull doesn't turn. It fires toward the aim within 20 degrees either side, 20 down and
+    15 up (`aim` changes this).
+
+| Weapon field | Meaning |
+|---|---|
+| `weapon` | Any WEAP. Its projectile is what fires. |
+| `ammo` | Rounds are loaded from your inventory. Without it the ammo is unlimited. |
+| `projectile` | A PROJ fired instead of the ammo's. The APC's cannons fire a tank shell. |
+| `shots_per_charge`, `recharge_seconds` | The weapon's meter: shots per full charge, and the time to refill it. |
+| `fire_sndr` | Its fire sound. |
+| `muzzles` | Nodes in the vehicle's model, fired in turn. A muzzle under `C_Head` aims with the turret, as the tank's two barrels do. `{ "node": …, "recoil": …, "travel": … }` slides a barrel node back as it fires. |
+
+A turret that isn't part of the model:
+
+- Put a `TurretBase` node in the vehicle's model.
+- `turret.model` loads a turret there: any NIF, or the weapon's own model when absent. `turret.offset` places it, and
+  `turret.muzzle_node` names its muzzle.
+- That model turns at its `C_Spine` bone and tilts at `C_Head`. Starfield's REV-8 is built this way.
+
+### A full catalog: the APC
+
+This is the shipped `APC.json`. It has:
+
+- six wheels on three beam axles;
+- a machine gun in a turret, and two cannons in the hull;
+- wrecks in the world that can be restored and hold military loot.
+
+```json
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles.esp|000802": {
+      "editor_id": "B21_Veh_APC",
+      "paints": [{ "name": "Clean", "swap": "B21_Vehicles.esp|0008B6" }, { "name": "Dirty", "swap": "B21_Vehicles.esp|0008B7" }],
+      "reorient": { "strength": 10.0, "damping": 4.0 },
+      "trunk": 300,
+      "health": 3000, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 2.0,
+      "repair": { "steel": 60, "rubber": 16, "oil": 10, "gears": 10, "screws": 24, "circuitry": 6 },
+      "hulks": ["Fallout4.esm|19432F",
+        "Fallout4.esm|120921", "Fallout4.esm|152188", "Fallout4.esm|177F00",
+        "SeventySix.esm|120921", "SeventySix.esm|152188", "SeventySix.esm|177F00", "SeventySix.esm|19432F"], "restore_items": { "Fallout4.esm|075FE4": 2 },
+      "wreck_loot": "B21_Vehicles.esp|000947",
+      "first_person": false,
+      "chase_distance": 1600.0,
+      "weapons": [
+        { "weapon": "Fallout4.esm|1B5EDD", "ammo": "Fallout4.esm|01F278", "recharge_seconds": 3.0, "shots_per_charge": 12, "fire_sndr": "B21_Vehicles.esp|000868" },
+        { "weapon": "Fallout4.esm|0FD11B", "ammo": "Fallout4.esm|0FD11C", "muzzles": ["B21Veh_CannonMuzzleL", "B21Veh_CannonMuzzleR"],
+          "recharge_seconds": 1.75, "shots_per_charge": 1, "fire_sndr": "Fallout4.esm|0F583B", "projectile": "B21_Vehicles.esp|000924" }
+      ],
+      "turret": { "yaw_deg_per_s": 60.0, "pitch_deg_per_s": 40.0 },
+      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[-106.8, 201.4, 119.8], [106.8, 201.4, 119.8]] } },
+      "sounds": { "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" }, "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" }, "horn": { "start_sndr": "B21_Vehicles.esp|000836" },
+        "engine_start": { "start_sndr": "B21_Vehicles.esp|00085C", "loops_after": 1.0 },
+        "idle": { "start_sndr": "B21_Vehicles.esp|00085D", "rtpc": "rpm", "pitch": [1.0, 1.5] },
+        "motor": { "start_sndr": "B21_Vehicles.esp|00085E", "stop_sndr": "B21_Vehicles.esp|00085F", "rtpc": "rpm", "pitch": [0.8, 1.1] },
+        "gear_change": { "start_sndr": "B21_Vehicles.esp|000860" }
+      },
+      "wheels": [
+        { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.25 },
+        { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.25 },
+        { "node": "WheelML", "axle": 1, "driven": false },
+        { "node": "WheelMR", "axle": 1, "driven": false },
+        { "node": "WheelRL", "axle": 1, "handbrake": true, "steer_ratio": -0.995, "torque_ratio": 0.25 },
+        { "node": "WheelRR", "axle": 1, "handbrake": true, "steer_ratio": -0.995, "torque_ratio": 0.25 }
+      ],
+      "links": [
+        { "node": "B21Veh_AxleF", "kind": "axle", "wheels": ["WheelFL", "WheelFR"] },
+        { "node": "B21Veh_AxleM", "kind": "axle", "wheels": ["WheelML", "WheelMR"] },
+        { "node": "B21Veh_AxleR", "kind": "axle", "wheels": ["WheelRL", "WheelRR"] }
+      ],
+      "physics": {
+        "chassis": { "mass": 6000.0, "torque_roll_factor": 0.3 },
+        "driver_input": { "steer_seconds": 0.35 },
+        "steering": { "max_steering_angle_deg": 28.0, "max_speed_full_steering_angle_kmh": 25.0 },
+        "engine": { "max_torque": 280.0 },
+        "transmission": { "top_speed_kmh": 70.0 },
+        "wheel": { "radius": 0.715, "width": 0.4, "mass": 60.0, "friction": 1.2 },
+        "suspension": { "suspension_length": 0.35, "suspension_sag": 0.12, "suspension_strength": 20.5,
+                        "damping_compression": 3.0, "damping_relaxation": 1.75 }
+      }
+    }
+  }
+}
+```
+
+What each part does, from the top:
+
+| Field | In the APC |
+|---|---|
+| `B21_Vehicles.esp\|000802` | Its FURN, `B21_Veh_APC`. |
+| `paints` | Two paint jobs, each a material swap (MSWP). |
+| `reorient` | How hard the roll-over assist pushes it back upright. |
+| `trunk` | Holds 300 weight. |
+| `health`, `explosion` | 3000 hit points; the vanilla car nuke at 0. |
+| `fuel_rate` | Burns its fuel twice as fast as a car. It has no `fuel_type`, so its fuel is a fusion core. |
+| `repair` | The scrap a full repair takes. |
+| `hulks` | The APC wreck bases in Fallout4.esm and SeventySix.esm. Their placed copies restore into this vehicle and can be looted. |
+| `restore_items` | Restoring also takes 2 fusion cores (`Fallout4.esm\|075FE4`). |
+| `wreck_loot` | The military loot container, so its wrecks also hold a gun and armor. |
+| `first_person` | `false`: there is no view from inside. Getting in seats and hides you at once, and you drive from the chase view. |
+| `chase_distance` | The chase camera sits 1600 units back. |
+| `weapons`, `turret` | [Weapons and turrets](#weapons-and-turrets). |
+| `fx` | The headlight beam (a LIGH) and where the two lamps are. |
+| `sounds` | Horn, headlight clicks, engine start, an idle and a drive loop pitched by the rpm, and a gear change. |
+| `wheels` | Six wheels. The front pair steers and the rear pair steers the other way (`steer_ratio` -0.995 turns all about the middle axle's line). The middle and rear pairs share axle 1. Front and rear drive (`torque_ratio` 0.25 each); the middle only rolls (`driven` false). The rear pair holds the handbrake. |
+| `links` | Three beam axles, each riding up and rolling with its two wheels. |
+| `physics` | 6 tonnes, 280 Nm, 70 km/h, 0.715 m wheels, and its springs. |
+
+## 5. Files and packing
+
+```
+Data/
+  MyMod.esp                                   your plugin: the FURN records
+  MyMod - Main.ba2                            Meshes/MyMod/..., Materials/MyMod/... (General format)
+  MyMod - Textures.ba2                        Textures/MyMod/... (DX10 format)
+  F4SE/Plugins/B21_Vehicles/MyMod.json        the catalog, loose
+```
+
+- Use your own folder names (`Meshes/MyMod/`, `Materials/MyMod/`, `Textures/MyMod/`). Never put a file at a
+  vanilla path or at one of Fusion Vehicles' paths: it would replace that file for every player. Pointing your model
+  at vanilla materials and textures is fine.
+- Name the archives after your plugin (`<plugin> - Main.ba2`, `<plugin> - Textures.ba2`), so the game loads
+  them with it.
+- Fusion Vehicles ships version 1 archives, which both supported runtimes (1.10.163 and the
+  latest) read. Newer archive versions don't load on 1.10.163.
+- The catalog can't go in an archive. It must stay a loose file.
+- Your plugin can be light (ESL-flagged). It needs no master besides `Fallout4.esm`.
+
+## 6. Check your work
+
+Run these with `modkit`, the free command-line toolkit
+([download](https://github.com/Bryant-21/modkit21/releases); `nif render` isn't in version 1.9.1 or older):
+
+```
+modkit nif inspect --path Meshes/MyMod/MyCar.nif --block -1
+modkit nif collision-report Meshes/MyMod/MyCar.nif
+modkit nif validate Meshes/MyMod/MyCar.nif
+modkit nif render Meshes/MyMod/MyCar.nif -o MyCar.png --views side,front,top --color-parts
+modkit esp check-errors MyMod.esp --no-fail
+modkit esp check-runtime-hazards MyMod.esp
+modkit archive list "MyMod - Main.ba2"
+```
+
+- `inspect` prints the node tree. Check that the wheel and steering nodes are named as in the catalog, the
+  collision is on the root, and `BSX` is there.
+- `collision-report` should show one body with `"collisionLayer": 2` (ANIMSTATIC).
+- `render` draws the model from the side, front and top, one colour per part. Check that the nose points up
+  the sheet in the top view, the wheels are separate parts, and the origin is on the ground.
+- `check-errors` and `check-runtime-hazards` check the plugin.
+- `archive list` shows the paths inside the archive.
+- Validate the catalog's JSON in any JSON validator.
+
+Then, in game:
+
+1. Carry its fuel: a fusion core, unless the catalog sets `fuel_type` or `"fuel": false`.
+2. Open the console, enter `help MyMod 4` to find your FURN, then `player.placeatme <FormID>`.
+3. Activate the vehicle ("Drive") and drive it.
+
+The plugin's log, `Documents\My Games\Fallout4\F4SE\B21_Vehicles.log`, says what it made of your vehicle. The
+first five lines come when the game loads; the others come the first time the vehicle is driven:
+
+| Log line | Meaning |
+|---|---|
+| `vehicles: MyMod.json: 1 vehicles, 0 paint lists, 0 malformed` | the catalog was read. A malformed vehicle has a bad key or one of these: a missing or bad `wheels`, an axle other than 0 or 1, one axle unused, fewer than 2 or more than 16 wheels, a mass of 0 or less, a unit inertia of 0 or less, a `slope_change_point_x` of exactly 1, a `top_speed_kmh` of 0 or less with no `primary_transmission_ratio`, more than 16 `gear_ratios`, a `suspension_strength` of 0 or less, a negative `suspension_sag` |
+| `vehicles: <path>\MyMod.json is not a JSON object` | a syntax error in the file |
+| `vehicles: MyMod.esp\|000800 (...) is not a loaded FURN` | the key is wrong, or the plugin isn't enabled |
+| `vehicles: MyMod_Buggy (MyMod.esp): its model ... is not installed` | the FURN's model path doesn't match a file |
+| `vehicles: MyMod_Buggy 0A000800: 4 wheels, 0 seats, 1200 kg` | the vehicle is set up |
+| `... has no bhkNPCollisionObject on its NIF root; it cannot drive` | the collision is missing or not on the root |
+| `... chassis body has no dynamic motion` | the collision body is static: refit it with layer `ANIMSTATIC` |
+| `... has no wheel node WheelFL` | a wheel node's name doesn't match the catalog |
+| `... has no steering node ...`, `... has no lean node ...` | that feature is off: check the name |
+
+## 7. Common mistakes
+
+| What you see | Why | Fix |
+|---|---|---|
+| The engine revs but the car doesn't move | the collision reaches the ground (wheels or low parts in the hull), so the wheels carry no weight | refit the collision to the body only, without the wheels and low-hanging parts |
+| The wheels don't turn, or the body turns with them | the wheels are still part of the body mesh, or the body is under a wheel node | split each wheel into its own shape under its own node |
+| A wheel wobbles or orbits | its mesh isn't centred on its node | put the node at the hub and give the shape the opposite offset |
+| The steering wheel swings round the dashboard | its node isn't at the rim's centre on the column | move the node to the centre and offset the mesh back |
+| It drives sideways or backwards | the nose isn't along +Y | turn the model and bake the turn into the vertices |
+| It sinks into or floats above the ground, or drops when you get in | the origin isn't on the ground, or `suspension_sag` doesn't match the model's pose | set the origin on the ground, then tune `suspension_sag` |
+| The car is tiny, huge or wildly slow or fast | the wheel `radius` and `width` are in game units, not metres | multiply game units by 0.0142875 |
+| "It cannot drive" in the log | no collision on the root, or a static body | see [The chassis collision](#the-chassis-collision) |
+| Nothing happens and the log doesn't name your vehicle | the catalog is in an archive, in the wrong folder, or not `.json` | put it loose in `Data/F4SE/Plugins/B21_Vehicles/` |
+| One of our vehicles stopped working | your catalog has the same file name as one of ours | rename yours |
+| The headlights shine but the lenses stay dark | the lens shapes use a `.bgem` effect material, or aren't under `B21Veh_Lens` | light a `.bgsm` shape (the bulb or reflector) under that node |

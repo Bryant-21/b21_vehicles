@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles76.esp|0008E0": {
+      "editor_id": "B21_Veh76_ArmyAPC",
+      "build_class": "big_road", "armored": true,
+      "paints": [{ "name": "Army", "swap": "B21_Vehicles76.esp|0008E1" }, { "name": "Rust", "swap": "SeventySix.esm|645351" }],
+      "reorient": { "strength": 10.0, "damping": 4.0 },
+      "trunk": 300,
+      "health": 3000, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 2.0,
+      "wreck": "B21_Vehicles76.esp|000A18", "repair": { "steel": 60, "rubber": 16, "oil": 10, "gears": 10, "screws": 24, "circuitry": 6 },
+      "hulks": ["SeventySix.esm|5FAB9D", "SeventySix.esm|645350"], "restore_items": { "Fallout4.esm|075FE4": 2 },
+      "wreck_loot": "B21_Vehicles.esp|000947",
+      "first_person": false,
+      "pivot_deg_per_s": 30.0,
+      "skid_steer": true,
+      "chase_distance": 1600.0,
+      "weapons": [
+        { "weapon": "Fallout4.esm|1B5EDD", "ammo": "Fallout4.esm|01F278", "recharge_seconds": 3.0, "shots_per_charge": 12, "fire_sndr": "B21_Vehicles.esp|000868" },
+        { "weapon": "Fallout4.esm|0FD11B", "ammo": "Fallout4.esm|0FD11C", "muzzles": ["B21Veh_CannonMuzzleL", "B21Veh_CannonMuzzleR"],
+          "recharge_seconds": 1.75, "shots_per_charge": 1, "fire_sndr": "Fallout4.esm|0F583B", "projectile": "B21_Vehicles.esp|000924" }
+      ],
+      "turret": { "yaw_deg_per_s": 60.0, "pitch_deg_per_s": 40.0 },
+      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[-137.41, 323.25, 131.13], [137.41, 323.25, 131.13]] } },
+      "sounds": { "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" }, "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" }, "horn": { "start_sndr": "B21_Vehicles.esp|000836" },
+        "engine_start": { "start_sndr": "B21_Vehicles.esp|00085C", "loops_after": 1.0 },
+        "idle": { "start_sndr": "B21_Vehicles.esp|00085D", "rtpc": "rpm", "pitch": [1.0, 1.5] },
+        "motor": { "start_sndr": "B21_Vehicles.esp|00085E", "stop_sndr": "B21_Vehicles.esp|00085F", "rtpc": "rpm", "pitch": [0.8, 1.1] },
+        "gear_change": { "start_sndr": "B21_Vehicles.esp|000860" },
+        "tracks_slow": { "start_sndr": "B21_Vehicles.esp|00085A", "rtpc": "speed", "pitch": [0.8, 1.4], "throttle_db": [60.0, -420.0] },
+        "tracks": { "start_sndr": "B21_Vehicles.esp|00085B", "rtpc": "speed", "pitch": [0.7, 1.15], "throttle_db": [60.0, -30.0] }
+      },
+      "back": true,
+      "wheels": [
+        { "node": "TrackWheelL1", "axle": 0, "suspension_strength": 4.02, "damping_compression": 0.62, "damping_relaxation": 0.62 },
+        { "node": "TrackWheelR1", "axle": 0, "suspension_strength": 4.02, "damping_compression": 0.62, "damping_relaxation": 0.62 },
+        { "node": "TrackWheelL2", "axle": 0, "suspension_strength": 13.67, "damping_compression": 2.1, "damping_relaxation": 2.1 },
+        { "node": "TrackWheelR2", "axle": 0, "suspension_strength": 13.67, "damping_compression": 2.1, "damping_relaxation": 2.1 },
+        { "node": "TrackWheelL3", "axle": 1, "handbrake": true, "suspension_strength": 23.23, "damping_compression": 3.58, "damping_relaxation": 3.58 },
+        { "node": "TrackWheelR3", "axle": 1, "handbrake": true, "suspension_strength": 23.23, "damping_compression": 3.58, "damping_relaxation": 3.58 },
+        { "node": "TrackWheelL4", "axle": 1, "handbrake": true, "suspension_strength": 33.08, "damping_compression": 5.09, "damping_relaxation": 5.09 },
+        { "node": "TrackWheelR4", "axle": 1, "handbrake": true, "suspension_strength": 33.08, "damping_compression": 5.09, "damping_relaxation": 5.09 }
+      ],
+      "tracks": [
+        { "node": "RollerL01", "radius": 40.0, "wheels": ["TrackWheelL1"] },
+        { "node": "RollerL02", "radius": 40.0, "wheels": ["TrackWheelL2"] },
+        { "node": "RollerL03", "radius": 40.0, "wheels": ["TrackWheelL3"] },
+        { "node": "RollerL04", "radius": 40.0, "wheels": ["TrackWheelL4"] },
+        { "node": "RollerR01", "radius": 40.0, "wheels": ["TrackWheelR1"] },
+        { "node": "RollerR02", "radius": 40.0, "wheels": ["TrackWheelR2"] },
+        { "node": "RollerR03", "radius": 40.0, "wheels": ["TrackWheelR3"] },
+        { "node": "RollerR04", "radius": 40.0, "wheels": ["TrackWheelR4"] }
+      ],
+      "chains": [
+        { "node": "ChainL", "count": 20, "x": -125.08, "hinged": true,
+          "pulleys": [[241.98, 49.76, 43.76, "TrackWheelL1"], [154.92, 49.76, 43.76, "TrackWheelL2"], [68.61, 49.76, 43.76, "TrackWheelL3"], [-20.27, 49.76, 43.76, "TrackWheelL4"]] },
+        { "node": "ChainR", "count": 20, "x": 125.08, "hinged": true,
+          "pulleys": [[241.98, 49.76, 43.76, "TrackWheelR1"], [154.92, 49.76, 43.76, "TrackWheelR2"], [68.61, 49.76, 43.76, "TrackWheelR3"], [-20.27, 49.76, 43.76, "TrackWheelR4"]] }
+      ],
+      "physics": {
+        "chassis": { "mass": 6000.0, "torque_roll_factor": 0.3, "unit_inertia_yaw": 6.14, "unit_inertia_pitch": 5.45, "unit_inertia_roll": 2.01 },
+        "driver_input": { "steer_seconds": 0.35 },
+        "engine": { "max_torque": 280.0 },
+        "transmission": { "top_speed_kmh": 70.0 },
+        "wheel": { "radius": 0.711, "width": 0.74, "mass": 60.0, "friction": 1.2 },
+        "suspension": { "suspension_length": 0.25, "suspension_sag": 0.1 }
+      }
+    }
+  }
+}

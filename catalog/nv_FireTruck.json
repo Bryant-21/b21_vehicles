@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_VehiclesNV.esp|000903": {
+      "editor_id": "B21_VehNV_FireTruck",
+      "build_class": "big_road",
+      "hulks": ["FNV.esm|14EB51", "FNV.esm|80DC72"],
+      "reorient": { "strength": 10.0, "damping": 4.0 },
+      "trunk": 400,
+      "health": 2500, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 1.8, "fuel_type": "coolant",
+      "wreck": "B21_VehiclesNV.esp|000A03", "repair": { "steel": 45, "rubber": 18, "oil": 8, "gears": 8, "screws": 16, "circuitry": 3 },
+      "chase_distance": 1100.0,
+      "first_person_eye": [0.0, -8.0, -2.0],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.643, 1.33, 2.018] }, { "marker": "PassengerSeat", "offset": [0.643, 1.33, 2.018] } ],
+      "wheels": [
+        { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0 },
+        { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.0 },
+        { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.5 },
+        { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5 }
+      ],
+      "rider": { "roof": 242.6,
+        "steering": { "node": "SteeringWheel", "axis": [0.0, 0.82, -0.573], "turn_deg": 90.0,
+                      "left_hand": [-13.25, 4.37, 6.27], "right_hand": [13.24, 4.4, 6.27], "grip_radius": 1.55 },
+        "lean_deg_per_g": 10.0
+      },
+      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[-97.21, 269.0, 111.24], [97.21, 269.0, 111.24]] } },
+      "sounds": { "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" }, "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" },
+        "horn": { "start_sndr": "B21_Vehicles.esp|000837" }, "engine_start": { "start_sndr": "B21_Vehicles.esp|0008C0", "loops_after": 0.7 }, "idle": { "start_sndr": "B21_Vehicles.esp|0008C1", "rtpc": "rpm", "pitch": [1.0, 1.5] }, "motor": { "start_sndr": "B21_Vehicles.esp|00084E", "stop_sndr": "B21_Vehicles.esp|0008C2", "rtpc": "rpm", "pitch": [0.9, 1.5] },
+        "reverse": { "start_sndr": "B21_Vehicles.esp|000841" } },
+      "physics": {
+        "chassis": { "mass": 9000.0, "torque_roll_factor": 0.3, "unit_inertia_yaw": 5.5, "unit_inertia_pitch": 5.1, "unit_inertia_roll": 1.4 },
+        "driver_input": { "steer_seconds": 0.4 },
+        "steering": { "max_steering_angle_deg": 30.0, "max_speed_full_steering_angle_kmh": 25.0 },
+        "engine": { "max_torque": 620.0 },
+        "transmission": { "top_speed_kmh": 85.0 },
+        "wheel": { "radius": 0.719, "width": 0.5, "mass": 70.0, "friction": 1.2 },
+        "suspension": { "suspension_length": 0.3, "suspension_sag": 0.12, "suspension_strength": 30.8,
+                        "damping_compression": 4.4, "damping_relaxation": 4.4 },
+        "brake": { "max_braking_torque": 6000.0 }
+      }
+    }
+  }
+}

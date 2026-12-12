@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles.esp|000B80": {
+      "editor_id": "B21_Veh_Bicycle",
+      "build_class": "pedal",
+      "paints": [{ "name": "Blue" }, { "name": "Rusty", "swap": "B21_Vehicles.esp|000B8B" }, { "name": "White", "swap": "B21_Vehicles.esp|000B82" }, { "name": "Red", "swap": "B21_Vehicles.esp|000B83" }, { "name": "Orange", "swap": "B21_Vehicles.esp|000B84" }, { "name": "Yellow", "swap": "B21_Vehicles.esp|000B85" }, { "name": "Green", "swap": "B21_Vehicles.esp|000B86" }, { "name": "Sky Blue", "swap": "B21_Vehicles.esp|000B87" }, { "name": "Grey", "swap": "B21_Vehicles.esp|000B88" }, { "name": "Black", "swap": "B21_Vehicles.esp|000B89" }, { "name": "Army Olive", "swap": "B21_Vehicles.esp|000B8A" }],
+      "reorient": { "strength": 10.0, "damping": 4.0 },
+      "health": 150, "armor": 0.1, "explosion": "Fallout4.esm|0C32DA", "fuel": false, "wreck": "B21_Vehicles.esp|000B8E",
+      "repair": { "steel": 3, "rubber": 2, "oil": 1, "gears": 2, "screws": 2, "circuitry": 0 },
+      "lean_node": "Lean",
+      "chase_distance": 350.0,
+      "first_person_eye": [0.0, -8.0, -11.0], "first_person_pitch": 15.0,
+      "wheels": [
+        { "node": "WheelF", "axle": 0, "steers": true, "torque_ratio": 0.0, "track_offset": -0.25 },
+        { "node": "WheelF", "axle": 0, "steers": true, "torque_ratio": 0.0, "track_offset": 0.25 },
+        { "node": "WheelR", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "track_offset": -0.25 },
+        { "node": "WheelR", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "track_offset": 0.25 }
+      ],
+      "rider": { "arm_reach": 0.98,
+        "steering": { "node": "Steering", "axis": [0.0, 0.3664, -0.9305], "turn_deg": 35.0,
+                      "left_hand": [-12.48, -17.62, 17.76], "right_hand": [12.53, -17.62, 17.83],
+                      "left_grip": [-0.052, -0.999, 0.003], "right_grip": [0.051, -0.999, -0.004], "grip_radius": 1.04 },
+        "pedals": { "crank": "B21Veh_Crank", "left": "B21Veh_PedalL", "right": "B21Veh_PedalR", "metres_per_turn": 5.42 },
+        "lean_deg_per_g": 20.0
+      },
+      "sounds": { "horn": { "start_sndr": "B21_Vehicles.esp|00083D" } },
+      "physics": {
+        "chassis": { "mass": 90.0, "torque_roll_factor": 0.0 },
+        "driver_input": { "steer_seconds": 0.3 },
+        "steering": { "max_steering_angle_deg": 35.0, "max_speed_full_steering_angle_kmh": 12.0 },
+        "engine": { "max_torque": 2.0 },
+        "transmission": { "top_speed_kmh": 30.0 },
+        "wheel": { "radius": 0.3716, "width": 0.0531, "mass": 2.0, "friction": 1.2 },
+        "suspension": { "suspension_length": 0.1, "suspension_sag": 0.05, "suspension_strength": 74.0,
+                        "damping_compression": 3.0, "damping_relaxation": 1.75 }
+      }
+    }
+  }
+}

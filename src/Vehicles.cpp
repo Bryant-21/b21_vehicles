@@ -1,0 +1,9627 @@
+#include "pch.h"
+
+#include "Ammo.h"
+#include "UiText.h"
+#include "AirshipRules.h"
+#include "AmmoRules.h"
+#include "BoatRules.h"
+#include "BroadsideRules.h"
+#include "DockRules.h"
+#include "Fire.h"
+#include "Fuel.h"
+#include "FuelRules.h"
+#include "GameIDs.h"
+#include "Garage.h"
+#include "GarageRules.h"
+#include "Gunfire.h"
+#include "GunnerRules.h"
+#include "HavokVehicle.h"
+#include "HeadRules.h"
+#include "HookRules.h"
+#include "HopRules.h"
+#include "LinkRules.h"
+#include "MapLink.h"
+#include "NiBasis.h"
+#include "Owned.h"
+#include "PlaneRules.h"
+#include "Loot.h"
+#include "Repair.h"
+#include "RotorRules.h"
+#include "RiderPose.h"
+#include "RiderRules.h"
+#include "RollRules.h"
+#include "Settings.h"
+#include "SkidRules.h"
+#include "TrailerRules.h"
+#include "Trajectory.h"
+#include "TyreMarks.h"
+#include "VehicleRules.h"
+#include "VehicleUi.h"
+#include "Vehicles.h"
+#include "WakeRules.h"
+
+#include "fusionframework/ActorUpdate.h"
+#include "fusionframework/Api.h"
+#include "fusionframework/Config.h"
+#include "fusionframework/contracts/B21Teams.h"
+#include "fusionframework/FormLookup.h"
+#include "fusionframework/Hooks.h"
+#include "fusionframework/Paths.h"
+#include "fusionframework/PlayerUpdate.h"
+
+#include <RE/B/BSModelDB.h>
+#include <RE/N/NiCloningProcess.h>
+#include <RE/N/NiUpdateData.h>
+
+#include <atomic>
+#include <filesystem>
+#include <format>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <random>
+#include <cstring>
+#include <unordered_map>
+#include <unordered_set>
+
+// Driving runs on the main thread: PlayerCharacter::Update (fusionframework::player) for the per-frame work and
+// PlayerControls::PerformInputProcessing (vfunc 0) for the seated controls. The Havok vehicle exists only while
+// the player sits in the rover: built on the first seated frame, removed (and the chassis keyframed = parked) on
+// exit, save, cell/world change or load.
+namespace vehicles {
+namespace {
+using Preset = RE::hknpMotionPropertiesId::Preset;
+using gunfire::Loops;
+using gunfire::PlaySoundAt;
+using gunfire::StartSound;
+
+// Filled at kGameDataReady, read-only afterwards: converted vehicle FURN base -> its config and resolved forms.
+std::unordered_map<const RE::TESForm*, Config> configs;
+// The bases whose wreck is a model of its own (catalog `wreck`); the others' wrecks are charred (ScanWrecks).
+std::unordered_set<const RE::TESForm*> hulked;
+// Filled at kGameDataReady, read-only afterwards: a catalog `interior`'s exit door reference -> its vehicle's base.
+std::unordered_map<std::uint32_t, const RE::TESForm*> interiorExits;
+// The vehicle the player last went inside (Go inside), kept in the co-save: its exits lead back to it.
+std::uint32_t lastInside = 0;
+// The stop exit (`interior.stops`) that was enabled when the player went inside: leaving by another one is a trip.
+std::uint32_t insideExit = 0;
+// Filled at kGameDataReady, read-only afterwards: vanilla wreck base (catalog `hulks`) -> the vehicle it restores into.
+std::unordered_map<const RE::TESForm*, RE::TESFurniture*> hulkVehicles;
+// Placed wrecks (catalog `kept_wrecks`) that stay wrecks, by FormID: a temporary one is not loaded at kGameDataReady.
+std::unordered_set<RE::TESFormID> keptWrecks;
+
+struct SoundForms {
+    RE::BGSSoundDescriptorForm* start = nullptr;
+    RE::BGSSoundDescriptorForm* stop = nullptr;
+};
+
+// A catalog weapon whose WEAP loaded.
+struct Gun {
+    Weapon config;
+    RE::TESObjectWEAP* form = nullptr;
+    RE::BGSSoundDescriptorForm* fireSound = nullptr;
+    // The catalog's `ammo`, loaded; none = unlimited.
+    RE::TESAmmo* ammo = nullptr;
+    // The catalog's `projectile`, loaded; none = its ammo's.
+    RE::BGSProjectile* projectile = nullptr;
+    // ammo::Slot in the catalog's weapons, which also counts entries whose WEAP did not load.
+    std::uint32_t slot = 0;
+};
+
+std::string_view GunName(const Gun& gun)
+{
+    if (!gun.config.name.empty()) return gun.config.name;
+    const char* name = gun.form->GetFullName();
+    return name ? name : "";
+}
+
+// Where a gun's rounds come from: none when its catalog names no ammo or limited ammo is off (it refills for free).
+RE::TESAmmo* RoundsOf(const Gun& gun) { return ammo::Limited(ammo::Enabled(), gun.config) ? gun.ammo : nullptr; }
+
+// What a shot of `gun` is: its catalog's projectile, else its ammo's (none: it cannot fire).
+RE::BGSProjectile* ProjectileOf(const Gun& gun)
+{
+    auto& data = gun.form->weaponData;
+    return gun.projectile ? gun.projectile : RE::TESObjectWEAP::GetProjectile(gun.form, data.ammo, &data);
+}
+
+struct Assets {
+    std::vector<Gun> guns;
+    // One per Config::gunners; one whose WEAP is not loaded has no form.
+    std::vector<Gun> doorGuns;
+    std::unordered_map<std::string, SoundForms> sounds;
+    RE::TESBoundObject* headlight = nullptr;
+    RE::TESForm* boost = nullptr;
+    RE::TESForm* verticalBoost = nullptr;
+    std::vector<std::pair<std::string, RE::TESForm*>> dust;
+    // What a skidding wheel throws on soft ground when no `dust` row matches it (kSkidDirt).
+    RE::TESForm* skidDirt = nullptr;
+    std::unordered_map<std::string, RE::TESTopic*> barks;
+};
+bool passengers = true;
+bool healthOn = true;
+// Read wherever the engine deals damage.
+std::atomic<float> durability{1.0F};
+bool rollAssist = true;
+std::string hornAlert = "loud";
+// [Vehicles] fRamDamage: scales what running actors over takes from them (0: knocked down only).
+float ramDamage = 1.0F;
+// [Vehicles] fRiderLooseness: scales every catalog's rider.looseness.
+float looseness = 1.0F;
+// [Vehicles] bHeadSway: the first-person head sways (HeadRules.h).
+bool headSwayOn = true;
+// [Vehicles] sCamera (VehicleRules.h CameraMode) and bSmoothCamera (HeadRules.h SteadyView).
+CameraMode cameraMode = CameraMode::kFreeLook;
+bool smoothCameraOn = true;
+// [Vehicles] sGamepadLayout (VehicleRules.h PadLayout).
+PadLayout padLayout = PadLayout::kTriggers;
+// How fast (1/s) the first-person look swings back to the seat's way once fire is let go.
+constexpr float kViewReturnRate = 12.0F;
+std::unordered_map<std::uint32_t, std::string> materialNames;
+
+// Wheel order is FL, FR, RL, RR (VCCD's), so the tyre loops follow it.
+constexpr std::array<const char*, 4> kTireSounds{"tire_front_left", "tire_front_right", "tire_rear_left", "tire_rear_right"};
+std::unordered_map<const RE::TESForm*, Assets> assets;
+
+constexpr const char* kTurretNode = "B21Veh_TurretAim";
+constexpr const char* kDrivePrompt = "Drive";
+// A flooded vehicle's (ResetFlooded).
+constexpr const char* kResetPrompt = "Reset";
+// A wreck's: its trunk, or with none its menu (garage).
+constexpr const char* kSearchPrompt = "Search";
+constexpr const char* kInspectPrompt = "Inspect";
+// Starfield's turret rig: the base piece is skinned to C_Spine (it turns), the head to C_Head under it (it tilts).
+constexpr const char* kTurretYawBone = "C_Spine";
+constexpr const char* kTurretPitchBone = "C_Head";
+
+using InputFn = void (*)(RE::PlayerControls*, const RE::InputEvent*);
+using CameraInputFn = void (*)(RE::BSInputEventReceiver*, const RE::InputEvent*);
+using LookInputFn = void (*)(RE::ThirdPersonState*, const RE::NiPoint2&);
+bool updateRegistered{};
+InputFn originalInput{};
+CameraInputFn originalCameraInput{};
+LookInputFn originalLookInput{};
+
+struct WheelNode {
+    RE::NiPointer<RE::NiAVObject> node;
+    RE::NiTransform rest;
+    // The node's rest axes in the chassis frame: the converted wheel nodes are not chassis-aligned (the REV-8's
+    // have Y up and Z along the travel, and the left ones' X points left).
+    Basis axes;
+    // It hangs under the steering node, which already turns it.
+    bool carried = false;
+    // It hangs under a one-wheel axle link of its own, which lifts and steers it.
+    bool onLink = false;
+    float spinAngle = 0.0F;
+};
+
+struct Built {
+    std::unique_ptr<havok::VehicleObjects> objects;
+    // Holding the bhkWorld keeps its hknpBSWorld alive, so removeAction never runs on a freed world.
+    RE::NiPointer<RE::bhkWorld> world;
+    RE::hknpBSWorld* np = nullptr;
+    RE::NiPointer<RE::bhkNPCollisionObject> collision;
+    std::uint32_t body = 0x7FFF'FFFF;
+    // The engine no longer draws it at its body (RejoinBody).
+    bool adrift = false;
+    // Body translation (Havok) and reference location at build: positions follow the body's displacement, so a
+    // shifted Havok origin cancels out.
+    Vec3 bodyOrigin;
+    Vec3 refOrigin;
+    std::vector<WheelNode> wheels;
+    // Suspension links: their rest pose, their origin, attach point and wheels' centres in the chassis frame (game
+    // units) with the reach between the first two, the direction of that reach in the node's own axes, the rod's slide
+    // per unit of extension and the spring's axis in their own spaces.
+    struct LinkNode {
+        RE::NiPointer<RE::NiAVObject> node, rod, spring, target;
+        RE::NiTransform rest, rodRest, springRest;
+        Basis axes;
+        Vec3 origin, attach, centres[2], along, rodAlong, springAxis;
+        float reach = 0, springLength = 0;
+        const Link* link;
+    };
+    std::vector<LinkNode> links;
+    // A tracked vehicle's sprockets and wheels, each with its distance right of the centre line (chassis, game units).
+    struct TrackNode {
+        RE::NiPointer<RE::NiAVObject> node;
+        RE::NiTransform rest;
+        const TrackPart* part;
+        float x;
+    };
+    std::vector<TrackNode> tracks;
+    // Its links, with their rest transforms and the length of their loop at rest.
+    struct ChainLinks {
+        std::vector<RE::NiPointer<RE::NiAVObject>> links;
+        std::vector<RE::NiTransform> rest;
+        const Chain* chain;
+        float restLength = 0;
+    };
+    std::vector<ChainLinks> chains;
+    // A loader's arms, the carriage kept level under them, and the cylinders (node at the pivot, rod under it) with
+    // their pivot, attach point and rod direction in the chassis frame (game units). The hinge is the arms' origin.
+    struct Cylinder {
+        RE::NiPointer<RE::NiAVObject> node, rod;
+        Vec3 pivot, attach, along;
+        bool stretch = false;
+    };
+    RE::NiPointer<RE::NiAVObject> liftArms, liftLevel;
+    Vec3 liftHinge;
+    std::vector<Cylinder> cylinders;
+    // A crane's hook point (Config::hook).
+    RE::NiPointer<RE::NiAVObject> hook;
+    // An aircraft's gear parts at rest (down).
+    struct GearNode {
+        RE::NiPointer<RE::NiAVObject> node;
+        RE::NiTransform rest;
+        const GearPart* part;
+    };
+    std::vector<GearNode> landingGear, flaps, ailerons, elevators, rudders;
+    // Its jet flames, a node at each nozzle under the NIF root; a rocket ship's are nodes of its own model.
+    std::vector<RE::NiPointer<RE::NiNode>> flames;
+    std::vector<RE::NiPointer<RE::NiAVObject>> rocketFlames;
+    std::vector<std::pair<RE::NiPointer<RE::NiAVObject>, RE::NiTransform>> propellers;
+    // A rotorcraft's rotors (with their catalog entry) and nacelles, at rest.
+    struct RotorNode {
+        RE::NiPointer<RE::NiAVObject> node;
+        RE::NiTransform rest;
+        const Rotor* rotor;
+    };
+    std::vector<RotorNode> rotors;
+    std::vector<std::pair<RE::NiPointer<RE::NiAVObject>, RE::NiTransform>> nacelles;
+    // The wheels' box in the chassis frame (game units from the NIF root): what the rover runs actors over with.
+    Vec3 pathLo, pathHi;
+    // The node that turns with the steering: its rest transform and its place in the chassis frame (game units).
+    RE::NiPointer<RE::NiAVObject> steering;
+    RE::NiTransform steeringRest;
+    Vec3 steeringCentre;
+    // A bicycle's crank and pedals at rest, the crank's place and each pedal's from it (chassis frame, game units).
+    RE::NiPointer<RE::NiAVObject> crank, pedals[2];
+    RE::NiTransform crankRest, pedalRests[2];
+    Vec3 crankCentre, pedalOffsets[2];
+    // A rowboat's port and starboard oars at rest and their oarlocks (chassis frame, game units).
+    RE::NiPointer<RE::NiAVObject> oars[2];
+    RE::NiTransform oarRests[2];
+    Vec3 oarlocks[2];
+    // A canoe's paddle and where it lies parked.
+    RE::NiPointer<RE::NiAVObject> paddle;
+    RE::NiTransform paddleRest;
+    // The node a two-wheeler leans by.
+    RE::NiPointer<RE::NiAVObject> lean;
+    RE::NiTransform leanRest;
+    // Havok's gear as the last frame saw it: a change is a shift.
+    std::int8_t gear = 0;
+    // The strips its skids leave (SkidRules.h Lanes).
+    std::vector<skid::Lane> lanes;
+};
+
+struct TurretRig {
+    // The turret model at its VCTT mount. A model without the rig's bones turns whole (yaw and pitch are the mount).
+    RE::NiPointer<RE::NiNode> mount;
+    RE::NiPointer<RE::NiAVObject> yaw, pitch, muzzle;
+    // Where the yaw node turns, chassis space.
+    Vec3 pivot;
+};
+
+// hkpBallAndSocketConstraintData, filled by its constructor (ids::BallAndSocketConstruct); the hitch's pivots in each
+// body's frame at +48 (the truck's) and +64 (the trailer's).
+struct alignas(16) BallJoint {
+    std::array<std::byte, 112> data{};
+};
+
+// hknpConstraintCinfo.
+struct ConstraintCinfo {
+    void* data;
+    std::uint32_t bodyA, bodyB;
+    std::uint8_t flags = 0;
+};
+static_assert(sizeof(ConstraintCinfo) == 24);
+
+// An airship's motion (AirshipRules.h), its props at rest and their turn, its engine loops, exterior cell and log
+// clock: at the helm (Drive) or on a planned route (Voyage).
+struct Flight {
+    airship::State air;
+    // The 3D the props and jets were found in (compared, never used): a reloaded one has nodes of its own.
+    const RE::NiAVObject* root = nullptr;
+    std::vector<std::pair<RE::NiPointer<RE::NiAVObject>, RE::NiTransform>> props;
+    float propAngle = 0;
+    std::vector<std::pair<RE::NiPointer<RE::NiAVObject>, RE::NiTransform>> jets;
+    float jetDeg = 0;
+    std::unordered_map<std::string, RE::BSSoundHandle> loops;
+    std::array<int, 2> grid{};
+    float logTimer = 0;
+};
+
+struct Drive {
+    RE::ObjectRefHandle handle;
+    const Config* config = nullptr;
+    const Assets* assets = nullptr;
+    std::optional<Built> built;
+    // A truck's trailer (Config::trailer), its own Havok vehicle while hitched: the joint (owned here, as Havok keeps
+    // a pointer into it) and its id, its exterior cell and its collision group before.
+    RE::ObjectRefHandle trailerHandle;
+    std::optional<Built> trailer;
+    std::unique_ptr<BallJoint> joint;
+    std::uint32_t jointId = 0x7FFF'FFFF;
+    std::array<int, 2> trailerGrid{};
+    std::uint32_t savedTrailerGroup = 0xFFFF'FFFF;
+    bool trailerUnbuildable = false;
+    // This drive has checked the truck has its trailer (EnsureTrailer), and logged that the trailer is not loaded yet.
+    bool trailerChecked = false, trailerWaitLogged = false;
+    // Set when the vehicle can never be built (mesh contract broken); logged once.
+    bool unbuildable = false;
+    // Player seat in chassis space (game units) and heading relative to the rover.
+    Vec3 seat;
+    float headingOffset = 0;
+    std::optional<float> lastChassisHeading;
+    // Where Place last put the player, in the chassis root's frame (the draw checks it), and whether Seat placed them
+    // this frame, ahead of the engine's player update.
+    Vec3 seatOnRoot;
+    bool placed = false;
+    std::uint32_t savedGroup = 0xFFFF'FFFF, savedPlayerGroup = 0xFFFF'FFFF;
+    DriveKeys keys;
+    // The last input came from a gamepad: the controls panel names its buttons.
+    bool gamepad = false;
+    bool exitDown = false;
+    float exitHeld = 0;
+    bool exitWarned = false;
+    bool boost = false, verticalBoost = false;
+    // Game z where it last stood on a wheel (a hover car: rode its cushion, `cushioned`, last frame's Hover): the boost
+    // ceiling is measured from it.
+    float takeoffZ = 0;
+    bool cushioned = false;
+    std::array<int, 2> grid{};
+    // Exit in progress: input is the game's again and auto-move stands the player up (NextStandStep).
+    bool standing = false;
+    float standTime = 0;
+    // Out without the get-up animation (flooded, wrecked), and where the player was put on the way out.
+    bool standAtOnce = false;
+    std::optional<Vec3> exitSpot;
+    // Picked at the helm: the pilot steps onto the deck and the ship flies there.
+    std::optional<maplink::Destination> routeTo;
+
+    std::optional<TurretRig> turret;
+    GunAim aim;
+    // How far a turret that carries the driver has turned them (turret.carries_driver), radians, right positive.
+    float cabYaw = 0;
+    // The barrel's line kAimRange out (world): where the reticle is drawn.
+    std::optional<Vec3> aimPoint;
+    // One per gun (Assets::guns), so firing one leaves the others' charge alone.
+    std::vector<PowerMeter> power;
+    std::size_t weaponIndex = 0;
+    // Which of a gun's muzzles fires next.
+    std::size_t nextMuzzle = 0;
+    // A recoiling barrel's rest position (its parent's frame) and seconds since it fired, by node name.
+    struct Recoil {
+        RE::NiPoint3 rest;
+        float sinceShot = kRecoilKick + kRecoilReturn;
+    };
+    std::unordered_map<std::string, Recoil> recoils;
+    // Muzzle flashes showing, and the seconds each has left.
+    std::vector<std::pair<RE::NiPointer<RE::NiNode>, float>> flashes;
+    bool fireDown = false;
+    // A broadside (BroadsideRules.h): the side the view bears on and its elevation (radians), the path of that side's
+    // ball to where it lands (the arc shown; empty when no side bears), fire asked for it (taken by the next frame), and
+    // the ripple under way.
+    std::optional<Side> bearing;
+    float elevation = 0;
+    std::vector<Vec3> arc;
+    bool broadsideAsked = false;
+    struct Ripple {
+        Side side;
+        float since = 0;
+        std::size_t fired = 0;
+        float elevation = 0;
+    };
+    std::optional<Ripple> ripple;
+    // A looping fire sound while it plays, and the weapon's time between shots.
+    std::optional<RE::BSSoundHandle> fireLoop;
+    float shotInterval = 0.1F;
+    bool aiming = false;
+    bool slowMotion = false;
+    std::optional<std::array<float, 2>> savedFov;
+    std::optional<float> savedZoom;
+    // ThirdPersonState's target and current shoulder offsets before PlaceChase took them over.
+    std::optional<std::array<RE::NiPoint3, 2>> savedShoulder;
+    // bApplyCameraNodeAnimations:Camera before PlaceChase turned it off.
+    std::optional<bool> savedNodeAnimations;
+    std::optional<std::array<float, 4>> savedSprings;
+    // The first-person field of view, while the driver's arms are drawn with the world's.
+    std::optional<float> savedArmsFov;
+    bool chase = false;
+    // The chase camera held in after something blocked its line, and the frame's time step for it (StateUpdate runs
+    // in the camera's update, which is handed none).
+    ChaseBlock chaseBlock;
+    float frameDelta = 0;
+    // The trees and bushes the chase camera lets through (RefreshTrees), gathered round `treesFrom` out to
+    // `treesRadius` (unset: none yet).
+    std::vector<Tree> trees;
+    Vec3 treesFrom;
+    float treesRadius = -1;
+    PovKey pov;
+    // The vehicle has no first person and took the player out of it: they get it back on leaving.
+    bool forcedThird = false;
+    // The driver's third-person body is hidden inside a vehicle with no interior.
+    bool driverHidden = false;
+    // The driver marker's heading relative to the vehicle.
+    float seatHeading = 0;
+
+    BoostMeter boostMeter;
+    bool boosting = false, verticalBoosting = false;
+    // The hop key was pressed (taken by the next driven frame), and how long until it may hop again.
+    bool hopAsked = false;
+    float hopCooldown = 0;
+    bool hudMode = false;
+
+    // Collisions: actors struck recently (form id -> seconds before they can be struck again), the last frame's
+    // velocity (Havok m/s) and whether the last frame was falling.
+    std::unordered_map<std::uint32_t, float> struck;
+    Vec3 lastVelocity;
+    bool haveVelocity = false;
+    CrashMeter crash;
+    // The unstuck key, the seconds before it works again and the poses it can go back to.
+    HoldKey unstuck;
+    float unstuckCooldown = 0;
+    Trail trail;
+    // The roll-over assist's count of wheels off the ground (RollAssist).
+    roll::LiftWatch wheelsOff;
+    // How long half or more of its tyres have been inside the ground after the steps, and the warning's (Sinking).
+    SinkWatch sinking;
+    // The hull's bottom was under water last frame, and the seconds before it can splash again.
+    bool wet = false;
+    // Seconds to the next creak of a wooden hull afloat (UpdateAudio).
+    float creakWait = 0;
+    // A rocket ship floating, and whether what it would come down onto is water (FlyRotor, last frame).
+    bool afloat = false, overWater = false;
+    float splashCooldown = 0;
+    // A boat's seconds before its next bow spray (wake::SprayInterval).
+    float sprayCooldown = 0;
+    // Where each WakePoints point was last frame (world), none while there is no wake.
+    std::vector<Vec3> wakeLast;
+
+    std::unordered_map<std::string, RE::BSSoundHandle> loops;
+    // The engine_start sound playing and its seconds (EngineStarting); `started` once its loops_after has passed (at once
+    // without one) until the engine dies: the engine loops play while it is.
+    std::optional<std::pair<RE::BSSoundHandle, float>> starting;
+    bool started = false;
+    // The rpm the engine loops are pitched by (Havok's, gliding at kRevsPerSecond) and the idle-drive cross (EngineCross).
+    float revs = 0, cross = 0;
+    GearSound gearSound;
+    std::vector<RE::ModelReferenceEffect*> boostEffects;
+    bool boostShown = false, verticalShown = false;
+    std::array<float, havok::kMaxWheels> dustTimer{};
+    // Placed dust and its seconds left.
+    std::vector<std::pair<RE::ObjectRefHandle, float>> dust;
+    // Each lane's ground material while it skids (read every skid::kDirtSeconds) and the seconds before it throws dirt.
+    struct LaneSkid {
+        std::string_view material;
+        float lookup = 0, dirt = 0;
+    };
+    std::vector<LaneSkid> laneSkids;
+    // The water surface over the vehicle this frame (InWater): no marks under it.
+    std::optional<float> waterZ;
+    // Water picked over the aircraft in flight has been logged this drive (InWater).
+    bool skyWaterLogged = false;
+
+    // A companion riding along: their seat (chassis space, game units), whether they are out of sight, and the idle that
+    // sits them, if any, with the seconds before it may be played again.
+    struct Passenger {
+        RE::ObjectRefHandle actor;
+        Vec3 seat;
+        bool hidden = false;
+        std::uint32_t savedGroup = 0xFFFF'FFFF;
+        RE::TESIdleForm* idle = nullptr;
+        float idleWait = 0;
+        std::size_t ride = kInBack;
+        // Sits in the dog cart (Trailer::dog): `seat` is in the cart's frame.
+        bool cart = false;
+    };
+    std::vector<Passenger> passengers;
+    // Before the companions near an aircraft off the ground are taken aboard again.
+    float boardIn = 0;
+
+    // A companion at a door gun (Config::gunners, by index), and their gun.
+    struct Gunner {
+        std::size_t index = 0;
+        RE::ObjectRefHandle actor, target;
+        std::uint32_t savedGroup = 0xFFFF'FFFF;
+        RE::TESIdleForm* idle = nullptr;
+        float idleWait = 0, lookIn = 0;
+        // Where they stand (chassis space, game units).
+        Vec3 spot;
+        GunAim aim;
+        PowerMeter power;
+        float spin = 0;
+        std::optional<RE::BSSoundHandle> fireLoop;
+    };
+    std::vector<Gunner> gunners;
+    BarkGate barks;
+    double clock = 0;
+    float logTimer = 0;
+    // The steering input after a key's easing, -1..1.
+    float steer = 0;
+    SeatAcceleration seatAcceleration;
+    // The acceleration felt in the seat (m/s^2, chassis axes), the riders' sway on it and a two-wheeler's own lean.
+    Vec3 felt;
+    Sway sway;
+    float bodyLean = 0, bodyLeanRate = 0;
+    // Seconds a rotorcraft has flown this drive: the clock its hover rocks on (rotor::HoverRock).
+    float rockClock = 0;
+    // The boat's swell (boat::SwellAt).
+    boat::Sea sea;
+    // A two-wheeler's rider has the left foot on the ground (FootDown).
+    bool footDown = false;
+    // How far the foot has gone from the peg to the ground, 0..1 (kFootSeconds each way).
+    float footShare = 0;
+    // bHeadSway: the first-person head on its own springs, and the view's turn for it (world axes; FirstUpdate).
+    Sway headSway;
+    Head head;
+    Basis headTurn;
+    // The chassis' tilt and height as the first-person eye takes them, and how far Place moved the player for it (world axes).
+    SteadyView steady;
+    Vec3 eyeMove;
+    float stoppedFor = 0;
+    bool fastTravelWarned = false;
+    // Seconds left of the survey pulse.
+    float survey = 0;
+    // How far the chassis has moved forward (game units) and turned (radians, left positive) since the vehicle was
+    // built, which says how far each track has run (`TrackTravel`; doubles, as they only grow).
+    double trackForward = 0, trackTurn = 0;
+    // Turning on the spot, with the wheels' grip let go.
+    bool pivoting = false;
+    // The tail lamps lit (ShowBrakeLamps).
+    bool brakeLit = false;
+    LiftDrive lift;
+    // A crane's load on its hook (HookRules.h): its reference and body, how far under the hook point it hangs, and
+    // where that was last frame (Havok units); the fire key's press, taken by the next driven frame.
+    struct Load {
+        RE::ObjectRefHandle ref;
+        std::uint32_t body = 0;
+        float hang = 0;
+        std::optional<Vec3> lastTarget;
+    };
+    std::optional<Load> load;
+    bool hookAsked = false;
+    // Space / Ctrl held: an aircraft's nose up / down.
+    bool climb = false, descend = false, rudderLeft = false, rudderRight = false;
+    // An aircraft's engine (0..1), whether its gear is down and how far the gear has gone up (0 down, 1 up). Kept
+    // across a rebuild (a save in flight unbuilds the vehicle).
+    float throttle = 0;
+    // The jet or exhaust flames' throttle (0..1) and the throttle asked for, which they follow at once (kFlameSeconds).
+    float flame = 0, flameAsked = 0;
+    // What the flames' texture controllers run on (RunFlameControllers), seconds.
+    float flameClock = 0;
+    bool gearDown = true;
+    float gearUp = 0;
+    // Seconds a plane just built may still find itself in the air and start flying (plane::kAirStartSeconds).
+    float airStart = 0;
+    // A dock has just let the plane go: it flies from the next driven frame.
+    bool launch = false;
+    // Where a plane's flaps (0 up, 1 down), ailerons and rudders (-1 left, 1 right) and elevators (-1 nose down, 1 up) are
+    // and are asked to be.
+    float flaps = 0, flapsAsked = 0, ailerons = 0, rudder = 0, rudderAsked = 0, turnAsked = 0, elevators = 0, pitchAsked = 0;
+    float propellerAngle = 0;
+    // A boat's screws follow its throttle (-1 astern to 1), eased over plane::kSpoolSeconds.
+    float propellerThrottle = 0;
+    // A rotorcraft's rotor turn; Shift held (its fast flight: no REV-8 boost); the land key's landing under way.
+    float rotorAngle = 0;
+    // An airship's flight (its telegraph is `throttle`).
+    Flight flight;
+    bool boostHeld = false;
+    bool landing = false;
+    // Near an airship's free dock or a workshop bay's free spot: what the land key does there (DockHint).
+    float dockTimer = 0;
+    std::string dockPrompt;
+    // Seconds it has been held, or near an airship (LogHeld).
+    float held = 0;
+    // An airship's emergency stop under way.
+    bool stopping = false;
+    // A bicycle's crank turn (RiderRules.h CrankTurn).
+    float crankAngle = 0;
+    // A rowboat's or a canoe's stroke (RiderRules.h Rowing).
+    Rowing rowing;
+    // A stick's eased tilt, -1..1 (RiderRules.h StickTurn).
+    float stickRight = 0, stickForward = 0;
+    // Its fusion core has charge (always, with fuel off): without, the engine is dead.
+    bool powered = true;
+    // Out of fuel and pedalled instead (catalog `pedal_fallback`): the engine stays dead, the rider drives it.
+    bool pedalling = false;
+    // Fast enough for high-speed loading (VehicleRules.h FastLoading).
+    bool fastLoading = false;
+};
+std::optional<Drive> drive;
+
+// A route an airship flies by itself (Fusion Map's Plan route; AirshipRules.h Pilot), kept in the co-save. Across a
+// jump into another worldspace `riding` is the player's place in the ship's frame, held there until `landing` (the
+// ship at cruise height over the destination) has the ship's 3D under them.
+struct Voyage {
+    std::uint32_t ship = 0;
+    maplink::Destination to;
+    airship::Leg leg = airship::Leg::kClimb;
+    Flight flight;
+    std::optional<Vec3> riding, landing;
+    float arriving = 0, settled = 0, mapTimer = 0;
+    bool waitTold = false;
+    // Seconds to the jump, while the ship is ready for it and the player aboard.
+    std::optional<float> countdown;
+    // The companions aboard as it jumped.
+    std::vector<std::uint32_t> crew;
+    // The signal grenade's smoke it was called by: it hovers over it instead of landing.
+    std::uint32_t signal = 0;
+    // The mooring ramp it returns to (Return to dock): it moors there instead of landing.
+    std::uint32_t berth = 0;
+};
+std::optional<Voyage> voyage;
+// The one airship there may be (SeeAirships), or 0.
+std::uint32_t theAirship = 0;
+
+// An airship still under way after its pilot left the helm (Adrift): it keeps its way, or goes on landing or stopping.
+// Not kept in saves: a loaded game finds it stopped.
+struct Drifter {
+    std::uint32_t ship = 0;
+    Flight flight;
+    bool landing = false, stopping = false;
+};
+std::optional<Drifter> drifter;
+
+// An airship gliding onto its berth at a mooring ramp (Berth). Saved as a summons: a loaded game glides on from where it was.
+struct Berthing {
+    std::uint32_t ship = 0, ramp = 0;
+    Vec3 from;
+    float fromHeading = 0, seconds = 0, gone = 0;
+    std::array<int, 2> grid{};
+};
+std::optional<Berthing> berthing;
+// The mooring ramp each airship last moored at, which Return to dock flies it to (co-save BRTH v2).
+std::unordered_map<std::uint32_t, std::uint32_t> homeRamps;
+bool StartBerth(RE::TESObjectREFR& ship, RE::TESObjectREFR* ramp = nullptr);
+void Berth(float delta);
+RE::TESObjectREFR* DockRamp(const RE::TESObjectREFR& ship);
+void ReturnToDock(RE::TESObjectREFR& ship);
+// Workshop bays (Parking in a bay, below).
+struct BaySpot {
+    RE::TESObjectREFR* bay = nullptr;
+    Spot spot;
+};
+std::optional<BaySpot> NearBay(RE::TESObjectREFR& vehicle, const Config& config);
+bool ParkNear(Drive& d, RE::TESObjectREFR& vehicle);
+
+// Seconds a player set on the deck by a loading screen has been held there (HoldOnDeck).
+std::optional<float> homeHeld;
+
+void SetAiming(Drive& d, bool on);
+void SetSlowMotion(Drive& d, bool on);
+void SetHud(Drive& d, bool on);
+void StopEffects(Drive& d);
+void FlightSounds(Flight& f, const Config& config, RE::TESObjectREFR& ref, RE::NiAVObject* at, float telegraph, bool on);
+void PlayOnce(const Drive& d, const char* name, RE::NiAVObject* at);
+void Bark(Drive& d, const std::string& event);
+bool Rides(const Drive& d, const RE::ObjectRefHandle& handle);
+void BoardGunners(Drive& d, RE::PlayerCharacter& player);
+void BoardPassengers(Drive& d, RE::PlayerCharacter& player, bool aloft);
+void UnloadCompanions(Drive& d, RE::TESObjectREFR* ref, std::optional<Vec3> beside = std::nullopt);
+void Restrict(bool on);
+void Notify(const char* text);
+void EndVoyage(const std::string& note);
+void EndDrift();
+void LeaveHelm(Drive& d);
+RE::NiPointer<RE::NiNode> JetFlame(const JetFlames& flames, Vec3 at);
+float GravityFactor(RE::hknpBSWorld& world, const havok::Motion& motion);
+
+RE::hknpBodyId BodyId(std::uint32_t value)
+{
+    RE::hknpBodyId id;
+    id.m_value = value;
+    return id;
+}
+
+float Length(const havok::Vector4& v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); }
+
+havok::Motion* MotionOf(RE::hknpBSWorld* world, const RE::hknpBody& body)
+{
+    auto* motions = reinterpret_cast<std::byte*>(world->m_motionManager.m_motions.data());
+    return reinterpret_cast<havok::Motion*>(motions + std::size_t(body.m_motionId.m_value) * sizeof(havok::Motion));
+}
+
+// The engine hands hknpActions hknpStepInput's delta, a constant 1/60 s (measured under High FPS Physics Fix),
+// but steps the world by bhkWorld's step time: its own 1/60 to 1/30 s, or the frame time under that fix (one step
+// a frame). The vehicle turns its forces into velocity over the delta it is given, so at 600 fps the suspension,
+// engine and tyres would be ten times too strong: applyAction gets the step the world is about to take.
+using ApplyAction = std::int32_t (*)(void*, void*, float);
+ApplyAction gameApplyAction = nullptr;
+
+float StepTime()
+{
+    static REL::Relocation<float*> stepTime{ids::PhysicsStepTime};
+    return *stepTime.get();
+}
+
+// The world advances only by whole steps. The scene graph also predicts the remaining fraction for display.
+float FrameStepTime()
+{
+    static REL::Relocation<std::uint32_t*> steps{ids::PhysicsStepCount};
+    return static_cast<float>(*steps.get()) * StepTime();
+}
+
+std::int32_t ApplyActionOverWorldStep(void* instance, void* world, float)
+{
+    return gameApplyAction(instance, world, StepTime());
+}
+
+// hknpVehicleInstance's vtable (the RTTI slot and its 16 virtuals) with applyAction, slot 6, replaced.
+const void* InstanceVtable(const void* game)
+{
+    static void* table[17];
+    std::copy_n(static_cast<void* const*>(game) - 1, 17, table);
+    gameApplyAction = reinterpret_cast<ApplyAction>(std::exchange(table[7], &ApplyActionOverWorldStep));
+    return &table[1];
+}
+
+// hknpVehicleDefaultSteering::calcSteering (slot 4 on OG and AE; only ever called through the vtable) gives every
+// steering wheel the same angle, so each is given its steer ratio of it after (a counter-steering wheel turned back).
+using CalcSteering = void (*)(void*, float, const void*, const void*, havok::SteeringOutput*);
+CalcSteering gameCalcSteering = nullptr;
+
+void CalcSteeringWithRatios(void* steering, float delta, const void* instance, const void* input, havok::SteeringOutput* out)
+{
+    gameCalcSteering(steering, delta, instance, input, out);
+    havok::RatioSteer(*static_cast<const havok::Steering*>(static_cast<const havok::DefaultSteering*>(steering)), *out);
+}
+
+// hknpVehicleDefaultSteering's vtable (the RTTI slot and its 6 virtuals) with calcSteering, slot 4, wrapped.
+const void* SteeringVtable(const void* game)
+{
+    static void* table[7];
+    std::copy_n(static_cast<void* const*>(game) - 1, 7, table);
+    gameCalcSteering = reinterpret_cast<CalcSteering>(std::exchange(table[5], &CalcSteeringWithRatios));
+    return &table[1];
+}
+
+// wheelCollideCallback (slot 10: the linear cast's own centerWheelContactPoint, the ray cast's empty base one), run on
+// every wheel after its cast's output; a kerb edge's normal is then tilted up to KerbNormal's limit. A cast that
+// started inside a body keeps its hit, read at the bump stop (CastStartsInside, CastReading).
+using WheelCollideCallback = void (*)(void*, const havok::VehicleInstance*, std::uint8_t, havok::WheelCollideOutput*);
+// By hknpVehicleWheelCollide::WheelCollideType.
+WheelCollideCallback gameWheelCollideCallbacks[3]{};
+
+void WheelCollideCallbackOverKerbs(void* collide, const havok::VehicleInstance* instance, std::uint8_t wheel, havok::WheelCollideOutput* out)
+{
+    gameWheelCollideCallbacks[static_cast<havok::LinearCastWheelCollide*>(collide)->type](collide, instance, wheel, out);
+    if (out->contactBodyId == havok::kInvalidBodyId) return;
+    const bool rayCast = static_cast<havok::LinearCastWheelCollide*>(collide)->type == havok::kRayCastWheelCollide;
+    const float radius = instance->data->wheelParams.data[wheel].radius;
+    const auto& info = instance->wheelsInfo.data[wheel];
+    const auto& down = info.suspensionDirectionWs;
+    const float raw = rayCast ? RaisedReading(out->currentSuspensionLength, instance->suspension->wheelParams.data[wheel].length, radius)
+                              : out->currentSuspensionLength;
+    if (rayCast) {
+        const float below = raw + radius;
+        out->contactPosition = {info.hardPointWs.x + down.x * below, info.hardPointWs.y + down.y * below, info.hardPointWs.z + down.z * below, out->contactPosition.w};
+    }
+    // The instance is the first member of the plugin's VehicleObjects.
+    const float reading = rayCast ? ArchStopReading(raw, reinterpret_cast<const havok::VehicleObjects*>(instance)->archStops[wheel]) : raw;
+    out->currentSuspensionLength = CastReading(reading, radius, rayCast);
+    const Vec3 up{-down.x, -down.y, -down.z};
+    const Vec3 hit{out->contactNormal.x, out->contactNormal.y, out->contactNormal.z};
+    const float along = Dot(hit, up);
+    const auto bumpStop = [&] {
+        // A face too steep for Havok has no closing speed to stop pushing at.
+        if (!rayCast || reading >= 0.0F || along <= instance->data->normalClippingAngleCos) return;
+        const auto& spring = instance->suspension->wheelSpringParams.data[wheel];
+        out->currentSuspensionLength = BumpStopReading(reading, out->suspensionClosingSpeed,
+            {instance->suspension->wheelParams.data[wheel].length, spring.strength, spring.dampingCompression, spring.dampingRelaxation}, out->suspensionScalingFactor,
+            static_cast<std::size_t>(instance->wheelsInfo.size), StepTime());
+    };
+    if (along >= kKerbNormalMaxCos) return bumpStop();
+    const auto pointVelocity = [&](std::uint32_t body) {
+        auto* world = static_cast<RE::hknpBSWorld*>(instance->world);
+        static REL::Relocation<void (*)(const havok::Motion*, const havok::Vector4&, havok::Vector4&)> get{ids::MotionGetPointVelocity};
+        havok::Vector4 v;
+        get(MotionOf(world, world->m_bodyManager.m_bodies[body]), out->contactPosition, v);
+        return Vec3{v.x, v.y, v.z};
+    };
+    // Havok disables closing-speed damping on clipped faces.
+    const Vec3 relative = along > instance->data->normalClippingAngleCos ? pointVelocity(instance->bodyId) - pointVelocity(out->contactBodyId) : Vec3{};
+    out->SetSuspensionNormal(KerbNormal(hit, up), up, relative);
+    bumpStop();
+}
+
+using CastSingleWheel = void (*)(void*, const havok::WheelInfo*, void*, void*);
+CastSingleWheel gameRayCastWheel = nullptr;
+
+void RayCastWheelRaised(void* collide, const havok::WheelInfo* wheel, void* world, void* collector)
+{
+    havok::WheelInfo raised = *wheel;
+    const auto& down = wheel->suspensionDirectionWs;
+    raised.hardPointWs = {wheel->hardPointWs.x - down.x * kRayReach, wheel->hardPointWs.y - down.y * kRayReach, wheel->hardPointWs.z - down.z * kRayReach, wheel->hardPointWs.w};
+    gameRayCastWheel(collide, &raised, world, collector);
+}
+
+// A wheel collide's vtable (the RTTI slot and its `Slots` virtuals: the linear cast's 14, the ray cast's 15) with slot
+// 10 wrapped, and the ray cast's castSingleWheel (slot 12).
+template <std::size_t Slots>
+const void* WheelCollideVtable(std::uintptr_t game, std::uint8_t type)
+{
+    static void* table[Slots + 1];
+    std::copy_n(reinterpret_cast<void* const*>(game) - 1, Slots + 1, table);
+    gameWheelCollideCallbacks[type] = reinterpret_cast<WheelCollideCallback>(std::exchange(table[11], &WheelCollideCallbackOverKerbs));
+    if (type == havok::kRayCastWheelCollide) gameRayCastWheel = reinterpret_cast<CastSingleWheel>(std::exchange(table[13], &RayCastWheelRaised));
+    return &table[1];
+}
+
+// One createWheelShape cylinder per catalog wheel size, kept for the game's run: stepping vehicles share them.
+const void* WheelShape(havok::LinearCastWheelCollide& collide, float width, float radius)
+{
+    static std::map<std::pair<float, float>, const void*> shapes;
+    auto& shape = shapes[{width, radius}];
+    if (!shape) {
+        using Create = const void* (*)(havok::LinearCastWheelCollide*, float, float);
+        static REL::Relocation<Create> create{ids::LinearCastCreateWheelShape};
+        shape = create(&collide, width, radius);
+    }
+    return shape;
+}
+
+const havok::Vtables& Vtables()
+{
+    static const havok::Vtables vt = [] {
+        const auto at = [](const auto& id) { return reinterpret_cast<const void*>(id[0].address()); };
+        return havok::Vtables{InstanceVtable(at(RE::VTABLE::hknpVehicleInstance)), at(RE::VTABLE::hknpVehicleData), at(RE::VTABLE::hknpVehicleDefaultAnalogDriverInput),
+            at(RE::VTABLE::hknpVehicleDriverInputAnalogStatus), SteeringVtable(at(RE::VTABLE::hknpVehicleDefaultSteering)), at(RE::VTABLE::hknpVehicleDefaultEngine),
+            at(RE::VTABLE::hknpVehicleDefaultTransmission), at(RE::VTABLE::hknpVehicleDefaultBrake), at(RE::VTABLE::hknpVehicleDefaultSuspension),
+            at(RE::VTABLE::hknpVehicleDefaultAerodynamics), at(RE::VTABLE::hknpVehicleDefaultVelocityDamper),
+            WheelCollideVtable<14>(RE::VTABLE::hknpVehicleLinearCastWheelCollide[0].address(), havok::kLinearCastWheelCollide),
+            // CommonLib's id (937591) is the RTTI's vtable in both id spaces: OG 0x2E95958, AE 1.11.240 0x26C9248.
+            WheelCollideVtable<15>(RE::VTABLE::hknpVehicleRayCastWheelCollide[0].address(), havok::kRayCastWheelCollide)};
+    }();
+    return vt;
+}
+
+bool AddAction(RE::hknpBSWorld* world, void* action)
+{
+    using Fn = std::int32_t* (*)(RE::hknpActionManager*, std::int32_t*, void*);
+    static REL::Relocation<Fn> add{ids::ActionManagerAdd};
+    std::int32_t result = 1;
+    add(world->GetActionManager(), &result, action);
+    return result == 0;
+}
+
+void RemoveAction(RE::hknpBSWorld* world, void* action)
+{
+    using Fn = std::int32_t* (*)(RE::hknpActionManager*, std::int32_t*, void*);
+    static REL::Relocation<Fn> remove{ids::ActionManagerRemove};
+    std::int32_t result = 1;
+    remove(world->GetActionManager(), &result, action);
+}
+
+void SetBodyMass(RE::hknpBSWorld* world, std::uint32_t body, float mass)
+{
+    using Fn = void (*)(RE::hknpBSWorld*, std::uint32_t, float);
+    static REL::Relocation<Fn> set{ids::WorldSetBodyMass};
+    world->m_worldLock.lock_write();
+    set(world, body, mass);
+    world->m_worldLock.unlock_write();
+}
+
+// CameraCaster::GetCollisionGroup() (9 on OG and AE): the group the third-person camera's casts skip.
+constexpr std::uint32_t kCameraGroup = 9;
+
+// A seated rider's character controller and keyframed biped bones sit inside the chassis and throw the dynamic
+// body about. Bodies of one collision group ignore each other (bhkCollisionFilter::IsCollisionEnabled), so
+// chassis and riders share the camera's: power armor's SetReferenceCollisionGroupToCamera alone only keeps the
+// camera off the frame. Returns the rider's old group.
+RE::bhkCharacterController* ControllerOf(RE::Actor& actor)
+{
+    return actor.currentProcess && actor.currentProcess->middleHigh ? actor.currentProcess->middleHigh->charController.get() : nullptr;
+}
+
+std::uint32_t SetRiderGroup(RE::Actor& actor, std::uint32_t group)
+{
+    auto* controller = ControllerOf(actor);
+    if (!controller || group == 0xFFFF'FFFF) return 0xFFFF'FFFF;
+    const auto old = actor.GetCollisionFilter().filter >> 16;
+    using Fn = void (*)(RE::bhkCharacterController*, std::uint32_t);
+    static REL::Relocation<Fn> set{ids::CharacterControllerSetCollisionGroup};
+    set(controller, group);
+    // Getting out ends the seat's hold (HoldRider), or the rider would stand on the air where the seat was.
+    controller->fakeSupport = false;
+    for (const bool firstPerson : {false, true})
+        if (auto* body = actor.Get3D(firstPerson)) RE::bhkWorld::SetCollisionGroup(body, group, true, true);
+    return old;
+}
+
+// A rider's controller ignores the chassis (one group), so past a ledge its unsupported cast finds nothing: it goes
+// in the air and gathers gravity (fInAirFallingCharGravityMult) and fall time, and the physics step
+// (bhkCharProxyController::BeforeWholePhysicsUpdate, after the riders are placed) moves it by that velocity, which
+// SetPosition keeps: the driver sank under a vehicle going off a cliff. Held where it was put the way the engine
+// holds a stuck character (fake support there, bhkCharacterStateInAir::Update), with no velocity of its own: the
+// placement already carries the chassis' step. No fall state, so no fall damage on landing either.
+void HoldRider(RE::Actor& actor)
+{
+    auto* controller = ControllerOf(actor);
+    if (!controller) return;
+    RE::hkVector4f at;
+    controller->GetPositionImpl(at, true);
+    controller->fakeSupport = true;
+    controller->fakeSupportStart = at;
+    controller->fallTime = 0;
+    controller->fallStartHeight = at.z * kHavokToGame;
+    controller->outVelocity = RE::hkVector4f::ZERO;
+    controller->SetLinearVelocityImpl(RE::hkVector4f::ZERO);
+    // A requested state ends fake support (bhkCharacterStateOnGround::Update), so only one off the ground asks.
+    using State = RE::hknpCharacterState::hknpCharacterStateType;
+    if (controller->context.m_currentState != State::kOnGround) controller->wantState = State::kOnGround;
+}
+
+void UpdateParentCell(RE::TESObjectREFR* ref)
+{
+    using Fn = void (*)(RE::TESObjectREFR*);
+    static REL::Relocation<Fn> update{ids::UpdateParentCell};
+    update(ref);
+}
+
+RE::bhkNPCollisionObject* Chassis(RE::NiAVObject* root)
+{
+    return root ? netimmerse_cast<RE::bhkNPCollisionObject*>(root->collisionObject.get()) : nullptr;
+}
+
+const RE::hknpBody& BodyOf(const Built& b) { return b.np->m_bodyManager.m_bodies[b.body]; }
+
+struct BodyFrame {
+    Basis rotation;
+    Vec3 translation;
+};
+BodyFrame FrameOf(const RE::hknpBody& body)
+{
+    const auto* f = reinterpret_cast<const float*>(&body.m_transform);
+    return {{{f[0], f[1], f[2]}, {f[4], f[5], f[6]}, {f[8], f[9], f[10]}}, {f[12], f[13], f[14]}};
+}
+
+void Freeze(RE::bhkNPCollisionObject* collision, RE::hknpBSWorld* world, std::uint32_t body)
+{
+    // A 3D the engine replaced (a destruction stage) is noticed a frame late: its old body id may be freed or reused.
+    const auto* live = collision->GetBody();
+    if (world && body != 0x7FFF'FFFF && live && live->m_id.m_value == body) world->SetBodyVelocity(BodyId(body), RE::hkVector4f{}, RE::hkVector4f{});
+    collision->SetMotionType(Preset::kKeyframed);
+}
+
+// Puts a built chassis' NIF root at `origin` (game units) turned to `rotation`, stopped dead.
+void SetBodyPose(Built& b, const Basis& rotation, Vec3 origin)
+{
+    // hknpBody::m_transform is an hkTransformf: the rotation's three columns, then the translation (hkVector4f each).
+    alignas(16) std::array<float, 16> transform;
+    std::memcpy(transform.data(), &BodyOf(b).m_transform, sizeof(transform));
+    const Vec3 translation = b.bodyOrigin + (origin - b.refOrigin) * kGameToHavok;
+    const std::array<Vec3, 4> columns{rotation.c0, rotation.c1, rotation.c2, translation};
+    for (std::size_t i = 0; i < columns.size(); ++i) {
+        transform[i * 4] = columns[i].x;
+        transform[i * 4 + 1] = columns[i].y;
+        transform[i * 4 + 2] = columns[i].z;
+    }
+    b.np->SetBodyVelocity(BodyId(b.body), RE::hkVector4f{}, RE::hkVector4f{});
+    b.collision->SetTransform(*reinterpret_cast<RE::hkTransformf*>(transform.data()));
+}
+
+// Removes a Havok vehicle and parks its chassis, its nodes back at rest.
+void UnbuildVehicle(Built& b)
+{
+    b.np->m_worldLock.lock_write();
+    RemoveAction(b.np, &b.objects->instance);
+    b.np->m_worldLock.unlock_write();
+    Freeze(b.collision.get(), b.np, b.body);
+    if (b.lean) b.lean->local = b.leanRest;
+    for (auto& w : b.wheels) {
+        w.node->local = w.rest;
+        RE::NiUpdateData update;
+        w.node->Update(update);
+    }
+    if (b.steering) {
+        b.steering->local = b.steeringRest;
+        RE::NiUpdateData update;
+        b.steering->Update(update);
+    }
+    for (auto& l : b.links) {
+        l.node->local = l.rest;
+        if (l.rod) l.rod->local = l.rodRest;
+        if (l.spring) l.spring->local = l.springRest;
+        RE::NiUpdateData update;
+        l.node->Update(update);
+    }
+    // The track pieces go back to rest so the next build reads them there; a lift stays where it was left.
+    for (auto& t : b.tracks) {
+        t.node->local = t.rest;
+        RE::NiUpdateData update;
+        t.node->Update(update);
+    }
+    for (auto& c : b.chains)
+        for (std::size_t k = 0; k < c.links.size(); ++k) {
+            c.links[k]->local = c.rest[k];
+            RE::NiUpdateData update;
+            c.links[k]->Update(update);
+        }
+    // So does the landing gear, whose legs carry the wheel nodes the next build reads; the drive keeps where it was.
+    for (auto& g : b.landingGear) {
+        g.node->local = g.rest;
+        g.node->SetAppCulled(g.part->closes);
+        RE::NiUpdateData update;
+        g.node->Update(update);
+    }
+    for (auto* surfaces : {&b.flaps, &b.ailerons, &b.elevators, &b.rudders})
+        for (auto& s : *surfaces) {
+            s.node->local = s.rest;
+            RE::NiUpdateData update;
+            s.node->Update(update);
+        }
+    for (auto& flame : b.flames)
+        if (auto* parent = flame->parent) parent->DetachChild(flame.get());
+    for (auto& flame : b.rocketFlames) {
+        flame->local.scale = 1.0F;
+        flame->SetAppCulled(true);
+        RE::NiUpdateData update;
+        flame->Update(update);
+    }
+    for (auto& [node, rest] : b.propellers) {
+        node->local = rest;
+        RE::NiUpdateData update;
+        node->Update(update);
+    }
+    for (auto& r : b.rotors) {
+        r.node->local = r.rest;
+        RE::NiUpdateData update;
+        r.node->Update(update);
+    }
+    for (auto& [node, rest] : b.nacelles) {
+        node->local = rest;
+        RE::NiUpdateData update;
+        node->Update(update);
+    }
+    if (b.crank) {
+        for (std::size_t side = 0; side < 2; ++side) b.pedals[side]->local = b.pedalRests[side];
+        b.crank->local = b.crankRest;
+        RE::NiUpdateData update;
+        b.crank->Update(update);
+    }
+    for (std::size_t side = 0; side < 2; ++side) {
+        if (!b.oars[side]) continue;
+        b.oars[side]->local = b.oarRests[side];
+        RE::NiUpdateData update;
+        b.oars[side]->Update(update);
+    }
+    if (b.paddle) {
+        b.paddle->local = b.paddleRest;
+        RE::NiUpdateData update;
+        b.paddle->Update(update);
+    }
+}
+
+void Unhitch(Drive& d);
+void RejoinBody(Built& b, const Config& config, RE::NiAVObject& root, const Basis& chassis, Vec3 origin);
+
+// Removes the Havok vehicle and parks the chassis; the drive itself (seat, keys) stays.
+void Unbuild(Drive& d)
+{
+    // The hitch goes first: a joint left on a removed body would hold its id (the engine frees constraints first too).
+    Unhitch(d);
+    // A load on the hook keeps its last velocity and falls.
+    d.load.reset();
+    d.hookAsked = false;
+    // Getting out, a wreck or a rebuild ends a broadside's ripple and takes its arc down; so does a save (Park), which
+    // would keep the arc's reference.
+    d.ripple.reset();
+    d.broadsideAsked = false;
+    trajectory::Hide();
+    if (!d.built) return;
+    UnbuildVehicle(*d.built);
+    // Driven, the reference records the heading only; parked (and saved) it keeps the frozen chassis' pitch and roll,
+    // or a load builds it level and one end sinks into a slope.
+    if (const auto ref = d.handle.get(); ref && ref->Get3D() == d.built->collision->sceneObject)
+        ref->SetAngleOnReference(ToNi(RefAngles(FromNi(ref->Get3D()->world.rotate))));
+    // The parked chassis was stopped dead, which is no crash.
+    d.haveVelocity = false;
+    d.seatAcceleration = {};
+    d.crash = {};
+    d.bodyLean = d.bodyLeanRate = 0;
+    d.trackForward = d.trackTurn = 0;
+    d.pivoting = false;
+    pose::Clear();
+    d.built.reset();
+}
+
+// The Havok vehicle on a loaded reference's chassis, or none (`unbuildable` set when its mesh can never drive).
+std::optional<Built> BuildVehicle(const Config& config, RE::TESObjectREFR& ref, bool& unbuildable)
+{
+    auto* root = ref.Get3D();
+    auto* collision = Chassis(root);
+    auto* cell = ref.GetParentCell();
+    auto* world = cell ? cell->GetbhkWorld() : nullptr;
+    if (!root || !world || !world->m_worldNP) return std::nullopt;
+    if (!collision) {
+        unbuildable = true;
+        spdlog::error("vehicles: {} has no bhkNPCollisionObject on its NIF root; it cannot drive", config.editorId);
+        return std::nullopt;
+    }
+    auto* np = world->m_worldNP.get();
+    if (const auto* parked = collision->GetBody(); parked && parked->m_shape) {
+        const std::array compounds{reinterpret_cast<const void*>(RE::VTABLE::hknpDynamicCompoundShape[0].address()),
+            reinterpret_cast<const void*>(RE::VTABLE::hknpStaticCompoundShape[0].address())};
+        np->m_worldLock.lock_write();
+        havok::MeetRealTriangles(*reinterpret_cast<havok::Shape*>(const_cast<RE::hknpShape*>(parked->m_shape)), compounds);
+        np->m_worldLock.unlock_write();
+    }
+    collision->SetMotionType(Preset::kDynamic);
+    const auto* bodyPtr = collision->GetBody();
+    if (!bodyPtr) return std::nullopt;
+    const RE::hknpBody& body = *bodyPtr;
+    auto* motion = MotionOf(np, body);
+    // SetMotionType only wakes a body whose NIF motion has mass. The converted chassis is keyframed with none, so
+    // it gets the catalog mass through the call SetMotionType itself would make.
+    if (body.m_motionId.m_value != 0 && havok::FromHalf(motion->inverseInertia[3]) <= 0.0F) SetBodyMass(np, body.m_id.m_value, config.physics.mass);
+    if (body.m_motionId.m_value == 0 || havok::FromHalf(motion->inverseInertia[3]) <= 0.0F) {
+        unbuildable = true;
+        spdlog::error("vehicles: {}'s chassis body has no dynamic motion (its bhkPhysicsSystem motion needs mass > 0)", config.editorId);
+        return std::nullopt;
+    }
+    const auto frame = FrameOf(body);
+    const auto rootWorld = ToVec(root->world.translate);
+
+    Built b;
+    b.world.reset(world);
+    b.np = np;
+    b.collision.reset(collision);
+    b.body = body.m_id.m_value;
+    b.bodyOrigin = frame.translation;
+    b.refOrigin = ToVec(ref.data.location);
+    std::vector<Vec3> centres;
+    for (const auto& wheel : config.wheels) {
+        auto* node = root->GetObjectByName(RE::BSFixedString(wheel.node));
+        if (!node) {
+            Freeze(collision, np, b.body);
+            unbuildable = true;
+            spdlog::error("vehicles: {} has no wheel node {}", config.editorId, wheel.node);
+            return std::nullopt;
+        }
+        centres.push_back(frame.rotation.ApplyInverse((ToVec(node->world.translate) - rootWorld) * kGameToHavok) + Vec3{wheel.trackOffset, wheel.aheadOffset, 0});
+        const Vec3 centre = centres.back() * kHavokToGame, reach = Vec3{wheel.width * 0.5F, wheel.radius, 0} * kHavokToGame;
+        b.pathLo = {std::min(b.pathLo.x, centre.x - reach.x), std::min(b.pathLo.y, centre.y - reach.y), 0};
+        b.pathHi = {std::max(b.pathHi.x, centre.x + reach.x), std::max(b.pathHi.y, centre.y + reach.y), 0};
+        const Basis nodeWorld = FromNi(node->world.rotate);
+        b.wheels.push_back({RE::NiPointer<RE::NiAVObject>(node), node->local,
+            {frame.rotation.ApplyInverse(nodeWorld.c0), frame.rotation.ApplyInverse(nodeWorld.c1), frame.rotation.ApplyInverse(nodeWorld.c2)}});
+    }
+    if (const auto& name = config.rider.steeringNode; !name.empty()) {
+        if (auto* node = root->GetObjectByName(RE::BSFixedString(name))) {
+            b.steering.reset(node);
+            b.steeringRest = node->local;
+            b.steeringCentre = frame.rotation.ApplyInverse(ToVec(node->world.translate) - rootWorld);
+        } else
+            spdlog::warn("vehicles: {} has no steering node {}; the driver's hands keep their animation", config.editorId, name);
+    }
+    if (const auto& pedals = config.rider.pedals) {
+        auto* crank = root->GetObjectByName(RE::BSFixedString(pedals->crank));
+        RE::NiAVObject* pedal[2]{root->GetObjectByName(RE::BSFixedString(pedals->pedals[0])), root->GetObjectByName(RE::BSFixedString(pedals->pedals[1]))};
+        if (crank && pedal[0] && pedal[1]) {
+            b.crank.reset(crank);
+            b.crankRest = crank->local;
+            b.crankCentre = frame.rotation.ApplyInverse(ToVec(crank->world.translate) - rootWorld);
+            for (std::size_t side = 0; side < 2; ++side) {
+                b.pedals[side].reset(pedal[side]);
+                b.pedalRests[side] = pedal[side]->local;
+                b.pedalOffsets[side] = frame.rotation.ApplyInverse(ToVec(pedal[side]->world.translate) - ToVec(crank->world.translate));
+            }
+        } else
+            spdlog::warn("vehicles: {} lacks its crank or pedal nodes; the rider's legs keep their animation", config.editorId);
+    }
+    if (const auto& oars = config.rider.oars) {
+        RE::NiAVObject* oar[2]{root->GetObjectByName(RE::BSFixedString(oars->nodes[0])), root->GetObjectByName(RE::BSFixedString(oars->nodes[1]))};
+        if (oar[0] && oar[1]) {
+            for (std::size_t side = 0; side < 2; ++side) {
+                b.oars[side].reset(oar[side]);
+                b.oarRests[side] = oar[side]->local;
+                b.oarlocks[side] = frame.rotation.ApplyInverse(ToVec(oar[side]->world.translate) - rootWorld);
+            }
+        } else
+            spdlog::warn("vehicles: {} lacks its oar nodes; the rider's arms keep their animation", config.editorId);
+    }
+    if (const auto& paddle = config.rider.paddle) {
+        if (auto* node = root->GetObjectByName(RE::BSFixedString(paddle->node))) {
+            b.paddle.reset(node);
+            b.paddleRest = node->local;
+        } else
+            spdlog::warn("vehicles: {} lacks its paddle node {}; the rider's arms keep their animation", config.editorId, paddle->node);
+    }
+    for (auto& wheel : b.wheels)
+        for (auto* up = wheel.node->parent; up && b.steering; up = up->parent) wheel.carried |= up == b.steering.get();
+    if (const auto& name = config.leanNode; !name.empty()) {
+        if (auto* node = root->GetObjectByName(RE::BSFixedString(name))) {
+            b.lean.reset(node);
+            b.leanRest = node->local;
+        } else
+            spdlog::warn("vehicles: {} has no lean node {}; it stays upright in turns", config.editorId, name);
+    }
+    // A node's origin in the chassis frame (game units).
+    const auto chassisAt = [&](RE::NiAVObject* node) { return frame.rotation.ApplyInverse(ToVec(node->world.translate) - rootWorld); };
+    for (const auto& part : config.tracks) {
+        if (auto* node = root->GetObjectByName(RE::BSFixedString(part.node))) {
+            b.tracks.push_back({RE::NiPointer<RE::NiAVObject>(node), node->local, &part, chassisAt(node).x});
+        } else
+            spdlog::warn("vehicles: {} has no track node {}; it stays still", config.editorId, part.node);
+    }
+    for (const auto& chain : config.chains) {
+        Built::ChainLinks c{{}, {}, &chain, MakeLoop(chain.pulleys).length};
+        for (int k = 0; k < chain.count; ++k) {
+            auto* node = root->GetObjectByName(RE::BSFixedString(std::format("{}{:02d}", chain.node, k)));
+            if (!node) break;
+            c.links.emplace_back(node);
+            c.rest.push_back(node->local);
+        }
+        if (c.links.size() != static_cast<std::size_t>(chain.count)) {
+            spdlog::warn("vehicles: {} has {} of {} {} links; that track stays still", config.editorId, c.links.size(), chain.count, chain.node);
+            continue;
+        }
+        b.chains.push_back(std::move(c));
+    }
+    if (const auto& lift = config.lift; !lift.node.empty()) {
+        // Where a lift part is with its parent at rest: a cab that carries the lift (a turret) may be turned.
+        const auto restAt = [&](RE::NiAVObject* node) { return chassisAt(node->parent) + ToVec(node->local.translate); };
+        if (auto* arms = root->GetObjectByName(RE::BSFixedString(lift.node))) {
+            b.liftArms.reset(arms);
+            b.liftHinge = restAt(arms);
+            if (!lift.levelNode.empty()) b.liftLevel.reset(root->GetObjectByName(RE::BSFixedString(lift.levelNode)));
+            for (const auto& c : lift.cylinders) {
+                auto* node = root->GetObjectByName(RE::BSFixedString(c.node));
+                if (!node) {
+                    spdlog::warn("vehicles: {} has no lift cylinder {}", config.editorId, c.node);
+                    continue;
+                }
+                const Vec3 pivot = restAt(node);
+                b.cylinders.push_back({RE::NiPointer<RE::NiAVObject>(node),
+                    RE::NiPointer<RE::NiAVObject>(c.rod.empty() ? nullptr : root->GetObjectByName(RE::BSFixedString(c.rod))), pivot, c.attach,
+                    Unit(c.attach - pivot), c.stretch});
+            }
+        } else
+            spdlog::warn("vehicles: {} has no lift node {}; its lift does not move", config.editorId, lift.node);
+    }
+    if (!config.hook.node.empty()) {
+        b.hook.reset(root->GetObjectByName(RE::BSFixedString(config.hook.node)));
+        if (!b.hook) spdlog::warn("vehicles: {} has no hook node {}; its hook takes nothing", config.editorId, config.hook.node);
+    }
+    const auto axesOf = [&](RE::NiAVObject* node) {
+        const Basis w = FromNi(node->world.rotate);
+        return Basis{frame.rotation.ApplyInverse(w.c0), frame.rotation.ApplyInverse(w.c1), frame.rotation.ApplyInverse(w.c2)};
+    };
+    for (const auto& link : config.links) {
+        auto* node = root->GetObjectByName(RE::BSFixedString(link.node));
+        if (!node) {
+            spdlog::warn("vehicles: {} has no link node {}; it stays still", config.editorId, link.node);
+            continue;
+        }
+        // The rod and spring work in the strut's own space, so they must hang right under it.
+        const auto under = [&](const std::string& name) {
+            auto* part = name.empty() ? nullptr : root->GetObjectByName(RE::BSFixedString(name));
+            if (!name.empty() && (!part || part->parent != node)) spdlog::warn("vehicles: {} has no {} under {}; it stays still", config.editorId, name, link.node);
+            return RE::NiPointer<RE::NiAVObject>(part && part->parent == node ? part : nullptr);
+        };
+        Built::LinkNode l{RE::NiPointer<RE::NiAVObject>(node), under(link.rod), under(link.spring), {}, node->local};
+        l.axes = axesOf(node);
+        l.origin = chassisAt(node);
+        l.link = &link;
+        for (std::size_t k = 0; k < link.wheels.size(); ++k) l.centres[k] = chassisAt(b.wheels[link.wheels[k]].node.get());
+        l.attach = link.attach.value_or(l.centres[0]);
+        if (!link.target.empty()) {
+            l.target.reset(root->GetObjectByName(RE::BSFixedString(link.target)));
+            // A target under the link would turn with it (Starfield refuses those modifiers too).
+            for (auto* up = l.target.get(); up; up = up->parent)
+                if (up == node) l.target.reset();
+            if (!l.target) {
+                spdlog::warn("vehicles: {} has no target {} outside {}; it stays still", config.editorId, link.target, link.node);
+                continue;
+            }
+            l.attach = chassisAt(l.target.get());
+        }
+        const Vec3 along = Unit(l.attach - l.origin);
+        l.along = l.axes.ApplyInverse(along);
+        l.reach = (l.attach - l.origin).Length();
+        if (link.kind != LinkKind::Axle && l.reach < 1.0F) {
+            spdlog::warn("vehicles: {}'s link {} has its origin on its attach point; it stays still", config.editorId, link.node);
+            continue;
+        }
+        if (l.rod) {
+            l.rodRest = l.rod->local;
+            l.rodAlong = l.along * (1.0F / node->world.scale);
+        }
+        if (l.spring) {
+            l.springRest = l.spring->local;
+            l.springAxis = axesOf(l.spring.get()).ApplyInverse(along);
+            l.springLength = link.springLength > 0 ? link.springLength : Dot(l.attach - chassisAt(l.spring.get()), along);
+            if (l.springLength < 1.0F) {
+                spdlog::warn("vehicles: {}'s spring {} does not reach toward its attach point; it stays still", config.editorId, link.spring);
+                l.spring.reset();
+            }
+        }
+        b.links.push_back(std::move(l));
+    }
+    for (const auto& l : b.links)
+        if (l.link->kind == LinkKind::Axle && l.link->wheels.size() == 1) {
+            auto& wheel = b.wheels[l.link->wheels[0]];
+            for (auto* up = wheel.node->parent; up; up = up->parent) wheel.onLink |= up == l.node.get();
+        }
+    const auto hinged = [&](const LandingGear& from, std::vector<Built::GearNode>& into, const char* what) {
+        for (const auto& part : from.parts) {
+            if (auto* node = root->GetObjectByName(RE::BSFixedString(part.node)))
+                into.push_back({RE::NiPointer<RE::NiAVObject>(node), node->local, &part});
+            else
+                spdlog::warn("vehicles: {} has no {} node {}; it does not move", config.editorId, what, part.node);
+        }
+    };
+    hinged(config.landingGear, b.landingGear, "gear");
+    hinged(config.flaps, b.flaps, "flap");
+    hinged(config.ailerons, b.ailerons, "aileron");
+    hinged(config.elevators, b.elevators, "elevator");
+    hinged(config.rudders, b.rudders, "rudder");
+    for (const auto& at : config.flames.nozzles) {
+        auto flame = JetFlame(config.flames, at);
+        if (!flame || !root->IsNode()) {
+            spdlog::warn("vehicles: {}: no {} in {}; it flies with no flames", config.editorId, config.flames.node, config.flames.model);
+            break;
+        }
+        root->IsNode()->AttachChild(flame.get(), true);
+        b.flames.push_back(std::move(flame));
+    }
+    if (config.rotor)
+        for (const auto& name : config.rotor->flames.nodes) {
+            if (auto* node = root->GetObjectByName(RE::BSFixedString(name))) b.rocketFlames.emplace_back(node);
+            else spdlog::warn("vehicles: {} has no flame node {}", config.editorId, name);
+        }
+    for (const auto& name : config.propeller.nodes) {
+        if (auto* node = root->GetObjectByName(RE::BSFixedString(name)))
+            b.propellers.emplace_back(RE::NiPointer<RE::NiAVObject>(node), node->local);
+        else
+            spdlog::warn("vehicles: {} has no propeller node {}; it does not spin", config.editorId, name);
+    }
+    if (config.rotor) {
+        for (const auto& rotor : config.rotor->rotors) {
+            if (auto* node = root->GetObjectByName(RE::BSFixedString(rotor.node)))
+                b.rotors.push_back({RE::NiPointer<RE::NiAVObject>(node), node->local, &rotor});
+            else
+                spdlog::warn("vehicles: {} has no rotor node {}; it does not spin", config.editorId, rotor.node);
+        }
+        for (const auto& name : config.rotor->nacelles) {
+            if (auto* node = root->GetObjectByName(RE::BSFixedString(name)))
+                b.nacelles.emplace_back(RE::NiPointer<RE::NiAVObject>(node), node->local);
+            else
+                spdlog::warn("vehicles: {} has no nacelle node {}; it does not tilt", config.editorId, name);
+        }
+    }
+    b.objects = std::make_unique<havok::VehicleObjects>();
+    const bool rayCast = UseRayCast(config.wheelCollide, settings::RayCastWheels());
+    havok::Assemble(*b.objects, config, centres, Vtables(), rayCast);
+    for (std::size_t i = 0; i < config.wheels.size() && i < havok::kMaxWheels && !rayCast; ++i)
+        b.objects->wheelStates[i].shape = WheelShape(b.objects->wheelCollide, config.wheels[i].width, config.wheels[i].radius);
+    std::vector<float> across;
+    for (std::size_t i = 0; i < config.wheels.size() && i < havok::kMaxWheels; ++i)
+        across.push_back(b.objects->suspensionParams[i].hardpointChassisSpace.x * kHavokToGame);
+    b.lanes = skid::Lanes(config, across, config.wheels.front().width * kHavokToGame * 0.5F);
+    auto& instance = b.objects->instance;
+    instance.world = np;
+    instance.bodyId = b.body;
+    instance.wheelCollide->wheelCollisionFilterInfo = WheelFilter(body.m_collisionFilterInfo);
+
+    np->m_worldLock.lock_write();
+    motion->inverseInertia[3] = havok::ToHalf(1.0F / config.physics.mass);
+    // hknpVehicleInstance::init (vfunc 10): hknpVehicleData::init, chassis inertia from the unit inertias and
+    // mass, wheel info, then the wheel collide's init.
+    using Init = void (*)(void*);
+    reinterpret_cast<Init>((*reinterpret_cast<void* const* const*>(&instance))[10])(&instance);
+    const bool added = AddAction(np, &instance);
+    np->m_worldLock.unlock_write();
+    if (!added) {
+        spdlog::error("vehicles: hknpActionManager::addAction refused {}", config.editorId);
+        Freeze(collision, np, b.body);
+        unbuildable = true;
+        return std::nullopt;
+    }
+    np->ActivateBody(BodyId(b.body));
+    spdlog::info("vehicles: {} driving (body {}, group {}, {} {} wheels)", config.editorId, b.body, body.m_collisionFilterInfo >> 16, b.wheels.size(),
+        rayCast ? "ray-cast" : "swept");
+    return b;
+}
+
+void Build(Drive& d, RE::TESObjectREFR& ref)
+{
+    d.built = BuildVehicle(*d.config, ref, d.unbuildable);
+    d.airStart = d.config->plane ? plane::kAirStartSeconds : 0.0F;
+    // The arms keep their pose when the driver leaves, so a raised lift is picked up where it was.
+    if (d.built && d.built->liftArms) d.lift.position = LiftPosition(FromNi(d.built->liftArms->local.rotate).c1, d.config->lift.maxDeg);
+}
+
+const Config* ConfigOf(const RE::TESObjectREFR* ref)
+{
+    const auto found = ref ? configs.find(ref->GetObjectReference()) : configs.end();
+    return found == configs.end() ? nullptr : &found->second;
+}
+
+// The configured vehicle the player sits in (seated, not entering or standing).
+RE::NiPointer<RE::TESObjectREFR> SeatedVehicle(RE::PlayerCharacter& player)
+{
+    if (player.DoGetSitSleepState() != RE::SIT_SLEEP_STATE::kIsSitting || !player.currentProcess) return {};
+    auto ref = player.currentProcess->GetOccupiedFurniture().get();
+    return ConfigOf(ref.get()) ? ref : RE::NiPointer<RE::TESObjectREFR>{};
+}
+
+void SetCamera(RE::CameraState state)
+{
+    auto* camera = RE::PlayerCamera::GetSingleton();
+    if (!camera) return;
+    if (auto target = camera->GetState(state)) camera->SetState(target.get());
+}
+
+bool FirstPerson()
+{
+    auto* camera = RE::PlayerCamera::GetSingleton();
+    return camera && camera->QCameraEquals(RE::CameraState::kFirstPerson);
+}
+
+// FirstPersonState's fSittingRotation and fSittingPitch (radians, +0x60 on OG and AE): a seated player's mouse and stick
+// look, which the engine adds to the view and never brings back. The player's heading and pitch do not change with it.
+struct SeatedLook {
+    float yaw, pitch;
+};
+SeatedLook* LookOfSeat()
+{
+    auto* camera = RE::PlayerCamera::GetSingleton();
+    auto* state = camera ? camera->cameraStates[RE::CameraStates::kFirstPerson].get() : nullptr;
+    return state ? reinterpret_cast<SeatedLook*>(reinterpret_cast<std::uintptr_t>(state) + 0x60) : nullptr;
+}
+
+// The chase distance the player last zoomed each vehicle type to (V + wheel), for the session.
+std::unordered_map<std::string, float> chaseDistances;
+
+float ChaseDistance(const Drive& d)
+{
+    const auto found = chaseDistances.find(d.config->editorId);
+    return found != chaseDistances.end() ? found->second : d.config->chaseDistance;
+}
+
+// Third person is a chase view. ThirdPersonState puts the camera behind PlayerCharacter::GetHeading() plus the
+// free rotation, fVanityModeMinDist + (fVanityModeMaxDist - fVanityModeMinDist) * zoom away and pitched by the
+// player's look angle (UpdateRotation, UpdateTranslation; the zoom is not clamped there), so this zoom puts the
+// camera ChaseDistance behind the driver and ChaseCamera's free rotation puts it behind the chassis' heading.
+// The engine moves the shown zoom to its target at fMouseWheelZoomSpeed of the min-to-max range a second
+// (ThirdPersonState::UpdateOffsets), so the APC's 1600 units would take seconds to reach; this eases the shown zoom
+// itself (`ChaseEased`) and puts the target on it, which leaves the engine's step nothing to do.
+void EaseChase(Drive& d, float delta)
+{
+    auto* camera = RE::PlayerCamera::GetSingleton();
+    const auto third = camera ? camera->GetState<RE::ThirdPersonState>() : nullptr;
+    const auto* nearest = RE::GetINISetting("fVanityModeMinDist:Camera");
+    const auto* farthest = RE::GetINISetting("fVanityModeMaxDist:Camera");
+    if (!third || !nearest || !farthest || farthest->GetFloat() <= nearest->GetFloat()) return;
+    if (!d.savedZoom) d.savedZoom = third->targetZoomOffset;
+    const float minDist = nearest->GetFloat(), range = farthest->GetFloat() - minDist;
+    const float shown = ChaseEased(minDist + range * third->currentZoomOffset, ChaseDistance(d), delta);
+    third->currentZoomOffset = third->targetZoomOffset = (shown - minDist) / range;
+}
+
+// The view starts behind the chassis' `heading`, level for an armed vehicle (kChaseRaise), else looking down at it.
+void ChaseCamera(const Drive& d, RE::PlayerCharacter& player, float heading)
+{
+    auto* camera = RE::PlayerCamera::GetSingleton();
+    const auto third = camera ? camera->GetState<RE::ThirdPersonState>() : nullptr;
+    if (!third) return;
+    third->freeRotation = {std::remainder(heading - player.GetHeading(), 2.0F * kPi), 0.0F};
+    player.data.angle.x = d.assets->guns.empty() ? kChaseLookDown : 0.0F;
+}
+
+// A wheel notch with the POV key held, in the chase view.
+void ZoomChase(Drive& d, bool in)
+{
+    chaseDistances[d.config->editorId] = ChaseZoomed(ChaseDistance(d), in, d.config->airship ? kAirshipChaseMax : kChaseMax);
+}
+
+// FirstPersonState::Update lets the first-person camera trail the player on a damped spring, about 50 ms behind:
+// unnoticed on foot, 56 units behind the seat at 55 km/h (measured). With these four at zero the view is rigid.
+constexpr std::array<const char*, 4> kViewSprings{"f1stHorzDampeningSpringConstant:Camera", "f1stHorzDampeningVelocityDampening:Camera",
+    "f1stVertDampeningSpringConstant:Camera", "f1stVertDampeningVelocityDampening:Camera"};
+
+// With this on (FO4's default), ThirdPersonState::Update turns the placed camera to look at the player's CamTarget bone
+// (Actor::Load3D adds one to every actor) instead of along the look pitch, so a chase camera at the driver's eye height
+// looks level whatever the mouse does and the guns cannot be raised (OG 1.10.163 and AE 1.11.240 alike).
+constexpr const char* kCameraNodeAnimations = "bApplyCameraNodeAnimations:Camera";
+
+// `rigid` saves and zeroes the springs; otherwise they get their saved values back.
+void SetViewSprings(Drive& d, bool rigid)
+{
+    if (rigid == d.savedSprings.has_value()) return;
+    auto values = rigid ? std::array<float, 4>{} : *d.savedSprings;
+    for (std::size_t i = 0; i < kViewSprings.size(); ++i) {
+        if (auto* setting = RE::GetINISetting(kViewSprings[i])) setting->SetFloat(std::exchange(values[i], setting->GetFloat()));
+    }
+    if (rigid) {
+        spdlog::debug("vehicles: first-person camera springs off (were {:g} {:g} {:g} {:g})", values[0], values[1], values[2], values[3]);
+        d.savedSprings = values;
+    } else {
+        d.savedSprings.reset();
+    }
+}
+
+void HideDriver(Drive& d, RE::PlayerCharacter& player, bool hide)
+{
+    if (!hide && !std::exchange(d.driverHidden, false)) return;
+    auto* body = player.Get3D(false);
+    if (!body || body->GetAppCulled() == hide) return;
+    body->SetAppCulled(hide);
+    d.driverHidden = hide;
+}
+
+void RestoreView(Drive& d)
+{
+    if (auto* player = RE::PlayerCharacter::GetSingleton()) HideDriver(d, *player, false);
+    SetViewSprings(d, false);
+    auto* camera = RE::PlayerCamera::GetSingleton();
+    if (camera && d.savedArmsFov) camera->firstPersonFOV = *d.savedArmsFov;
+    d.savedArmsFov.reset();
+    const auto third = camera ? camera->GetState<RE::ThirdPersonState>() : nullptr;
+    // At once, as the driver steps out: the engine's step would take seconds back in from a long chase view.
+    if (third && d.savedZoom) third->currentZoomOffset = third->targetZoomOffset = *d.savedZoom;
+    d.savedZoom.reset();
+    if (third && d.savedShoulder) std::tie(third->targetShoulderOffset, third->currentShoulderOffset) = std::pair{(*d.savedShoulder)[0], (*d.savedShoulder)[1]};
+    d.savedShoulder.reset();
+    d.trees = {};
+    d.treesRadius = -1;
+    if (auto* setting = RE::GetINISetting(kCameraNodeAnimations); setting && d.savedNodeAnimations) setting->SetBinary(*d.savedNodeAnimations);
+    d.savedNodeAnimations.reset();
+    if (std::exchange(d.forcedThird, false)) SetCamera(RE::CameraState::kFirstPerson);
+}
+
+void Begin(RE::PlayerCharacter& player, RE::TESObjectREFR& ref)
+{
+    Drive d;
+    d.handle = ref.GetHandle();
+    d.config = ConfigOf(&ref);
+    d.assets = &assets[ref.GetObjectReference()];
+    d.power.resize(d.assets->guns.size());
+    for (std::size_t i = 0; i < d.assets->guns.size(); ++i)
+        if (const auto& gun = d.assets->guns[i]; RoundsOf(gun)) ammo::Restore(ref, *gun.form, gun.slot, gun.config, d.power[i]);
+    auto* root = ref.Get3D();
+    const auto* furniture = ref.GetObjectReference()->As<RE::TESFurniture>();
+    if (!root || !furniture || furniture->markersArray.empty()) return;
+    // The seat is the furniture's driver marker (the first; ReadVehicleData opens it), not where the sit left the
+    // player: with no path to the marker the engine leaves them on the ground under the chassis.
+    d.seat = ToVec(furniture->markersArray[0].position);
+    d.seatHeading = d.headingOffset = furniture->markersArray[0].heading;
+    if (auto* collision = Chassis(root); collision && collision->GetBody()) {
+        d.savedGroup = collision->GetBody()->m_collisionFilterInfo >> 16;
+        RE::bhkWorld::SetCollisionGroup(root, kCameraGroup, true, true);
+        d.savedPlayerGroup = SetRiderGroup(player, kCameraGroup);
+    }
+    d.grid = ExteriorCell(ToVec(ref.data.location));
+    // The helm takes over a route under way, at the speed it was flying.
+    if (voyage && voyage->ship == ref.GetFormID()) {
+        d.flight = std::exchange(voyage->flight, {});
+        EndVoyage(i18n::Format("You have the helm: {}'s route is cancelled.", garage::DisplayName(ref)));
+    }
+    if (drifter && drifter->ship == ref.GetFormID()) {
+        d.flight = std::move(drifter->flight);
+        d.landing = drifter->landing;
+        d.stopping = drifter->stopping;
+        drifter.reset();
+    }
+    if (!FirstPerson()) SetCamera(RE::CameraState::k3rdPerson);
+    SetViewSprings(d, true);
+    spdlog::info("vehicles: entered {}", d.config->editorId);
+    if (d.config->plane) Notify(i18n::Text("W throttle, S brake, A/D steer and bank, Space/Ctrl nose up and down; hold E stopped to get out").c_str());
+    if (d.config->rotor) Notify(i18n::Text("Space take off and climb, Ctrl descend, L land, W/S fly, A/D turn; hold E landed to get out").c_str());
+    if (d.config->airship) Notify(i18n::Text("Space climb, Ctrl descend, U emergency stop, L land, P plan route, W/S fly, A/D turn; hold E to leave the helm").c_str());
+    drive = std::move(d);
+    Restrict(true);
+    BoardGunners(*drive, player);
+    BoardPassengers(*drive, player, false);
+    if (drive->config->fuel) fuel::Board(ref, *drive->config);
+    owned::Drive(ref);
+}
+
+void RestoreGroup(Drive& d, RE::TESObjectREFR* ref)
+{
+    if (auto* player = RE::PlayerCharacter::GetSingleton()) SetRiderGroup(*player, std::exchange(d.savedPlayerGroup, 0xFFFF'FFFF));
+    if (d.savedGroup == 0xFFFF'FFFF || !ref || !ref->Get3D()) return;
+    RE::bhkWorld::SetCollisionGroup(ref->Get3D(), d.savedGroup, true, true);
+    d.savedGroup = 0xFFFF'FFFF;
+}
+
+// Ends driving without the stand-up: the rover parks where it is.
+void End()
+{
+    if (!drive) return;
+    LeaveHelm(*drive);
+    Unbuild(*drive);
+    SetAiming(*drive, false);
+    SetSlowMotion(*drive, false);
+    SetHud(*drive, false);
+    StopEffects(*drive);
+    Restrict(false);
+    auto ref = drive->handle.get();
+    UnloadCompanions(*drive, ref.get());
+    RestoreGroup(*drive, ref.get());
+    RestoreView(*drive);
+    if (auto* controls = RE::PlayerControls::GetSingleton()) controls->data.autoMove = false;
+    spdlog::info("vehicles: left {}", drive->config->editorId);
+    drive.reset();
+}
+
+// The first point from `start` to `end` on a body of one of `layers` (bits by COL_LAYER), and that body's id in `body`.
+std::optional<Vec3> PickOn(RE::TESObjectCELL& cell, Vec3 start, Vec3 end, std::uint64_t layers, std::uint32_t* body = nullptr)
+{
+    const auto hit = gunfire::PickBody(&cell, start, end, layers);
+    if (!hit) return std::nullopt;
+    if (body) *body = hit->second;
+    return start + (end - start) * hit->first;
+}
+
+// The first point from `start` to `end` on what an exit cannot pass: the ground, statics, other vehicles, trees, props
+// and clutter.
+std::optional<Vec3> ExitPick(RE::TESObjectCELL& cell, Vec3 start, Vec3 end, std::uint32_t* body = nullptr)
+{
+    std::uint64_t layers = 0;
+    for (const auto layer : {RE::COL_LAYER::kStatic, RE::COL_LAYER::kAnimStatic, RE::COL_LAYER::kTerrain, RE::COL_LAYER::kGround, RE::COL_LAYER::kTrees,
+             RE::COL_LAYER::kProps, RE::COL_LAYER::kClutter, RE::COL_LAYER::kClutterLarge})
+        layers |= 1ULL << std::to_underlying(layer);
+    return PickOn(cell, start, end, layers, body);
+}
+
+// The height of the water's surface at `at` (world), if there is water there above `at.z - below`: every water
+// plane, a cell's, is an AutoWater box on L_WATER whose top is the surface, and placed water (a reference that IsWater)
+// a body there too. Waterfalls and current zones are on L_WATER but are no surface (StandingWater): passed.
+// So is a plane with land over it (the world's water plane runs on under the hills).
+// Picked down from `above` over `at`.
+RE::TESObjectREFR* FindBodyIdRef(RE::hknpBSWorld* world, std::uint32_t body);
+std::optional<float> WaterSurface(RE::TESObjectCELL& cell, Vec3 at, float above, float below = 50.0F, std::uint32_t* body = nullptr)
+{
+    auto* world = cell.GetbhkWorld();
+    auto* np = world ? world->m_worldNP.get() : nullptr;
+    return StandingWater(at.z + above, at.z - below, [&](float top, float bottom) -> std::optional<std::pair<float, bool>> {
+        std::uint32_t id = 0;
+        const auto hit = PickOn(cell, {at.x, at.y, top}, {at.x, at.y, bottom}, 1ULL << std::to_underlying(RE::COL_LAYER::kWater), &id);
+        if (!hit) return std::nullopt;
+        const auto* ref = np ? FindBodyIdRef(np, id) : nullptr;
+        static std::uint32_t lastLogged = 0;  // ActivateText asks every frame: log a current once
+        if (ref && !ref->IsWater()) {
+            if (std::exchange(lastLogged, ref->GetFormID()) != ref->GetFormID())
+                spdlog::info("vehicles: L_WATER at {:.0f} over {:.0f} {:.0f} is {:08X}'s current or waterfall, not water", hit->z, at.x, at.y, ref->GetFormID());
+            return std::pair{hit->z, false};
+        }
+        // Land over it (picked from high above, as a heightfield is met only from above): the plane runs under the land.
+        // shortcut: terrain and L_GROUND only, so a pier or bridge (L_STATIC) still has water under it; a water plane
+        // under a static floor away from any terrain is still taken.
+        constexpr float kLandAbove = 10000.0F;
+        if (const auto land = gunfire::PickGround(&cell, {at.x, at.y, hit->z + kLandAbove}, {at.x, at.y, hit->z}); land && *land < 1.0F) {
+            static std::set<std::pair<int, int>> loggedCells;  // a ring search alternates cells: log each once a session
+            if (loggedCells.insert({int(std::floor(at.x / 4096.0F)), int(std::floor(at.y / 4096.0F))}).second)
+                spdlog::info("vehicles: water at {:.0f} under {:.0f} {:.0f} lies under land at {:.0f}: not water", hit->z, at.x, at.y,
+                    hit->z + kLandAbove * (1.0F - *land));
+            return std::pair{hit->z, false};
+        }
+        if (body) *body = id;
+        return std::pair{hit->z, true};
+    });
+}
+
+// A picked body for the log: its id, layer and group (m_collisionFilterInfo), and whether it is the vehicle's own.
+std::string BodyName(const Built& b, std::uint32_t id)
+{
+    const auto& bodies = b.np->m_bodyManager.m_bodies;
+    if (id >= static_cast<std::uint32_t>(bodies.size())) return std::format("body {}", id);
+    const auto filter = bodies[id].m_collisionFilterInfo;
+    return std::format("body {}{} layer {} group {}", id, id == b.body ? " (its own)" : "", filter & 0x7F, filter >> 16);
+}
+
+Box BoundsOf(const RE::TESBoundObject& base)
+{
+    const auto corner = [](const RE::NiNPShortPoint3& p) { return Vec3{float(p.x), float(p.y), float(p.z)}; };
+    return {corner(base.boundData.boundMin), corner(base.boundData.boundMax)};
+}
+
+// ChooseUnstuck's and ChooseRest's ground: the height over `origin` at (x, y) in the frame turned by `yaw`, picked from
+// `top` down to kUnstuckDepth under the origin. Keyframed bodies (ANIMSTATIC) are left out: the vehicle's own chassis
+// is one.
+auto GroundUnder(RE::TESObjectCELL* cell, Vec3 origin, Basis yaw)
+{
+    return [=](float x, float y, float top) -> std::optional<float> {
+        const Vec3 at = origin + yaw.Apply({x, y, 0});
+        const auto hit = gunfire::Pick(cell, at + kUp * top, at - kUp * kUnstuckDepth, false);
+        return hit ? std::optional(top - (top + kUnstuckDepth) * *hit) : std::nullopt;
+    };
+}
+
+// Nothing in a vehicle's `box` set at `place` (world) from kClearFloor over its bottom to its top: lines along its
+// edges and diagonals at both heights, picked on statics, keyframed bodies (a parked vehicle), trees, props, large
+// clutter and actors (their ragdolls and character controllers).
+// shortcut: 12 lines a box, so a post standing between them is missed; add lines or layers if one turns up.
+bool BoxClear(RE::TESObjectCELL& cell, const Box& box, const UnstuckPlace& place)
+{
+    std::uint64_t layers = 0;
+    for (const auto layer : {RE::COL_LAYER::kStatic, RE::COL_LAYER::kAnimStatic, RE::COL_LAYER::kTrees, RE::COL_LAYER::kProps, RE::COL_LAYER::kClutterLarge,
+             RE::COL_LAYER::kBiped, RE::COL_LAYER::kCharController})
+        layers |= 1ULL << std::to_underlying(layer);
+    for (const float z : {box.min.z + kClearFloor, box.max.z}) {
+        const auto at = [&](float x, float y) { return place.origin + place.axes.Apply({x, y, z}); };
+        const std::array<Vec3, 4> c{at(box.min.x, box.min.y), at(box.max.x, box.min.y), at(box.max.x, box.max.y), at(box.min.x, box.max.y)};
+        for (std::size_t i = 0; i < c.size(); ++i)
+            if (PickOn(cell, c[i], c[(i + 1) % c.size()], layers)) return false;
+        if (PickOn(cell, c[0], c[2], layers) || PickOn(cell, c[1], c[3], layers)) return false;
+    }
+    return true;
+}
+
+// ChooseDryLand round `origin` for a footprint `box` turned to `heading`, in the world; `water` is the surface's height.
+std::optional<Vec3> DryLand(RE::TESObjectCELL& cell, const Box& box, Vec3 origin, float heading, float water, float reach = kDryLandReach)
+{
+    const Basis yaw = RotateZ(-heading);
+    // Keyframed bodies (ANIMSTATIC) are left out as FindUnstuck leaves them: the vehicle's own chassis is one.
+    const auto ground = [&](float x, float y, float top) -> std::optional<float> {
+        const Vec3 at = origin + yaw.Apply({x, y, 0});
+        const auto hit = gunfire::Pick(&cell, at + kUp * top, at - kUp * kUnstuckDepth, false);
+        return hit ? std::optional(top - (top + kUnstuckDepth) * *hit) : std::nullopt;
+    };
+    const auto place = ChooseDryLand(box, ground, water - origin.z, reach);
+    return place ? std::optional(origin + yaw.Apply(*place)) : std::nullopt;
+}
+
+// What Papyrus MoveToNearestNavmeshLocation puts an object on: the navmesh point nearest `point` (GameIDs.h).
+std::optional<Vec3> NearestNavmesh(RE::TESObjectCELL& cell, Vec3 point, float above, float below)
+{
+    struct TraversableFilter {
+        void* vtable;
+        float maxDistAbove, maxDistBelow;
+        std::uint8_t traversalFlags;
+    };
+    static_assert(sizeof(TraversableFilter) == 24);
+    static REL::Relocation<void**> pathing{ids::PathingInstance};
+    static REL::Relocation<RE::BSPathingLocation*(void*, RE::BSPathingLocation*, const RE::NiPoint3&, RE::TESObjectCELL*)> make{ids::MakePathingLocationAt};
+    static REL::Relocation<TraversableFilter*(TraversableFilter*, std::uint8_t, float, float)> traversable{ids::TraversableFilter};
+    static REL::Relocation<bool(RE::BSPathingLocation*, TraversableFilter&)> resolve{ids::ResolveToClosestNavmesh};
+    if (!*pathing) return std::nullopt;
+    RE::BSPathingLocation location{};
+    make(*pathing, &location, ToNi(point), &cell);
+    TraversableFilter filter;
+    traversable(&filter, std::uint8_t{1}, above, below);
+    if (!resolve(&location, filter)) return std::nullopt;
+    return ToVec(location.location);
+}
+
+// Where the driver gets out (ChooseExit), world space. Room at a probe: nothing above knee height, a floor below,
+// and nothing between the footprint and the probe at waist height (a wall, a crate, the next room).
+ExitPlace ExitSpot(RE::TESObjectREFR& ref, const Basis& basis, Vec3 origin)
+{
+    auto* cell = ref.GetParentCell();
+    const auto* base = ref.GetObjectReference();
+    if (!cell || !cell->GetbhkWorld() || !base) return {};
+    constexpr float kAbove = 120.0F, kBelow = 200.0F, kKnee = 30.0F, kWaist = 60.0F;
+    const auto corner = [](const RE::NiNPShortPoint3& p) { return Vec3{float(p.x), float(p.y), float(p.z)}; };
+    const Box box{corner(base->boundData.boundMin), corner(base->boundData.boundMax)};
+    const auto world = [&](Vec3 p) { return origin + basis.Apply(p); };
+    const auto local = [&](Vec3 p) { return basis.ApplyInverse(p - origin); };
+    const auto room = [&](Vec3 probe) -> std::optional<Vec3> {
+        const auto at = world(probe);
+        const auto floor = ExitPick(*cell, at + kUp * kAbove, at - kUp * kBelow);
+        if (!floor || floor->z > at.z + kKnee) return std::nullopt;
+        // A pick that starts inside the hull misses it: under a vertibird's belly is no room.
+        std::uint32_t over = 0;
+        if (drive->built && ExitPick(*cell, *floor + kUp * 10.0F, *floor + kUp * (box.max.z - box.min.z), &over) && over == drive->built->body)
+            return std::nullopt;
+        const auto edge = NearestOnFootprint(box, probe);
+        if ((probe - edge).Length() > 1.0F && ExitPick(*cell, world(edge + kUp * kWaist), world(probe + kUp * kWaist))) return std::nullopt;
+        return local(*floor);
+    };
+    const auto navmesh = [&](Vec3 probe) -> std::optional<Vec3> {
+        const auto at = NearestNavmesh(*cell, world(probe), kAbove, kBelow);
+        return at ? std::optional{local(*at)} : std::nullopt;
+    };
+    auto place = ChooseExit(drive->seat, box, room, navmesh);
+    place.spot = world(place.spot);
+    return place;
+}
+
+// Out of a boat afloat: onto the nearest dock or shore in reach (ChooseDryLand for a standing rider), else into the
+// water beside the hull (boat::WaterSide). A beached boat is left as any vehicle is (ExitSpot).
+ExitPlace BoatExit(RE::TESObjectREFR& ref, const Basis& basis, Vec3 origin)
+{
+    constexpr Box kRider{{-30, -30, 0}, {30, 30, 180}};
+    auto* cell = ref.GetParentCell();
+    const auto* base = ref.GetObjectReference();
+    const auto water = cell && base ? WaterSurface(*cell, origin, BoundsOf(*base).max.z + 1000.0F) : std::nullopt;
+    if (!water) return ExitSpot(ref, basis, origin);
+    const float heading = Heading(basis.c1);
+    if (const auto dry = DryLand(*cell, kRider, origin, heading, *water, boat::kExitReach)) return {ExitWay::kRing, *dry};
+    return {ExitWay::kRing, origin + RotateZ(-heading).Apply(boat::WaterSide(BoundsOf(*base), drive->seat, *water - origin.z))};
+}
+
+void Notify(const char* text)
+{
+    RE::SendHUDMessage::ShowHUDMessage(text, nullptr, true, true);
+}
+
+// A notice's subject: the name the player gave the vehicle (Rename), else `fallback`.
+std::string Called(const RE::TESObjectREFR& ref, std::string_view fallback)
+{
+    return std::string(garage::ShownName(garage::CustomName(ref), fallback));
+}
+
+// --- Turret ---------------------------------------------------------------------------------------------
+
+RE::NiPointer<RE::NiNode> LoadModel(const char* path)
+{
+    if (!path || !*path) return {};
+    RE::BSModelDB::DBTraits::ArgsType args{};
+    args.prepareAfterLoad = true;
+    args.performProcess = true;
+    args.loadTextures = true;
+    RE::NiPointer<RE::NiNode> source;
+    if (RE::BSModelDB::Demand(path, &source, args) != RE::BSResource::ErrorCode::kNone || !source) return {};
+    RE::NiCloningProcess cloning{};
+    cloning.copyType = RE::NiCloningProcess::CopyType::kCopyExact;
+    cloning.scale = {1.0F, 1.0F, 1.0F};
+    RE::NiPointer<RE::NiObject> copy{source->CreateClone(cloning)};
+    // NiObject::Clone calls ProcessClone on the source after its virtual CreateClone.
+    source->ProcessClone(cloning);
+    return RE::NiPointer<RE::NiNode>(copy ? copy->IsNode() : nullptr);
+}
+
+void UpdateNode(RE::NiAVObject* node)
+{
+    RE::NiUpdateData update;
+    node->Update(update);
+}
+
+// --- Motion vectors (DrawnWorlds) ---
+// The driven vehicle's and its rider's 3D, set by the player's update and read by the draw on the main thread.
+std::mutex drawnLock;
+std::vector<RE::NiPointer<RE::NiAVObject>> drawnRoots;
+// The main thread's alone. shortcut: keyed by address, so a node freed and another made at its address before the next
+// draw takes the old one's world as previous for one frame (vanilla gives a new node a wrong one too).
+DrawnWorlds<RE::NiAVObject*, RE::NiTransform> drawnWorlds;
+// The debug line's check, under drawnLock: the seat as placed (chassis root's frame) and, since the last line, the
+// most the drawn rider (and in first person the view, level) was off it at a draw.
+std::optional<Vec3> drawnSeat;
+bool drawnFirstPerson = false;
+// Whether the first-person hands are on the steering, under drawnLock.
+bool drawnHolding = false;
+float riderMiss = 0, viewMiss = 0;
+// Under drawnLock, the first-person view against the drawn chassis since the last debug line, degrees: the least and most
+// it was turned right of the nose (they part under a steady look when the view lags a turn), and the most its up leaned off.
+struct ViewTurn {
+    float least = 360.0F, most = -360.0F, tilt = 0;
+};
+ViewTurn viewTurn;
+
+void PublishDrawn(RE::PlayerCharacter& player)
+{
+    std::vector<RE::NiPointer<RE::NiAVObject>> roots;
+    if (const auto seated = SeatedVehicle(player))
+        for (auto* root : {seated->Get3D(), player.Get3D(false)})
+            if (root) roots.emplace_back(root);
+    const std::scoped_lock guard(drawnLock);
+    drawnSeat = roots.size() == 2 && drive && !drive->standing ? std::optional{drive->seatOnRoot} : std::nullopt;
+    drawnFirstPerson = FirstPerson();
+    drawnHolding = drawnFirstPerson && drive && drive->built && drive->built->steering;
+    drawnRoots = std::move(roots);
+}
+
+// Main thread, at the draw: how far the rider's 3D root (and the first-person camera) is from the seat on the chassis.
+void MeasureMiss(const std::vector<RE::NiPointer<RE::NiAVObject>>& roots, Vec3 seat, bool firstPerson)
+{
+    const auto& chassis = roots[0]->world;
+    const Vec3 expected = ToVec(chassis.translate) + FromNi(chassis.rotate).Apply(seat);
+    riderMiss = std::max(riderMiss, (ToVec(roots[1]->world.translate) - expected).Length());
+    auto* camera = RE::PlayerCamera::GetSingleton();
+    if (!firstPerson || !camera || !camera->cameraRoot) return;
+    // The eye is straight over the placed player.
+    const Vec3 off = ToVec(camera->cameraRoot->world.translate) - expected;
+    viewMiss = std::max(viewMiss, Vec3{off.x, off.y, 0}.Length());
+    const Basis view = FromNi(camera->cameraRoot->world.rotate), drawn = FromNi(chassis.rotate);
+    const float turned = std::remainder(Heading(view.c1) - Heading(drawn.c1), 2.0F * kPi) / kDegToRad;
+    viewTurn.least = std::min(viewTurn.least, turned);
+    viewTurn.most = std::max(viewTurn.most, turned);
+    viewTurn.tilt = std::max(viewTurn.tilt, std::acos(std::clamp(Dot(view.c2, drawn.c2), -1.0F, 1.0F)) / kDegToRad);
+}
+
+std::pair<float, float> TakeMisses()
+{
+    const std::scoped_lock guard(drawnLock);
+    return {std::exchange(riderMiss, 0.0F), std::exchange(viewMiss, 0.0F)};
+}
+
+ViewTurn TakeViewTurn()
+{
+    const std::scoped_lock guard(drawnLock);
+    return std::exchange(viewTurn, {});
+}
+
+void KeepDrawn(RE::NiAVObject& node)
+{
+    if (const auto* previous = drawnWorlds.Previous(&node, node.world)) node.previousWorld = *previous;
+    if (auto* parent = node.IsNode())
+        for (auto& child : parent->children)
+            if (child) KeepDrawn(*child);
+}
+
+// Main::DrawWorld_And_UI: nothing updates the scene graph from here to the prepass that writes the motion vectors.
+using DrawFn = std::uint64_t (*)(RE::Main*, bool);
+DrawFn originalDraw = nullptr;
+
+// The engine draws the first-person arms over the world, so the fingers behind a rim show in front of it and the hand
+// looks beside the steering it holds. This graph variable (its own, read by the draw) has the world hide them.
+void HideArmsBehindWorld(bool holding)
+{
+    static bool hidden = false;
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    auto* ui = RE::UI::GetSingleton();
+    // The raised Pip-Boy would go through the dash.
+    const bool want = holding && !(ui && ui->GetMenuOpen("PipboyMenu"));
+    if (!player || (!want && !hidden)) return;
+    // Every frame: the furniture's behavior graph may set it too.
+    const bool set = player->SetGraphVariableBool("bRenderFirstPersonInWorld", want);
+    if (set && want != hidden) spdlog::info("vehicles: the world {} the first-person arms", want ? "hides" : "no longer hides");
+    if (set) hidden = want;
+}
+
+std::uint64_t Draw(RE::Main* main, bool background)
+{
+    std::vector<RE::NiPointer<RE::NiAVObject>> roots;
+    bool holding = false;
+    {
+        const std::scoped_lock guard(drawnLock);
+        roots = drawnRoots;
+        holding = drawnHolding;
+        if (drawnSeat) MeasureMiss(roots, *drawnSeat, drawnFirstPerson);
+    }
+    HideArmsBehindWorld(holding);
+    for (const auto& root : roots) KeepDrawn(*root);
+    drawnWorlds.Drawn();
+    return originalDraw(main, background);
+}
+
+// The turret model under the vehicle's TurretBase (the NIF root when the conversion lost it), at its VCTT mount,
+// with the bones the plugin turns. Made once per loaded 3D; found again by name.
+std::optional<TurretRig> EnsureTurret(RE::TESObjectREFR& ref, const Config& config, const Assets& forms)
+{
+    auto* root = ref.Get3D();
+    if (!root) return std::nullopt;
+    const auto rigOf = [&](RE::NiNode* mount) {
+        const auto find = [&](const std::string& name, RE::NiAVObject* otherwise) {
+            auto* found = name.empty() ? nullptr : mount->GetObjectByName(RE::BSFixedString(name));
+            return RE::NiPointer<RE::NiAVObject>(found ? found : otherwise);
+        };
+        const auto yaw = find(kTurretYawBone, mount);
+        const auto pitch = find(kTurretPitchBone, yaw.get());
+        const Vec3 pivot = FromNi(root->world.rotate).ApplyInverse(ToVec(yaw->world.translate) - ToVec(root->world.translate));
+        return TurretRig{RE::NiPointer<RE::NiNode>(mount), yaw, pitch, find(config.turret.muzzleNode, find("ProjectileNode", pitch.get()).get()), pivot};
+    };
+    // A model with its own turret (the tank's barrels are muzzles on it) needs no gun to bring one.
+    if (auto* existing = root->GetObjectByName(RE::BSFixedString(kTurretNode)); existing && existing->IsNode()) return rigOf(existing->IsNode());
+    const auto turretGun = std::ranges::find_if(forms.guns, [](const Gun& gun) { return gun.config.muzzles.empty(); });
+    if (turretGun == forms.guns.end() && config.turret.model.empty()) return std::nullopt;
+    auto* base = root->GetObjectByName(RE::BSFixedString("TurretBase"));
+    auto* parent = base && base->IsNode() ? base->IsNode() : root->IsNode();
+    if (!parent) return std::nullopt;
+    std::string path = config.turret.model;
+    if (path.empty() && turretGun != forms.guns.end())
+        if (const char* model = turretGun->form->GetModel()) path = model;
+    auto mount = LoadModel(path.c_str());
+    if (!mount) {
+        spdlog::warn("vehicles: {}: turret model '{}' did not load; the weapon fires from the turret mount", config.editorId, path);
+        mount = RE::NiPointer<RE::NiNode>(new RE::NiNode(0));
+    }
+    // VCTT's three angles are clockwise turns about the mount node's X, then Y, then Z. On the REV-8 (90, 90, 0
+    // under a TurretBase whose axes are forward, up, right) that stands the model upright facing forward and puts
+    // its base bone, 0.37 m under the model origin, on TurretBase.
+    // shortcut: the Z turn's place in the order is unread (the REV-8's is 0); check it on a vehicle that has one.
+    const auto& t = config.turret;
+    mount->name = kTurretNode;
+    mount->local.translate = ToNi(t.offset);
+    mount->local.rotate = ToNi(Compose(RotateZ(-t.rollDeg * kDegToRad), Compose(RotateY(-t.yawDeg * kDegToRad), RotateX(-t.pitchDeg * kDegToRad))));
+    mount->local.scale = t.scale;
+    parent->AttachChild(mount.get(), true);
+    UpdateNode(mount.get());
+    const auto rig = rigOf(mount.get());
+    spdlog::info("vehicles: {} turret attached under {} (turns on {}, tilts on {})", config.editorId, parent->name.c_str(), rig.yaw->name.c_str(),
+        rig.pitch->name.c_str());
+    return rig;
+}
+
+void Turn(RE::NiAVObject& node, const Basis& world)
+{
+    if (!node.parent) return;
+    const Basis parent = FromNi(node.parent->world.rotate);
+    node.local.rotate = ToNi(Basis{parent.ApplyInverse(world.c0), parent.ApplyInverse(world.c1), parent.ApplyInverse(world.c2)});
+    UpdateNode(&node);
+}
+
+// The base bone follows the chassis-relative yaw and the head bone adds the pitch, so the head's +Y is the aim.
+void PoseTurret(const TurretRig& rig, const Basis& chassis, Aim aim)
+{
+    const Basis yawed = Compose(chassis, RotateZ(-aim.yaw)), aimed = Compose(yawed, RotateX(aim.pitch));
+    Turn(*rig.yaw, rig.pitch == rig.yaw ? aimed : yawed);
+    if (rig.pitch != rig.yaw) Turn(*rig.pitch, aimed);
+}
+
+// The turret's fire sound: a one-shot plays per shot. A loop (the APC's turret burst, a vanilla auto-weapon sound)
+// starts with the first shot and plays until the burst ends (UpdateTurret), as a loop started per shot never stops.
+void FireSound(auto& shooter, RE::BGSSoundDescriptorForm* sound, RE::NiAVObject& muzzle, const RE::NiPoint3& at)
+{
+    if (!Loops(sound)) return PlaySoundAt(sound, at);
+    if (!shooter.fireLoop) shooter.fireLoop = StartSound(sound, &muzzle);
+}
+
+void StopFireLoop(auto& shooter)
+{
+    if (shooter.fireLoop) shooter.fireLoop->Stop();
+    shooter.fireLoop.reset();
+}
+
+RE::NiAVObject* Find(RE::TESObjectREFR& ref, const std::string& name)
+{
+    auto* root = ref.Get3D();
+    return root && !name.empty() ? root->GetObjectByName(RE::BSFixedString(name)) : nullptr;
+}
+
+Drive::Recoil& RecoilOf(Drive& d, const RE::NiAVObject& node)
+{
+    // First seen at rest: nothing moves a barrel before it fires.
+    return d.recoils.try_emplace(node.name.c_str(), Drive::Recoil{node.local.translate}).first->second;
+}
+
+// Vanilla cannon projectiles flash a machine gun's muzzle model for 0.05 s, about a frame at 30 fps.
+constexpr float kMinFlashSeconds = 0.1F;
+
+// The projectile's muzzle flash on the barrel that fired, for its flash time.
+// shortcut: no flash light (the PROJ's muzzleFlashLight); add one if the flash looks flat at night.
+void Flash(Drive& d, const RE::BGSProjectile& projectile, RE::NiAVObject& muzzle)
+{
+    auto* parent = muzzle.IsNode();
+    if (!parent || !(projectile.data.flags & static_cast<std::uint32_t>(RE::BGSProjectile::BGSProjectileFlags::kMuzzleFlash))) return;
+    auto flash = LoadModel(projectile.muzzleFlashModel.GetModel());
+    if (!flash) return;
+    parent->AttachChild(flash.get(), true);
+    UpdateNode(flash.get());
+    d.flashes.emplace_back(std::move(flash), std::max(projectile.data.muzzleFlashDuration, kMinFlashSeconds));
+}
+
+using SpawnMuzzleFlashFn = void (*)(RE::Projectile*);
+SpawnMuzzleFlashFn originalSpawnMuzzleFlash = nullptr;
+// Written each frame on the main thread; a projectile's 3D can load elsewhere.
+std::atomic<bool> playerDrives{false};
+
+// A vehicle's guns fire as the player, so the engine's own flash for each shot goes off at the player; Flash shows it at
+// the gun instead. Driving, the player fires nothing of their own.
+void SpawnMuzzleFlash(RE::Projectile* projectile)
+{
+    if (projectile && playerDrives.load(std::memory_order_relaxed) && projectile->shooter.get_handle() == RE::PlayerCharacter::GetPlayerHandle().get_handle())
+        return;
+    originalSpawnMuzzleFlash(projectile);
+}
+
+void RemoveFlashes(Drive& d, float delta)
+{
+    std::erase_if(d.flashes, [delta](auto& flash) {
+        if ((flash.second -= delta) > 0.0F) return false;
+        if (auto* parent = flash.first->parent) parent->DetachChild(flash.first.get());
+        return true;
+    });
+}
+
+// Every gun's recoiling barrels, `delta` on: back as one fires, then home.
+void PoseRecoils(Drive& d, RE::TESObjectREFR& ref, float delta)
+{
+    for (const auto& gun : d.assets->guns)
+        for (const auto& barrel : gun.config.muzzles) {
+            auto* node = Find(ref, barrel.recoil);
+            if (!node) continue;
+            auto& recoil = RecoilOf(d, *node);
+            recoil.sinceShot += delta;
+            node->local.translate = recoil.rest - RE::NiPoint3(0, barrel.travel * RecoilShare(recoil.sinceShot), 0);
+            UpdateNode(node);
+        }
+}
+
+// `from`: where the shot starts; none = just past the muzzle.
+void FireGun(Drive& d, RE::PlayerCharacter& player, RE::TESObjectREFR& ref, const Gun& gun, RE::NiAVObject& muzzle, Vec3 direction,
+    std::optional<float> speed = std::nullopt, std::optional<Vec3> from = std::nullopt)
+{
+    auto& data = gun.form->weaponData;
+    auto& meter = d.power[d.weaponIndex];
+    auto* projectile = ProjectileOf(gun);
+    // A broadside's guns keep the ripple's time (GunsDue), several in one frame at a low frame rate.
+    const float interval = gun.config.broadside ? 0.0F : std::max(0.1F, data.attackDelaySec);
+    if (!projectile || !meter.TryFire(gun.config, interval, GodMode())) return;
+    d.shotInterval = meter.cooldown;
+    if (const auto& barrels = gun.config.muzzles; !barrels.empty()) {
+        if (auto* recoil = Find(ref, barrels[d.nextMuzzle % barrels.size()].recoil)) RecoilOf(d, *recoil).sinceShot = 0;
+        ++d.nextMuzzle;
+    }
+    // Past the muzzle, so the shot clears the rover's own collision.
+    const Vec3 origin = from ? *from : ToVec(muzzle.world.translate) + direction * 30.0F;
+    gunfire::Launch(*gun.form, *projectile, player, ref.GetParentCell(), origin, direction, speed);
+    Flash(d, *projectile, muzzle);
+    spdlog::debug("vehicles: {} charge {:.2f}", d.weaponIndex, meter.charge);
+    FireSound(d, gun.fireSound ? gun.fireSound : data.attackSound, muzzle, ToNi(origin));
+}
+
+// The node `gun` fires its next shot from: the turret's muzzle, or its own muzzles in turn.
+RE::NiAVObject* MuzzleOf(const Drive& d, RE::TESObjectREFR& ref, const Gun& gun)
+{
+    const auto& barrels = gun.config.muzzles;
+    if (barrels.empty()) return d.turret ? d.turret->muzzle.get() : nullptr;
+    return Find(ref, barrels[d.nextMuzzle % barrels.size()].node);
+}
+
+bool Under(const RE::NiAVObject* node, const RE::NiAVObject* ancestor)
+{
+    for (; node; node = node->parent)
+        if (node == ancestor) return true;
+    return false;
+}
+
+void SetAiming(Drive& d, bool on)
+{
+    if (on == d.aiming) return;
+    d.aiming = on;
+    auto* camera = RE::PlayerCamera::GetSingleton();
+    if (on && camera) {
+        d.savedFov = std::array{camera->worldFOV, camera->firstPersonFOV};
+        camera->worldFOV *= kAimFovScale;
+        camera->firstPersonFOV *= kAimFovScale;
+    } else if (d.savedFov) {
+        if (camera) {
+            camera->worldFOV = (*d.savedFov)[0];
+            camera->firstPersonFOV = (*d.savedFov)[1];
+        }
+        d.savedFov.reset();
+    }
+}
+
+void SetSlowMotion(Drive& d, bool on)
+{
+    if (on == d.slowMotion) return;
+    d.slowMotion = on;
+    if (auto* timer = RE::BSTimer::GetSingleton()) timer->SetGlobalTimeMultiplier(on ? kAimTimeScale : 1.0F, true);
+}
+
+// ADS: narrower FOV and Starfield's slowed time, paid in Action Points (Starfield pays oxygen) until they run out.
+void UpdateAiming(Drive& d, RE::PlayerCharacter& player, float delta)
+{
+    if (!d.aiming) return SetSlowMotion(d, false);
+    const auto& ap = *RE::ActorValue::GetSingleton()->actionPoints;
+    const float current = player.GetActorValue(ap);
+    if (current <= 0.0F) return SetSlowMotion(d, false);
+    SetSlowMotion(d, true);
+    if (player.IsGodMode()) return;
+    // The game delta is already slowed; the drain runs on real seconds.
+    const float drain = AimActionPointDrain(delta / kAimTimeScale, player.GetPermanentActorValue(ap));
+    player.ModActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage, ap, -std::min(current, drain));
+}
+
+std::optional<std::size_t> BatteryOf(const std::vector<Gun>& guns, Side side)
+{
+    for (std::size_t i = 0; i < guns.size(); ++i)
+        if (guns[i].config.broadside == side) return i;
+    return std::nullopt;
+}
+
+// The gun the weapon switch steps to after `from`: a broadside is the view's to pick, never the switch's.
+std::optional<std::size_t> NextGun(const std::vector<Gun>& guns, std::size_t from)
+{
+    for (std::size_t step = 1; step <= guns.size(); ++step)
+        if (const std::size_t i = (from + step) % guns.size(); !guns[i].config.broadside) return i;
+    return std::nullopt;
+}
+
+// The selected gun shows on the HUD and takes the trigger: a broadside only while it bears or ripples.
+bool GunUp(const Drive& d)
+{
+    const auto side = d.assets->guns[d.weaponIndex].config.broadside;
+    return !side || d.ripple || side == d.bearing;
+}
+
+// A ball of `side`'s battery fired at `elevation`: the projectile's speed along the gun, carrying the ship's velocity.
+Vec3 BallVelocityOf(const Drive& d, const Basis& chassis, Side side, float elevation, const RE::BGSProjectile* projectile)
+{
+    const Vec3 ship = d.haveVelocity ? d.lastVelocity * kHavokToGame : Vec3{};
+    return broadside::BallVelocity(broadside::GunDirection(chassis, side, elevation), projectile ? projectile->data.speed : 0.0F, ship);
+}
+
+// Where a ball from `muzzle` starts: beside its port, clear of the hull (BallStart).
+Vec3 BallStartAt(const Drive& d, const Basis& chassis, Vec3 origin, const RE::NiAVObject& muzzle, Side side)
+{
+    const Vec3 port = chassis.ApplyInverse(ToVec(muzzle.world.translate) - origin);
+    const float halfBeam = d.config->boat ? d.config->boat->halfBeam : std::abs(port.x);
+    return broadside::BallStart(chassis, origin, port, side, halfBeam);
+}
+
+// The ripple's guns that are due fire in turn, bow to stern, each a ball from beside its port. A gun with no round left
+// is passed.
+void StepRipple(Drive& d, RE::PlayerCharacter& player, RE::TESObjectREFR& ref, const Basis& chassis, float delta)
+{
+    auto& r = *d.ripple;
+    const Gun& gun = d.assets->guns[d.weaponIndex];
+    const auto& ports = gun.config.muzzles;
+    const auto* projectile = ProjectileOf(gun);
+    auto* root = ref.Get3D();
+    const Vec3 velocity = BallVelocityOf(d, chassis, r.side, r.elevation, projectile);
+    const float speed = velocity.Length();
+    if (!projectile || !root || ports.empty() || speed <= 0.0F) return d.ripple.reset();
+    const Vec3 origin = ToVec(root->world.translate);
+    for (const auto due = broadside::GunsDue(r.since, ports.size(), gun.config.rippleSeconds); r.fired < due; ++r.fired) {
+        d.nextMuzzle = r.fired;
+        auto* muzzle = MuzzleOf(d, ref, gun);
+        if (!muzzle) continue;
+        FireGun(d, player, ref, gun, *muzzle, velocity * (1.0F / speed), speed, BallStartAt(d, chassis, origin, *muzzle, r.side));
+    }
+    r.since += delta;
+    if (r.fired >= ports.size()) d.ripple.reset();
+}
+
+// The aiming arc: a ball's path from the middle gun of `side`'s battery at the view's elevation, cut where it first meets
+// statics, terrain, ground, trees, props, actors or the water (keyframed bodies left out: the driven ship's own hull is
+// one). A 0.1 s step leaves the Broadsider ball's chord 1.2 units off its curve, well inside the tube.
+std::vector<Vec3> ArcOf(const Drive& d, RE::TESObjectREFR& ref, const Basis& chassis, const Gun& gun, Side side)
+{
+    constexpr float kStep = 0.1F, kReach = 20000.0F;
+    const auto& ports = gun.config.muzzles;
+    const auto* projectile = ProjectileOf(gun);
+    auto* root = ref.Get3D();
+    auto* cell = ref.GetParentCell();
+    auto* muzzle = ports.empty() ? nullptr : Find(ref, ports[ports.size() / 2].node);
+    if (!projectile || !root || !cell || !muzzle) return {};
+    auto path = broadside::BallPath(BallStartAt(d, chassis, ToVec(root->world.translate), *muzzle, side),
+        BallVelocityOf(d, chassis, side, d.elevation, projectile), projectile->data.gravity * plane::kWorldGravity, kStep, kReach);
+    std::uint64_t layers = 0;
+    for (const auto layer : {RE::COL_LAYER::kStatic, RE::COL_LAYER::kTerrain, RE::COL_LAYER::kGround, RE::COL_LAYER::kTrees, RE::COL_LAYER::kProps,
+             RE::COL_LAYER::kBiped, RE::COL_LAYER::kCharController})
+        layers |= 1ULL << std::to_underlying(layer);
+    for (std::size_t i = 1; i < path.size(); ++i) {
+        const Vec3 from = path[i - 1], to = path[i];
+        auto end = PickOn(*cell, from, to, layers);
+        if (to.z < from.z)
+            if (const auto water = WaterSurface(*cell, to, from.z - to.z, 0.0F); water && (!end || *water > end->z))
+                end = from + (to - from) * ((from.z - *water) / (from.z - to.z));
+        if (end) {
+            path[i] = *end;
+            path.resize(i + 1);
+            break;
+        }
+    }
+    return path;
+}
+
+// A broadside (BroadsideRules.h): the view picks the side and the elevation, and fire starts a ripple of that side's
+// loaded guns, which runs its course whatever the view does next. False when the selected gun is another kind.
+bool UpdateBroadside(Drive& d, RE::PlayerCharacter& player, RE::TESObjectREFR& ref, const Basis& chassis, float delta)
+{
+    const auto& guns = d.assets->guns;
+    const Vec3 view = gunfire::CameraPoint(1.0F) - gunfire::CameraPoint(0.0F);
+    d.bearing = broadside::Bearing(chassis, view);
+    d.elevation = broadside::Elevation(chassis, view);
+    const auto battery = d.bearing ? BatteryOf(guns, *d.bearing) : std::nullopt;
+    // Shown while the aim is held, as a grenade's while its key is.
+    d.arc = battery && d.aiming ? ArcOf(d, ref, chassis, guns[*battery], *d.bearing) : std::vector<Vec3>{};
+    trajectory::Show(ref.GetParentCell(), d.arc);
+    if (std::exchange(d.broadsideAsked, false) && battery && !d.ripple &&
+        (GodMode() || ammo::Loaded(d.power[*battery].charge, ammo::Capacity(guns[*battery].config)) > 0)) {
+        d.ripple = Drive::Ripple{*d.bearing, 0.0F, 0, d.elevation};
+        spdlog::info("vehicles: {} fires its {} broadside at {:.1f} degrees", d.config->editorId, *d.bearing == Side::kPort ? "port" : "starboard",
+            d.elevation / kDegToRad);
+    }
+    if (d.ripple) d.weaponIndex = BatteryOf(guns, d.ripple->side).value_or(d.weaponIndex);
+    else if (battery) d.weaponIndex = *battery;
+    else if (guns[d.weaponIndex].config.broadside) d.weaponIndex = NextGun(guns, d.weaponIndex).value_or(d.weaponIndex);
+    if (!guns[d.weaponIndex].config.broadside) return false;
+    // The arc (not a reticle) shows where the balls fall.
+    d.aimPoint.reset();
+    if (d.ripple) StepRipple(d, player, ref, chassis, delta);
+    if (!d.ripple) StopFireLoop(d);
+    return true;
+}
+
+void UpdateTurret(Drive& d, RE::PlayerCharacter& player, RE::TESObjectREFR& ref, const Basis& chassis, float delta)
+{
+    if (!d.turret || !d.turret->mount->parent) d.turret = EnsureTurret(ref, *d.config, *d.assets);
+    const auto& guns = d.assets->guns;
+    for (std::size_t i = 0; i < guns.size(); ++i) {
+        if (auto* rounds = RoundsOf(guns[i])) ammo::Reload(ref, *guns[i].form, guns[i].slot, *rounds, guns[i].config, d.power[i], delta);
+        else d.power[i].Step(delta, guns[i].config);
+    }
+    UpdateAiming(d, player, delta);
+    // The barrel turns (at its own rate) to what the player aims at, where the camera's line meets the world, and fires
+    // where it points; the reticle marks its line at that distance, so it settles on the screen's centre once the
+    // turret has caught up. The chassis is keyframed, so keyframed bodies are left out of the sight line.
+    const Vec3 pivot = d.turret ? ToVec(d.turret->muzzle->world.translate) : ToVec(ref.data.location);
+    const Vec3 target = gunfire::SightPoint(ref.GetParentCell(), pivot, kAimRange, false);
+    if (d.turret) {
+        const Aim maxRate{d.config->turret.yawDegPerS * kDegToRad, d.config->turret.pitchDegPerS * kDegToRad};
+        d.aim = StepAim(d.aim, AimAngles(chassis.ApplyInverse(target - ToVec(d.turret->muzzle->world.translate))), maxRate, delta);
+        PoseTurret(*d.turret, chassis, d.aim.at);
+    }
+    d.cabYaw = d.turret && d.config->turret.carriesDriver ? d.aim.at.yaw : 0.0F;
+    PoseRecoils(d, ref, delta);
+    RemoveFlashes(d, delta);
+    if (std::ranges::any_of(guns, [](const Gun& g) { return g.config.broadside.has_value(); }) && UpdateBroadside(d, player, ref, chassis, delta)) return;
+    const Gun* gun = guns.empty() ? nullptr : &guns[d.weaponIndex];
+    auto* muzzle = gun ? MuzzleOf(d, ref, *gun) : nullptr;
+    if (!muzzle) return d.aimPoint.reset();
+    const Vec3 from = ToVec(muzzle->world.translate);
+    if (gun->config.drop) {
+        // A bomb leaves with the vehicle and falls; the reticle is where it lands, on the ground under the vehicle and
+        // then under that point (one refinement: rising or falling ground between).
+        constexpr float kSightDepth = 40000.0F;
+        const Vec3 velocity = d.haveVelocity ? d.lastVelocity * kHavokToGame : Vec3{};
+        const auto* projectile = ProjectileOf(*gun);
+        const float g = projectile ? projectile->data.gravity * plane::kWorldGravity : plane::kWorldGravity;
+        const auto groundUnder = [&](Vec3 at) {
+            const auto hit = gunfire::Pick(ref.GetParentCell(), {at.x, at.y, from.z}, {at.x, at.y, from.z - kSightDepth}, false);
+            return hit ? from.z - kSightDepth * *hit : from.z - kSightDepth;
+        };
+        const Vec3 first = plane::BombLanding(from, velocity, g, groundUnder(from));
+        d.aimPoint = plane::BombLanding(from, velocity, g, groundUnder(first));
+        const auto drop = plane::DropOf(velocity);
+        if (d.fireDown) FireGun(d, player, ref, *gun, *muzzle, drop.direction, drop.speed);
+        if (!FireLoopOn(d.fireDown, d.power[d.weaponIndex].sinceShot, d.shotInterval)) StopFireLoop(d);
+        return;
+    }
+    // A hull gun shoots straight at the aim point while it is within its limits.
+    const bool turns = gun->config.muzzles.empty() || (d.turret && Under(muzzle, d.turret->pitch.get()));
+    const Vec3 shot = turns ? AimDirection(chassis, d.aim.at) : AimDirection(chassis, HullGunAim(AimAngles(chassis.ApplyInverse(target - from)), gun->config.arc));
+    d.aimPoint = from + shot * (target - from).Length();
+    if (d.fireDown) FireGun(d, player, ref, *gun, *muzzle, shot);
+    if (!FireLoopOn(d.fireDown, d.power[d.weaponIndex].sinceShot, d.shotInterval)) StopFireLoop(d);
+}
+
+// Suspension links follow their wheels' travel and steering (LinkRules.h); `shown` scales Havok's steering angle to
+// the drawn one.
+void UpdateLinks(const Built& b, const Basis& chassis, const Config& config, float shown)
+{
+    const auto& o = *b.objects;
+    const auto lift = [&](std::size_t i) { return WheelLift(config.wheels[i], o.wheelsInfo[i].currentSuspensionLength, havok::RayCast(o), o.archStops[i]) * kHavokToGame; };
+    const auto steer = [&](std::size_t i) { return b.wheels[i].carried ? 0.0F : -o.steeringAngles[i] * shown; };
+    for (const auto& l : b.links) {
+        auto* parent = l.node->parent;
+        if (!parent) continue;
+        const auto& link = *l.link;
+        const std::size_t w = link.wheels[0];
+        const Basis parentAxes = FromNi(parent->world.rotate);
+        const float parentScale = parent->world.scale != 0.0F ? parent->world.scale : 1.0F;
+        RE::NiTransform local = l.rest;
+        float extension = 0;
+        if (link.kind == LinkKind::Axle) {
+            // Turned in the chassis frame, carried into its own axes, and moved in its parent's.
+            const float turn = steer(w);
+            const Placed pose = link.wheels.size() == 2 ? AxlePose(l.centres[0], l.centres[1], lift(w), lift(link.wheels[1]), l.origin)
+                                                        : Placed{RotateZ(turn), l.origin + kUp * lift(w)};
+            local.rotate = ToNi(Compose(FromNi(l.rest.rotate), InAxes(l.axes, pose.rotation)));
+            local.translate = l.rest.translate + ToNi(parentAxes.ApplyInverse(chassis.Apply(pose.origin - l.origin)) * (1.0F / parentScale));
+        } else {
+            // Aimed in its parent's axes, so a parent that moves (a link it hangs under) takes it along.
+            const Vec3 to = l.target ? ToVec(l.target->world.translate) - (ToVec(parent->world.translate) + parentAxes.Apply(ToVec(l.rest.translate) * parentScale))
+                                     : chassis.Apply(OnHub(l.attach, l.centres[0], lift(w), link.kind == LinkKind::Steer ? steer(w) : 0.0F) - l.origin);
+            extension = to.Length() - l.reach;
+            Basis pose = LookAt(FromNi(l.rest.rotate), l.along, parentAxes.ApplyInverse(to));
+            if (!l.target && link.kind != LinkKind::Strut) pose = Compose(pose, Stretch(l.along, l.reach, extension));
+            local.rotate = ToNi(pose);
+        }
+        l.node->local = local;
+        if (l.rod) l.rod->local.translate = l.rodRest.translate + ToNi(l.rodAlong * extension);
+        // shortcut: a stretch is a non-orthonormal local rotate (NiTransform has only a uniform scale); if the engine
+        // draws that wrong, arms go rigid and springs need their coils cut into nodes of their own.
+        if (l.spring) l.spring->local.rotate = ToNi(Compose(FromNi(l.springRest.rotate), Stretch(l.springAxis, l.springLength, extension)));
+        UpdateNode(l.node.get());
+    }
+}
+
+bool WheelDown(const Built& b, std::size_t i) { return b.objects->wheelsInfo[i].currentSuspensionLength < b.objects->suspensionParams[i].length - 1e-3F; }
+
+// Wheels steer and spin about their own axes and ride the suspension, posed from the vehicle's wheel info.
+void UpdateWheels(Built& b, const Basis& chassis, const Config& config)
+{
+    auto& o = *b.objects;
+    const auto& physics = config.physics;
+    const float shown = physics.shownSteeringAngleDeg > 0 && physics.maxSteeringAngleDeg > 0
+        ? physics.shownSteeringAngleDeg / physics.maxSteeringAngleDeg : 1.0F;
+    for (std::size_t i = 0; i < b.wheels.size(); ++i) {
+        auto& w = b.wheels[i];
+        auto& info = o.wheelsInfo[i];
+        // Havok turns a wheel with the speed over the ground even with nothing under it, so an aircraft's would spin in flight.
+        if ((config.plane || config.rotor) && !WheelDown(b, i)) info.spinAngle = w.spinAngle;
+        w.spinAngle = info.spinAngle;
+        const float travel = w.onLink ? 0.0F : WheelLift(config.wheels[i], info.currentSuspensionLength, havok::RayCast(o), o.archStops[i]);
+        // The turn is made in the chassis frame and carried into the node's own axes. Havok's spin angle rises driving
+        // forward (hknpVehicleInstance::applyResultsToWheelInfo adds the chassis' forward speed over the ground / the
+        // radius), so the wheel turns by its negative about the axle (+X), which takes the top of the wheel forward.
+        // Havok steers about the suspension direction (-Z), so a positive angle turns right.
+        const Basis turn = Compose(RotateZ(w.carried || w.onLink ? 0.0F : -o.steeringAngles[i] * shown), RotateX(-info.spinAngle));
+        RE::NiTransform local = w.rest;
+        local.rotate = ToNi(Compose(FromNi(w.rest.rotate), InAxes(w.axes, turn)));
+        if (auto* parent = w.node->parent) {
+            const auto lift = FromNi(parent->world.rotate).ApplyInverse(chassis.Apply(kUp) * (travel * kHavokToGame));
+            const float scale = parent->world.scale != 0.0F ? parent->world.scale : 1.0F;
+            local.translate = w.rest.translate + ToNi(lift * (1.0F / scale));
+        }
+        w.node->local = local;
+        UpdateNode(w.node.get());
+    }
+    UpdateLinks(b, chassis, config, shown);
+}
+
+// A tracked vehicle's sprockets turn and its links run round their loops at the ground speed under each track, from
+// the chassis' own motion (`velocity` m/s and `spin` rad/s, world axes), so turning on the spot runs them opposite ways.
+// Its road wheels ride up and down with the hidden physics wheels under them, and the belts' ground runs with them.
+void UpdateTracks(Drive& d, const Built& b, const Basis& chassis, Vec3 velocity, Vec3 spin, float delta)
+{
+    if (b.tracks.empty() && b.chains.empty()) return;
+    d.trackForward += double(Dot(velocity, chassis.c1) * delta * kHavokToGame);
+    d.trackTurn += double(Dot(spin, chassis.c2) * delta);
+    const auto& wheels = d.config->wheels;
+    std::vector<float> lifts(std::min(wheels.size(), kMaxWheels));
+    for (std::size_t i = 0; i < lifts.size(); ++i)
+        lifts[i] = WheelLift(wheels[i], b.objects->wheelsInfo[i].currentSuspensionLength, havok::RayCast(*b.objects), b.objects->archStops[i]) * kHavokToGame;
+    for (const auto& t : b.tracks) {
+        t.node->local.rotate = ToNi(Compose(FromNi(t.rest.rotate), RotateX(TrackSpin(*t.part, TrackTravel(d.trackForward, d.trackTurn, t.x)))));
+        t.node->local.translate = t.rest.translate + ToNi(kUp * TrackLift(*t.part, lifts));
+        UpdateNode(t.node.get());
+    }
+    for (const auto& c : b.chains) {
+        const auto loop = MakeLoop(Lifted(c.chain->pulleys, lifts));
+        const double travel = TrackTravel(d.trackForward, d.trackTurn, c.chain->x);
+        for (std::size_t k = 0; k < c.links.size(); ++k) {
+            const auto at = LinkPlace(*c.chain, loop, c.restLength, travel, static_cast<int>(k));
+            c.links[k]->local.translate = {c.rest[k].translate.x, at.y, at.z};
+            c.links[k]->local.rotate = ToNi(RotateX(at.angle));
+            UpdateNode(c.links[k].get());
+        }
+    }
+}
+
+// A loader's arms turn about their hinge with the carriage kept level, and the cylinders follow them.
+void UpdateLift(Drive& d, const Built& b, float delta)
+{
+    if (!b.liftArms) return;
+    const auto& lift = d.config->lift;
+    d.lift.Step(delta, lift.seconds);
+    const float angle = d.lift.position * lift.maxDeg * kDegToRad;
+    if (b.liftLevel) b.liftLevel->local.rotate = ToNi(RotateX(-angle));
+    b.liftArms->local.rotate = ToNi(RotateX(angle));
+    UpdateNode(b.liftArms.get());
+    for (const auto& c : b.cylinders) {
+        if (c.stretch) {
+            c.node->local.rotate = ToNi(StretchCylinder(c.pivot, c.attach, b.liftHinge, angle));
+            UpdateNode(c.node.get());
+            continue;
+        }
+        const auto pose = AimCylinder(c.pivot, c.attach, b.liftHinge, angle);
+        if (c.rod) c.rod->local.translate = ToNi(c.along * pose.extension);
+        c.node->local.rotate = ToNi(RotateX(pose.angle));
+        UpdateNode(c.node.get());
+    }
+}
+
+RE::TESObjectREFR* FindBodyIdRef(RE::hknpBSWorld* world, std::uint32_t body)
+{
+    using Fn = RE::TESObjectREFR* (*)(RE::hknpBSWorld*, std::uint32_t);
+    static REL::Relocation<Fn> find{ids::FindBodyIdRef};
+    return find(world, body);
+}
+
+// What a crane's hook takes: loose things Havok moves (clutter, props, debris, dropped weapons).
+constexpr std::uint64_t kHookLayers = (1ULL << std::to_underlying(RE::COL_LAYER::kClutter)) | (1ULL << std::to_underlying(RE::COL_LAYER::kClutterLarge)) |
+    (1ULL << std::to_underlying(RE::COL_LAYER::kProps)) | (1ULL << std::to_underlying(RE::COL_LAYER::kDebrisSmall)) |
+    (1ULL << std::to_underlying(RE::COL_LAYER::kDebrisLarge)) | (1ULL << std::to_underlying(RE::COL_LAYER::kWeapon));
+
+// A dynamic body of a reference that is neither an actor (a ragdoll is many bodies) nor the crane.
+bool Liftable(const Built& b, std::uint32_t body, RE::TESObjectREFR* ref, const RE::TESObjectREFR& crane)
+{
+    if (!ref || ref == &crane || ref->As<RE::Actor>() || body >= static_cast<std::uint32_t>(b.np->m_bodyManager.m_bodies.size())) return false;
+    return b.np->m_bodyManager.m_bodies[body].m_flags.any(RE::hknpCollisionFlagsEnum::kIsDynamic);
+}
+
+void TakeLoad(Drive& d, const Built& b, RE::TESObjectCELL& cell, const RE::TESObjectREFR& crane, Vec3 at)
+{
+    for (const auto& [start, end] : hook::Picks(at, d.config->hook.reach)) {
+        std::uint32_t body = 0x7FFF'FFFF;
+        if (!PickOn(cell, start, end, kHookLayers, &body)) continue;
+        auto* ref = FindBodyIdRef(b.np, body);
+        if (!Liftable(b, body, ref, crane)) continue;
+        const float loadZ = b.refOrigin.z + (FrameOf(b.np->m_bodyManager.m_bodies[body]).translation.z - b.bodyOrigin.z) * kHavokToGame;
+        d.load = Drive::Load{ref->GetHandle(), body, hook::HangOf(at.z, loadZ, d.config->hook.reach), std::nullopt};
+        spdlog::info("vehicles: the hook took {:08X} (body {})", ref->GetFormID(), body);
+        Notify((d.config->hook.beam ? i18n::Text("Load in the beam") : i18n::Text("Load hooked")).c_str());
+        return;
+    }
+    Notify((d.config->hook.beam ? i18n::Text("Nothing loose under the beam") : i18n::Text("Nothing loose under the hook")).c_str());
+}
+
+// The load follows the hook point by its velocity (HookRules.h); the hook lets go of one it cannot keep up with.
+void CarryLoad(Drive& d, const Built& b, Vec3 at, float delta)
+{
+    auto& load = *d.load;
+    const auto ref = load.ref.get();
+    if (!ref || load.body >= static_cast<std::uint32_t>(b.np->m_bodyManager.m_bodies.size()) || FindBodyIdRef(b.np, load.body) != ref.get()) {
+        spdlog::info("vehicles: the hook's load is gone");
+        d.load.reset();
+        return;
+    }
+    const auto& body = b.np->m_bodyManager.m_bodies[load.body];
+    if (d.config->hook.beam) load.hang = hook::Reeled(load.hang, delta);
+    const Vec3 target = b.bodyOrigin + (at - kUp * load.hang - b.refOrigin) * kGameToHavok;
+    const Vec3 gap = target - FrameOf(body).translation;
+    const float jump = load.lastTarget ? (target - *load.lastTarget).Length() * kHavokToGame : 0.0F;
+    if (hook::Slipped(gap.Length() * kHavokToGame, jump)) {
+        spdlog::info("vehicles: the hook let go of {:08X}, {:.0f} from the hook, the hook moved {:.0f}", ref->GetFormID(), gap.Length() * kHavokToGame, jump);
+        d.load.reset();
+        Notify((d.config->hook.beam ? i18n::Text("The load slipped out of the beam") : i18n::Text("The load slipped off the hook")).c_str());
+        return;
+    }
+    const Vec3 hookVelocity = load.lastTarget && delta > 0 ? (target - *load.lastTarget) * (1.0F / delta) : Vec3{};
+    load.lastTarget = target;
+    const auto& motion = *MotionOf(b.np, body);
+    const auto& q = motion.orientation;
+    const Vec3 spin = hook::DampedSpin(QuatRotate({q.x, q.y, q.z}, q.w, {motion.angularVelocity.x, motion.angularVelocity.y, motion.angularVelocity.z}), delta);
+    const Vec3 v = hook::FollowVelocity(gap, hookVelocity);
+    b.np->SetBodyVelocity(BodyId(load.body), RE::hkVector4f{v.x, v.y, v.z, 0}, RE::hkVector4f{spin.x, spin.y, spin.z, 0});
+    b.np->ActivateBody(BodyId(load.body));
+}
+
+// The fire key takes a load or lets it go; a load on the hook follows it.
+void UpdateHook(Drive& d, const Built& b, RE::TESObjectREFR& crane, float delta)
+{
+    if (!b.hook) return;
+    const Vec3 at = ToVec(b.hook->world.translate);
+    if (std::exchange(d.hookAsked, false)) {
+        if (d.load) {
+            d.load.reset();
+            Notify(i18n::Text("Load dropped").c_str());
+        } else if (auto* cell = crane.GetParentCell())
+            TakeLoad(d, b, *cell, crane, at);
+    }
+    if (d.load) CarryLoad(d, b, at, delta);
+}
+
+// A wheel whose suspension is loaded: on the ground.
+std::size_t WheelsDown(const Built& b)
+{
+    std::size_t down = 0;
+    for (std::size_t i = 0; i < b.wheels.size(); ++i) down += WheelDown(b, i);
+    return down;
+}
+
+// Starfield's boost (BoostMeter, BoostDelta): each held boost pushes while the meter lasts, neither once the vehicle is
+// off the ground and kBoostCeiling above where it left it. Vertical boost with a wheel off the ground also damps the
+// pitch and roll spin by 3 x dt a step, as Starfield's does.
+void Boost(Built& b, Drive& d, const Basis& chassis, Vec3 origin, float delta)
+{
+    const std::size_t down = WheelsDown(b);
+    // A hover car's wheels touch nothing: it stands on its cushion.
+    const bool grounded = d.config->hover ? d.cushioned : down > 0;
+    if (grounded) d.takeoffZ = origin.z;
+    const bool atCeiling = !grounded && (origin.z - d.takeoffZ) * kGameToHavok >= kBoostCeiling;
+    const auto push = d.boostMeter.Step(d.config->boostTuning, delta, d.boost, d.verticalBoost, atCeiling, GodMode());
+    d.boosting = push.forward;
+    d.verticalBoosting = push.vertical;
+    if (!push.forward && !push.vertical) return;
+    auto* motion = MotionOf(b.np, BodyOf(b));
+    Vec3 v{motion->linearVelocity.x, motion->linearVelocity.y, motion->linearVelocity.z};
+    v = v + BoostDelta(d.config->boostTuning, push, chassis, v, d.config->physics.mass, delta);
+    const auto& q = motion->orientation;
+    Vec3 spin = QuatRotate({q.x, q.y, q.z}, q.w, {motion->angularVelocity.x, motion->angularVelocity.y, motion->angularVelocity.z});
+    if (push.vertical && down < b.wheels.size()) {
+        const Vec3 yaw = chassis.c2 * Dot(spin, chassis.c2);
+        spin = yaw + (spin - yaw) * (1.0F - std::min(3.0F * delta, 1.0F));
+    }
+    b.np->SetBodyVelocity(BodyId(b.body), RE::hkVector4f{v.x, v.y, v.z, 0}, RE::hkVector4f{spin.x, spin.y, spin.z, 0});
+}
+
+// The front-wheel hop (HopRules.h): a press with every front wheel (axle 0) and a rear one down kicks the chassis' pitch up
+// about the rear wheels' contact, at most once every kCooldownSeconds.
+void Hop(Built& b, Drive& d, const Basis& chassis, float delta)
+{
+    d.hopCooldown = std::max(0.0F, d.hopCooldown - delta);
+    if (!std::exchange(d.hopAsked, false) || d.hopCooldown > 0.0F || !d.powered) return;
+    const auto& wheels = d.config->wheels;
+    Vec3 front, rear;
+    std::size_t fronts = 0, rears = 0;
+    for (std::size_t i = 0; i < b.wheels.size(); ++i) {
+        const auto& info = b.objects->wheelsInfo[i];
+        if (wheels[i].axle == 0) {
+            if (!WheelDown(b, i)) return;
+            front = front + Vec3{info.hardPointWs.x, info.hardPointWs.y, info.hardPointWs.z};
+            ++fronts;
+        } else if (WheelDown(b, i)) {
+            rear = rear + Vec3{info.contactPosition.x, info.contactPosition.y, info.contactPosition.z};
+            ++rears;
+        }
+    }
+    if (fronts == 0 || rears == 0) return;
+    front = front * (1.0F / float(fronts));
+    rear = rear * (1.0F / float(rears));
+    const auto& motion = *MotionOf(b.np, BodyOf(b));
+    const Vec3 com = Vec3{motion.centerOfMassAndMassFactor.x, motion.centerOfMassAndMassFactor.y, motion.centerOfMassAndMassFactor.z} - rear;
+    const auto& physics = d.config->physics;
+    const float gravity = -b.np->m_gravity.z;
+    const hop::Body body{physics.unitInertiaPitch, (gravity > 1.0F && gravity < 30.0F ? gravity : 9.8F) + std::max(0.0F, -physics.extraGravity.z),
+        physics.normalSpinDamping, physics.collisionSpinDamping, physics.collisionThreshold, rollAssist ? d.config->reorient : Reorient{0, 0}, fronts, b.wheels.size()};
+    const auto kick = hop::KickFor(d.config->hopHeight, {Dot(front - rear, chassis.c1), Dot(com, chassis.c1), Dot(com, chassis.c2)}, body);
+    if (!kick) return;
+    d.hopCooldown = hop::kCooldownSeconds;
+    const auto& q = motion.orientation;
+    Vec3 spin = QuatRotate({q.x, q.y, q.z}, q.w, {motion.angularVelocity.x, motion.angularVelocity.y, motion.angularVelocity.z});
+    spin = spin + chassis.c0 * (kick->pitchRate - Dot(spin, chassis.c0));
+    const Vec3 v = Vec3{motion.linearVelocity.x, motion.linearVelocity.y, motion.linearVelocity.z} + chassis.c2 * kick->climb;
+    b.np->SetBodyVelocity(BodyId(b.body), RE::hkVector4f{v.x, v.y, v.z, 0}, RE::hkVector4f{spin.x, spin.y, spin.z, 0});
+}
+
+// The roll-over assist (RollRules.h) on the chassis' angular velocity, after the plugin's own pushes. Boats, hover cars
+// and aircraft write their own; the unstuck key's hold, its reset and the drop after it are left alone.
+void RollAssist(Built& b, Drive& d, const Basis& chassis, float delta)
+{
+    if (!rollAssist || d.config->boat || d.config->hover || d.config->plane || d.config->rotor || d.unstuck.down || d.unstuckCooldown > 0.0F) return;
+    const auto& motion = *MotionOf(b.np, BodyOf(b));
+    const auto& q = motion.orientation;
+    const Vec3 spin = QuatRotate({q.x, q.y, q.z}, q.w, {motion.angularVelocity.x, motion.angularVelocity.y, motion.angularVelocity.z});
+    const auto down = d.wheelsOff.Down(WheelsDown(b), b.wheels.size(), delta);
+    const Vec3 next = spin + roll::Nudge(d.config->reorient, chassis, spin, down, b.wheels.size(), delta);
+    b.np->SetBodyAngularVelocity(BodyId(b.body), RE::hkVector4f{next.x, next.y, next.z, 0});
+}
+
+// --- Aircraft -------------------------------------------------------------------------------------------
+
+// Game units from the chassis origin (the bottom of the drawn wheels) down to the first ground, static, tree or prop.
+// The ray starts kClearance above the origin, under the chassis body (which is ANIMSTATIC, left out as well).
+float HeightAboveGround(RE::TESObjectREFR& ref, Vec3 origin)
+{
+    constexpr float kClearance = 30.0F, kDepth = 20000.0F;
+    auto* cell = ref.GetParentCell();
+    if (!cell || !cell->GetbhkWorld()) return kDepth;
+    RE::bhkPickData pick;
+    const RE::NiPoint3 start{origin.x, origin.y, origin.z + kClearance};
+    const RE::NiPoint3 end{origin.x, origin.y, origin.z - kDepth};
+    pick.SetStartEnd(start, end);
+    pick.allowFailedPicks = false;
+    pick.customCollideLayers = (1ULL << std::to_underlying(RE::COL_LAYER::kStatic)) | (1ULL << std::to_underlying(RE::COL_LAYER::kTerrain)) |
+        (1ULL << std::to_underlying(RE::COL_LAYER::kGround)) | (1ULL << std::to_underlying(RE::COL_LAYER::kTrees)) |
+        (1ULL << std::to_underlying(RE::COL_LAYER::kProps));
+    (void)cell->Pick(pick);
+    // The pick's fraction is over the ray length, which is in castQuery's direction.w.
+    const float rayLength = pick.castQuery.m_ray.m_direction.w;
+    if (pick.pickFailed || !pick.result.hitResult.val() || !std::isfinite(rayLength) || rayLength <= 0.0F) return kDepth;
+    const float fraction = pick.result.fraction.val() / rayLength;
+    if (!std::isfinite(fraction) || fraction < 0.0F || fraction > 1.0F) return kDepth;
+    return (kClearance + kDepth) * fraction - kClearance;
+}
+
+// Whether any wheel has the ground under it (its suspension is compressed).
+bool OnWheels(const Built& b) { return WheelsDown(b) > 0; }
+
+// In the air: no wheel down, and a rocket ship not afloat either.
+bool Airborne(const Drive& d) { return d.built && !OnWheels(*d.built) && !(RocketShip(*d.config) && d.afloat); }
+
+// An aircraft's flight model on the chassis (PlaneRules.h) and its gear: the pedal only brakes (thrust moves it), and
+// with the gear up the wheel rays find nothing.
+void Fly(Drive& d, Built& b, RE::TESObjectREFR& ref, const Basis& chassis, Vec3 origin, const AnalogInput& input, float delta)
+{
+    const auto& body = BodyOf(b);
+    const auto& motion = *MotionOf(b.np, body);
+    Vec3 velocity{motion.linearVelocity.x, motion.linearVelocity.y, motion.linearVelocity.z};
+    const auto& q = motion.orientation;
+    const Vec3 spin = QuatRotate({q.x, q.y, q.z}, q.w, {motion.angularVelocity.x, motion.angularVelocity.y, motion.angularVelocity.z});
+    const bool grounded = OnWheels(b);
+    // A vehicle just built reads as on its wheels until Havok has stepped it, so the wait takes two frames or more.
+    const bool aloft = d.airStart > 0 && (d.airStart -= std::min(delta, 0.5F * plane::kAirStartSeconds)) <= 0 && !grounded && HeightAboveGround(ref, origin) > plane::kAloft;
+    if (std::exchange(d.launch, false) || aloft) {
+        d.airStart = 0;
+        velocity = Compose(chassis, d.config->airframe).c1 * (plane::kAirStartShare * d.config->flight.stallSpeed);
+        d.throttle = d.powered ? 1.0F : 0.0F;
+        spdlog::info("vehicles: {} starts in the air at {:.0f} {:.0f} {:.0f}", d.config->editorId, origin.x, origin.y, origin.z);
+    }
+    const auto controls = plane::ControlsOf(input, d.climb, d.descend, float(d.rudderRight) - float(d.rudderLeft), plane::StickPitch(d.keys));
+    d.flameAsked = plane::ThrottleAsked(d.throttle, controls, grounded, d.powered);
+    d.throttle = Approach(d.throttle, d.flameAsked, delta / plane::kSpoolSeconds);
+    // hknpWorld::m_gravity, which the step adds; anything odd falls back to Earth's.
+    const float gravity = -b.np->m_gravity.z;
+    const auto& flight = d.config->flight;
+    const auto next = plane::Fly(Compose(chassis, d.config->airframe), {velocity, spin}, controls, d.throttle, grounded, gravity > 1.0F && gravity < 30.0F ? gravity : 9.8F, delta, flight);
+    b.np->SetBodyVelocity(BodyId(b.body), RE::hkVector4f{next.velocity.x, next.velocity.y, next.velocity.z, 0},
+        RE::hkVector4f{next.spin.x, next.spin.y, next.spin.z, 0});
+    const bool down = plane::GearDown(d.gearDown, grounded, HeightAboveGround(ref, origin) * kGameToHavok, velocity.Length(), flight.stallSpeed);
+    if (down != std::exchange(d.gearDown, down)) Notify(down ? i18n::Text("Landing gear down").c_str() : i18n::Text("Landing gear up").c_str());
+    d.flapsAsked = plane::FlapsAsked(controls.brake && !grounded, velocity.Length(), flight.stallSpeed);
+    d.turnAsked = controls.turn;
+    d.rudderAsked = grounded ? controls.turn : controls.rudder;
+    d.pitchAsked = controls.pitch;
+    b.objects->status.positionY = std::max(input.positionY, 0.0F);
+    if (!d.gearDown) b.objects->wheelCollide.wheelCollisionFilterInfo = plane::GearUpWheelFilter(body.m_collisionFilterInfo);
+}
+
+// Debug log: what is round an aircraft that is asked to fly and does not, or is near an airship.
+void LogHeld(Drive& d, const Built& b, RE::TESObjectREFR& ref, const Basis& chassis, Vec3 origin, Vec3 velocity, const rotor::Controls& controls, float edge, float delta)
+{
+    constexpr float kHeldSeconds = 2.0F, kMoves = 2.0F, kReach = 1500.0F;
+    const bool held = (controls.forward > 0.5F && Dot(velocity, rotor::FlatForward(chassis)) < kMoves) || (controls.climb > 0.5F && velocity.z < kMoves) || !d.dockPrompt.empty();
+    d.held = held ? d.held + delta : 0.0F;
+    auto* cell = ref.GetParentCell();
+    if (d.held < kHeldSeconds || !cell) return;
+    d.held = 0;
+    std::string round;
+    const Vec3 middle = origin + chassis.c2 * 150.0F;
+    for (const auto& [name, way] : {std::pair{"ahead", chassis.c1}, std::pair{"astern", chassis.c1 * -1.0F}, std::pair{"right", chassis.c0},
+             std::pair{"left", chassis.c0 * -1.0F}, std::pair{"up", chassis.c2}, std::pair{"down", chassis.c2 * -1.0F}}) {
+        std::uint32_t body = 0x7FFF'FFFF;
+        if (const auto hit = PickOn(*cell, middle, middle + way * kReach, ~0ULL, &body)) round += std::format(", {} {:.0f}: {}", name, (*hit - middle).Length(), BodyName(b, body));
+    }
+    spdlog::info("vehicles: {} at {:.0f} {:.0f} {:.0f}: {:.1f} {:.1f} {:.1f} m/s, asked {:.1f} ahead {:.1f} up{}, spool {:.2f}, edge {:.0f}{}", d.config->editorId,
+        origin.x, origin.y, origin.z, velocity.x, velocity.y, velocity.z, controls.forward, controls.climb, controls.land ? " (landing)" : "", d.throttle, edge, round);
+}
+
+// A rotorcraft's flight model on the chassis (RotorRules.h). The rotors spin up with a live engine and down without;
+// on its wheels the pedal only brakes (it has no drive), and in the air it is held short of the edge of the world.
+// Out of fuel in the air it comes down. Its gear folds up and down with its height and speed and the land key.
+// A rocket ship stands on the water as on its wheels, and over land on a floor kLandHold over the ground. Returns
+// whether it flew (else a boat floats).
+bool FlyRotor(Drive& d, Built& b, RE::TESObjectREFR& ref, const Basis& chassis, Vec3 origin, const AnalogInput& input, float delta)
+{
+    const auto& tuning = d.config->rotor->flight;
+    const auto& body = BodyOf(b);
+    const auto& motion = *MotionOf(b.np, body);
+    const Vec3 velocity{motion.linearVelocity.x, motion.linearVelocity.y, motion.linearVelocity.z};
+    const auto& q = motion.orientation;
+    const Vec3 spin = QuatRotate({q.x, q.y, q.z}, q.w, {motion.angularVelocity.x, motion.angularVelocity.y, motion.angularVelocity.z});
+    const bool rocket = RocketShip(*d.config);
+    bool grounded = OnWheels(b);
+    float height = HeightAboveGround(ref, origin) * kGameToHavok;
+    rotor::Floor floor{height};
+    if (rocket) {
+        auto* cell = ref.GetParentCell();
+        auto* base = ref.GetObjectReference();
+        constexpr float kWaterBelow = 20000.0F;
+        const auto water = cell && base ? WaterSurface(*cell, origin, BoundsOf(*base).max.z + 1000.0F, kWaterBelow) : std::nullopt;
+        floor = rotor::RocketFloor(height, water ? std::optional((origin.z - *water) * kGameToHavok) : std::nullopt, d.powered);
+        d.overWater = floor.water;
+        d.afloat = rotor::Afloat(floor);
+        grounded = grounded || d.afloat;
+        height = floor.height;
+    }
+    if (grounded) d.landing = false;
+    // A landing begun over water ends at the shore: over land the ship holds its height instead.
+    if (d.landing && !rotor::MayLand(rocket, floor.water)) {
+        d.landing = false;
+        Notify(i18n::Text("Land on water.").c_str());
+    }
+    const bool down = rotor::GearDown(d.gearDown, grounded, d.landing, height, velocity.Length());
+    if (down != std::exchange(d.gearDown, down) && !b.landingGear.empty()) Notify(down ? i18n::Text("Landing gear down").c_str() : i18n::Text("Landing gear up").c_str());
+    const float spool = rocket ? rotor::RocketSpool(d.powered, grounded, d.climb) : rotor::SpoolTarget(d.powered, grounded);
+    if (rocket && d.powered && spool > 0.0F && d.throttle <= 0.0F) PlayOnce(d, "liftoff", ref.Get3D());
+    // The rockets' flames follow the rockets asked for at once, as a jet's do; their thrust and sound still spool.
+    if (rocket) d.flameAsked = d.powered ? spool : 0.0F;
+    d.throttle = Approach(d.throttle, spool, delta / rotor::kSpoolSeconds);
+    auto controls = rotor::ControlsOf(input, d.climb, d.descend, d.boostHeld);
+    if (!d.powered) controls = rotor::Unpowered(controls);
+    if (rocket) controls.climb = rotor::HeldClimb(controls.climb, floor, tuning);
+    controls.land = d.landing;
+    b.objects->status.positionY = std::max(input.positionY, 0.0F);
+    if (!rotor::Flying(d.throttle, grounded, controls)) return false;
+    const float gravity = rotor::CancelledGravity(-b.np->m_gravity.z, GravityFactor(*b.np, motion), rocket);
+    const Vec3 ahead = rotor::FlatForward(chassis);
+    const float speed = velocity.Length() * kHavokToGame;
+    const auto edgeAlong = [&](Vec3 way) { return rotor::EdgeDistance(origin, way, rotor::LookAhead(speed), [&](Vec3 at) { return HasCellAt(ref, at); }); };
+    float edge = edgeAlong(ahead);
+    // It drifts through turns, so the way it moves is looked along too.
+    if (const Vec3 flat{velocity.x, velocity.y, 0}; flat.Length() > 1.0F) edge = std::min(edge, edgeAlong(Unit(flat)));
+    LogHeld(d, b, ref, chassis, origin, velocity, controls, edge, delta);
+    const auto next = rotor::Fly(chassis, {velocity, spin}, controls, d.throttle, grounded, height,
+        gravity, delta, tuning, rotor::EdgeSpeed(edge) * kGameToHavok, d.rockClock += delta);
+    b.np->SetBodyVelocity(BodyId(b.body), RE::hkVector4f{next.velocity.x, next.velocity.y, next.velocity.z, 0},
+        RE::hkVector4f{next.spin.x, next.spin.y, next.spin.z, 0});
+    return true;
+}
+
+// The rotors turn with the spool (still with it run down), and the nacelles tilt forward with the speed ahead.
+void UpdateRotors(Drive& d, const Built& b, const Basis& chassis, Vec3 velocity, float delta)
+{
+    if (!d.config->rotor) return;
+    const auto& r = *d.config->rotor;
+    d.rotorAngle = std::fmod(d.rotorAngle + plane::PropellerTurn(r.rpm, d.throttle, d.throttle > 0.0F, delta) * d.throttle, 2.0F * std::numbers::pi_v<float>);
+    for (const auto& rotorNode : b.rotors) {
+        rotorNode.node->local.rotate = ToNi(Compose(AxisRotation(Unit(rotorNode.rotor->axis), d.rotorAngle), FromNi(rotorNode.rest.rotate)));
+        UpdateNode(rotorNode.node.get());
+    }
+    const float share = rotor::NacelleTilt(Dot(velocity, rotor::FlatForward(chassis)), r.flight);
+    const float tilt = (r.hoverDeg + (r.cruiseDeg - r.hoverDeg) * share) * kDegToRad;
+    for (const auto& [node, rest] : b.nacelles) {
+        node->local.rotate = ToNi(Compose(AxisRotation(Unit(r.nacelleAxis), tilt), FromNi(rest.rotate)));
+        UpdateNode(node.get());
+    }
+}
+
+void TurnHinged(const Built::GearNode& g, float share)
+{
+    g.node->local.rotate = ToNi(Compose(AxisRotation(Unit(g.part->axis), share * g.part->deg * kDegToRad), FromNi(g.node->local.rotate)));
+    UpdateNode(g.node.get());
+}
+
+// The gear legs fold toward where the gear is asked to be and hide once up.
+void UpdateGear(Drive& d, const Built& b, float delta)
+{
+    if (b.landingGear.empty()) return;
+    d.gearUp = plane::GearTravel(d.gearUp, d.gearDown, delta, d.config->landingGear.seconds);
+    for (const auto& g : b.landingGear) {
+        if (!g.part->keys.empty()) {
+            const auto [turn, place] = plane::GearPose(*g.part, d.gearUp);
+            g.node->local.rotate = ToNi(Compose(turn, FromNi(g.rest.rotate)));
+            g.node->local.translate = ToNi(place);
+            UpdateNode(g.node.get());
+            continue;
+        }
+        g.node->SetAppCulled((d.gearUp >= 1.0F) != g.part->closes);
+        g.node->local.rotate = g.rest.rotate;
+        TurnHinged(g, d.gearUp);
+    }
+}
+
+// The flaps, ailerons, elevators and rudders turn toward where Fly asks for them. One node may be two of them (the
+// StingRay's V tail), so each turns on top of the last.
+void UpdateSurfaces(Drive& d, const Built& b, float delta)
+{
+    d.flaps = Approach(d.flaps, d.flapsAsked, delta / d.config->flaps.seconds);
+    d.ailerons = Approach(d.ailerons, d.turnAsked, delta / d.config->ailerons.seconds);
+    d.elevators = Approach(d.elevators, d.pitchAsked, delta / d.config->elevators.seconds);
+    d.rudder = Approach(d.rudder, d.rudderAsked, delta / d.config->rudders.seconds);
+    const std::array surfaces{std::pair{&b.flaps, d.flaps}, std::pair{&b.ailerons, d.ailerons}, std::pair{&b.elevators, d.elevators}, std::pair{&b.rudders, d.rudder}};
+    for (const auto& [parts, share] : surfaces)
+        for (const auto& s : *parts) s.node->local.rotate = s.rest.rotate;
+    for (const auto& [parts, share] : surfaces)
+        for (const auto& s : *parts) TurnHinged(s, share);
+}
+
+// The share of gravity the physics step adds to a body: its motion properties' gravity factor (the library's entries,
+// 64 bytes each, at +40; the factor at +8 of one), which FO4 sets to fWaterGravityFactor (0.1) while it has the body
+// in water and back to 1 once out (BGSWaterCollisionManager's ProcessBody and SetWaterGravityFactor, read on OG
+// 1.10.163 and AE 1.11.240).
+float GravityFactor(RE::hknpBSWorld& world, const havok::Motion& motion)
+{
+    const auto* library = reinterpret_cast<const std::byte*>(world.m_motionPropertiesLibrary.get());
+    const auto* entries = library ? *reinterpret_cast<const std::byte* const*>(library + 40) : nullptr;
+    const float factor = entries ? *reinterpret_cast<const float*>(entries + 64 * std::size_t(motion.motionPropertiesId) + 8) : 1.0F;
+    return std::isfinite(factor) && factor >= 0.0F && factor <= 4.0F ? factor : 1.0F;
+}
+
+// A boat (BoatRules.h): buoyancy, the water's drag, the propeller and the rudder on the chassis, whose wheels cast on a
+// layer that meets nothing. FO4 also works on a body in water (ProcessBody): it cuts its gravity, which Float takes
+// from the body, and above fSubmergedMaxSpeed it damps the horizontal velocity by fSubmergedLinearDampingH a second,
+// which is given back here, so the catalog's thrust and top speed hold. Its vertical and angular damping stay.
+void Sail(Drive& d, Built& b, RE::TESObjectREFR& ref, const Basis& chassis, Vec3 origin, const AnalogInput& input, float delta)
+{
+    auto* cell = ref.GetParentCell();
+    auto* base = ref.GetObjectReference();
+    if (!cell || !base) return;
+    const auto& body = BodyOf(b);
+    const auto& motion = *MotionOf(b.np, body);
+    const Vec3 velocity{motion.linearVelocity.x, motion.linearVelocity.y, motion.linearVelocity.z};
+    const auto& q = motion.orientation;
+    const Vec3 spin = QuatRotate({q.x, q.y, q.z}, q.w, {motion.angularVelocity.x, motion.angularVelocity.y, motion.angularVelocity.z});
+    const Vec3 com{motion.centerOfMassAndMassFactor.x, motion.centerOfMassAndMassFactor.y, motion.centerOfMassAndMassFactor.z};
+    const Vec3 keel = FrameOf(body).translation;
+    const auto water = WaterSurface(*cell, origin, BoundsOf(*base).max.z + 1000.0F);
+    const auto surface = water ? std::optional(keel.z + (*water - origin.z) * kGameToHavok) : std::nullopt;
+    const bool beached = HeightAboveGround(ref, origin) < boat::kBeachContact;
+    auto controls = boat::ControlsOf(input);
+    if (!d.powered && PedalNeedsPower(*d.config)) controls.throttle = 0;
+    // The oars' stroke (stepped in PoseRider) pushes only where it is drawn.
+    if (b.oars[0]) controls.throttle *= RowingPush(d.rowing, controls.throttle);
+    if (b.paddle) controls.throttle *= PaddlePush(d.rowing);
+    d.propellerThrottle = Approach(d.propellerThrottle, controls.throttle, delta / plane::kSpoolSeconds);
+    const float gravity = -b.np->m_gravity.z, factor = GravityFactor(*b.np, motion);
+    d.sea.time += delta;
+    d.sea.run += Dot(velocity, chassis.c1) * delta;
+    const auto& p = d.config->physics;
+    auto next = boat::Float(*d.config->boat, {p.unitInertiaPitch, p.unitInertiaRoll, p.unitInertiaYaw}, chassis, keel, com, {velocity, spin}, controls,
+        surface, beached, gravity > 1.0F && gravity < 30.0F ? gravity : 9.8F, factor, FrameStepTime(), {}, d.sea);
+    static auto* settings = RE::GameSettingCollection::GetSingleton();
+    static auto* maxSpeed = settings ? settings->GetSetting("fSubmergedMaxSpeed") : nullptr;
+    static auto* dampingH = settings ? settings->GetSetting("fSubmergedLinearDampingH") : nullptr;
+    // shortcut: "in FO4's water" is told by the cut gravity, so an INI fWaterGravityFactor of 1 leaves the damping on.
+    if (factor < 1.0F && maxSpeed && dampingH && next.velocity.Length() > maxSpeed->GetFloat()) {
+        const float back = std::exp(dampingH->GetFloat() * delta);
+        next.velocity = {next.velocity.x * back, next.velocity.y * back, next.velocity.z};
+    }
+    b.np->SetBodyVelocity(BodyId(b.body), RE::hkVector4f{next.velocity.x, next.velocity.y, next.velocity.z, 0},
+        RE::hkVector4f{next.spin.x, next.spin.y, next.spin.z, 0});
+    // A rocket ship's legs stand it on land; wheel casts never meet water.
+    if (!d.config->rotor) b.objects->wheelCollide.wheelCollisionFilterInfo = plane::GearUpWheelFilter(body.m_collisionFilterInfo);
+}
+
+// The first surface under `at` (picked straight down from it) that holds up a hover car whose bottom is at `bottom`:
+// the ground, statics, trees, props and keyframed bodies (ANIMSTATIC: the Vault 111 lift's platform, a parked vehicle;
+// HeightAboveGround leaves them out), but not its own chassis (`self`) or anything more than its height over its
+// bottom (boat::HoverHolds: a wall top, a ceiling), under which the pick goes on.
+std::optional<float> HoverSupport(RE::TESObjectCELL& cell, Vec3 at, float bottom, const Hover& hover, std::uint32_t self)
+{
+    constexpr float kDepth = 20000.0F;
+    constexpr int kTries = 6;
+    std::uint64_t layers = 0;
+    for (const auto layer : {RE::COL_LAYER::kStatic, RE::COL_LAYER::kAnimStatic, RE::COL_LAYER::kTerrain, RE::COL_LAYER::kGround, RE::COL_LAYER::kTrees,
+             RE::COL_LAYER::kProps})
+        layers |= 1ULL << std::to_underlying(layer);
+    const Vec3 end = at - kUp * kDepth;
+    Vec3 from = at;
+    for (int i = 0; i < kTries && from.z > end.z; ++i) {
+        std::uint32_t body = 0;
+        const auto hit = PickOn(cell, from, end, layers, &body);
+        if (!hit) return std::nullopt;
+        if (body != self && boat::HoverHolds(hover, bottom, hit->z)) return hit->z;
+        from = *hit - kUp;
+    }
+    return std::nullopt;
+}
+
+// A hover car (BoatRules.h HoverAsBoat): the boat's model, its surface the cushion over the plane of the floor under its
+// middle and box corners (boat::HoverSamples, each a HoverSupport pick) and the water under its middle, where it is and
+// kHoverLookAhead seconds ahead (boat::HoverPlane), so it tilts with the ground. A floor higher than `height` over its
+// bottom there is a wall, a ceiling or a lintel, not a step to climb. Water counts down to kProbeOver under where it
+// should ride. Never beached; its wheels cast on nothing.
+void Hover(Drive& d, Built& b, RE::TESObjectREFR& ref, const Basis& chassis, Vec3 origin, const AnalogInput& input)
+{
+    auto* cell = ref.GetParentCell();
+    auto* base = ref.GetObjectReference();
+    if (!cell || !base) return;
+    const auto& hover = *d.config->hover;
+    const auto& body = BodyOf(b);
+    const auto& motion = *MotionOf(b.np, body);
+    const Vec3 velocity{motion.linearVelocity.x, motion.linearVelocity.y, motion.linearVelocity.z};
+    const auto& q = motion.orientation;
+    const Vec3 spin = QuatRotate({q.x, q.y, q.z}, q.w, {motion.angularVelocity.x, motion.angularVelocity.y, motion.angularVelocity.z});
+    const Vec3 com{motion.centerOfMassAndMassFactor.x, motion.centerOfMassAndMassFactor.y, motion.centerOfMassAndMassFactor.z};
+    const Vec3 keel = FrameOf(body).translation;
+    const auto water = [&](Vec3 at) { return WaterSurface(*cell, at, BoundsOf(*base).max.z + 1000.0F, at.z - boat::HoverLowestWater(hover, origin.z)); };
+    // The samples go round its heading, level: a tilted car still feels straight down under its corners.
+    const Vec3 level{chassis.c1.x, chassis.c1.y, 0};
+    const Vec3 forward = level.Length() > 1e-3F ? level * (1.0F / level.Length()) : kForward;
+    const Vec3 right{forward.y, -forward.x, 0};
+    const Vec3 drift = Vec3{velocity.x, velocity.y, 0} * (boat::kHoverLookAhead * kHavokToGame);
+    const Vec3 top = origin + kUp * (hover.height + boat::kHoverProbeOver);
+    boat::HoverPicks under{water(origin)}, ahead{water(top + drift)};
+    const auto samples = boat::HoverSamples(hover);
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        const Vec3 s = samples[i];
+        // Its bottom over the sample as it is tilted now, so the slope it has pitched up to still holds it.
+        const float bottom = origin.z + chassis.c0.z * s.x + chassis.c1.z * s.y;
+        const Vec3 at = top + right * s.x + forward * s.y + kUp * (bottom - origin.z);
+        under.ground[i] = HoverSupport(*cell, at, bottom, hover, b.body);
+        ahead.ground[i] = HoverSupport(*cell, at + drift, bottom, hover, b.body);
+    }
+    const auto ground = boat::HoverPlane(hover, origin.z, under, ahead);
+    d.cushioned = ground && origin.z < boat::HoverSurface(hover, ground->z);
+    const auto surface = ground && d.powered ? std::optional(keel.z + (boat::HoverSurface(hover, ground->z) - origin.z) * kGameToHavok) : std::nullopt;
+    const Vec3 slope = ground ? forward * ground->ahead + right * ground->right : Vec3{};
+    const float gravity = -b.np->m_gravity.z;
+    const auto& p = d.config->physics;
+    const auto next = boat::Float(boat::HoverAsBoat(hover), {p.unitInertiaPitch, p.unitInertiaRoll, p.unitInertiaYaw}, chassis, keel, com, {velocity, spin},
+        boat::ControlsOf(input), surface, false, gravity > 1.0F && gravity < 30.0F ? gravity : 9.8F, GravityFactor(*b.np, motion), FrameStepTime(), slope);
+    b.np->SetBodyVelocity(BodyId(b.body), RE::hkVector4f{next.velocity.x, next.velocity.y, next.velocity.z, 0},
+        RE::hkVector4f{next.spin.x, next.spin.y, next.spin.z, 0});
+    b.objects->wheelCollide.wheelCollisionFilterInfo = plane::GearUpWheelFilter(body.m_collisionFilterInfo);
+}
+
+// `flames.node` of `flames.model` under a node of its own at the nozzle; the rest of the model (the missile's body
+// and its smoke-trail add-on nodes) stays behind.
+RE::NiPointer<RE::NiNode> JetFlame(const JetFlames& flames, Vec3 at)
+{
+    const auto model = LoadModel(flames.model.c_str());
+    auto* found = model ? model->GetObjectByName(RE::BSFixedString(flames.node)) : nullptr;
+    if (!found || !found->parent) return {};
+    RE::NiPointer<RE::NiAVObject> fire;
+    found->parent->DetachChild(found, fire);
+    // Its own transform controller (the rocket's flame doubling in size at launch) would fight the throttle's scale;
+    // the flame starts at the nozzle, not where it sat behind the missile.
+    fire->controllers.reset();
+    fire->local.translate = {};
+    RE::NiPointer<RE::NiNode> nozzle(new RE::NiNode(1));
+    nozzle->local.translate = ToNi(at);
+    nozzle->SetAppCulled(true);
+    nozzle->AttachChild(fire.get(), true);
+    return nozzle;
+}
+
+void UpdatePropeller(Drive& d, const Built& b, float delta)
+{
+    if (b.propellers.empty()) return;
+    const auto& p = d.config->propeller;
+    const float throttle = d.config->boat ? d.propellerThrottle : d.throttle;
+    d.propellerAngle = std::fmod(d.propellerAngle + plane::PropellerTurn(p.rpm, throttle, d.powered, delta), 2.0F * std::numbers::pi_v<float>);
+    for (const auto& [node, rest] : b.propellers) {
+        node->local.rotate = ToNi(Compose(AxisRotation(Unit(p.axis), d.propellerAngle), FromNi(rest.rotate)));
+        UpdateNode(node.get());
+    }
+}
+
+// NiTimeController flags: active; the cycle type's bits (0, loop).
+constexpr std::uint16_t kControllerActive = 0x8, kControllerCycle = 0x6;
+
+// A flame's texture animations (the missile exhaust's scroll and flicker, the Constitution's scrolling cones) run on
+// `time`, looped. Nothing else runs them: a reference's controllers run only when its model's BSX has the Animated bit
+// and they were there when it attached (TESObjectCELL::AttachReference3D), and the missile exhaust's are off (flags 69).
+void RunFlameControllers(RE::NiAVObject& flame, float time)
+{
+    RE::NiUpdateData update;
+    update.time = time;
+    RE::BSVisit::TraverseScenegraphGeometries(&flame, [&](RE::BSGeometry* geometry) {
+        if (auto* shader = geometry->properties[1].get())
+            for (auto* c = shader->controllers.get(); c; c = c->next.get()) {
+                c->flags.flags = static_cast<std::uint16_t>((c->flags.flags | kControllerActive) & ~kControllerCycle);
+                c->Update(update);
+            }
+        return RE::BSVisitControl::kContinue;
+    });
+}
+
+// The flames grow with the throttle asked for and go out at idle.
+void UpdateFlames(Drive& d, const Built& b, float delta)
+{
+    d.flameClock += delta;
+    d.flame = Approach(d.flame, d.flameAsked, delta / plane::kFlameSeconds);
+    const float scale = d.config->flames.size * plane::FlameScale(d.flame);
+    for (const auto& flame : b.flames) {
+        flame->SetAppCulled(scale <= 0.0F);
+        if (scale <= 0.0F) continue;
+        flame->local.scale = scale;
+        RunFlameControllers(*flame, d.flameClock);
+        UpdateNode(flame.get());
+    }
+    if (b.rocketFlames.empty()) return;
+    const float rockets = d.config->rotor->flames.size * plane::FlameScale(d.flame);
+    for (const auto& flame : b.rocketFlames) {
+        flame->SetAppCulled(rockets <= 0.0F);
+        if (rockets <= 0.0F) continue;
+        flame->local.scale = rockets;
+        RunFlameControllers(*flame, d.flameClock);
+        UpdateNode(flame.get());
+    }
+}
+
+// --- Collisions -----------------------------------------------------------------------------------------
+
+// Actors in the rover's path take Starfield's velocity damage and are knocked down: closing speed (m/s) along
+// the line to the actor.
+void RamActors(Drive& d, const Built& b, RE::PlayerCharacter& player, const Basis& chassis, Vec3 origin, Vec3 velocity, float delta)
+{
+    for (auto it = d.struck.begin(); it != d.struck.end();) it = (it->second -= delta) <= 0 ? d.struck.erase(it) : std::next(it);
+    auto* lists = RE::ProcessLists::GetSingleton();
+    if (!lists || velocity.Length() < kKnockdownSpeed) return;
+    // The knock-down has to come before the chassis meets the standing actor: its keyframed bones stop a dynamic
+    // body dead or throw it, a ragdoll gives way. So the wheels' box is swept a tenth of a second ahead.
+    // shortcut: one girth for every actor and no contact listener; tune if hits feel early on small actors.
+    constexpr float kLookahead = 0.1F, kGirth = 40.0F, kHeight = 150.0F;
+    const Vec3 sweep = chassis.ApplyInverse(velocity) * (kHavokToGame * kLookahead);
+    const auto& health = *RE::ActorValue::GetSingleton()->health;
+    for (const auto& handle : lists->highActorHandles) {
+        const auto actor = handle.get();
+        if (!actor || actor.get() == &player || actor->IsDead(false) || d.struck.contains(actor->GetFormID())) continue;
+        if (Rides(d, actor->GetHandle())) continue;
+        const auto offset = ToVec(actor->data.location) - origin;
+        const Vec3 flat{offset.x, offset.y, 0};
+        if (!InPath(chassis.ApplyInverse(offset), b.pathLo, b.pathHi, sweep, kGirth) || std::abs(offset.z) > kHeight || flat.Length() < 1.0F) continue;
+        const float closing = Dot(velocity, flat * (1.0F / flat.Length()));
+        if (closing < kKnockdownSpeed) continue;
+        d.struck[actor->GetFormID()] = 1.0F;
+        if (auto* process = actor->currentProcess) process->KnockExplosion(actor.get(), ToNi(origin), closing);
+        const float damage = ImpactDamageFraction(closing) * RamMassScale(d.config->physics.mass) * ramDamage * actor->GetPermanentActorValue(health);
+        if (damage <= 0.0F) continue;
+        if (damage >= actor->GetActorValue(health))
+            actor->KillImpl(&player, damage, true, false);
+        else
+            actor->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage, health, -damage);
+        spdlog::debug("vehicles: struck {:08X} at {:.1f} m/s for {:.0f}", actor->GetFormID(), closing, damage);
+    }
+}
+
+void ShakeCamera(float strength, Vec3 at)
+{
+    using Fn = void (*)(float, const RE::NiPoint3&, float, float);
+    static REL::Relocation<Fn> shake{ids::ShakeCamera};
+    shake(strength, ToNi(at), 0.5F, 1.0F);
+}
+
+// Touch-downs (a fall that stopped) shake the camera by the fall speed.
+void Impacts(Drive& d, RE::TESObjectREFR& ref, Vec3 origin, Vec3 velocity)
+{
+    const auto last = std::exchange(d.lastVelocity, velocity);
+    if (!std::exchange(d.haveVelocity, true)) return;
+    const float fall = -last.z;
+    if (fall > 4.0F && velocity.z > -1.0F) {
+        if (const float shake = LandingShake(fall); shake > 0) ShakeCamera(shake, origin);
+        PlayOnce(d, "landing_ground", ref.Get3D());
+        Bark(d, fall > 6.0F ? "vertical_collision" : "vertical_collision_low_velocity");
+    }
+    // A sudden horizontal stop is a crash.
+    const Vec3 lastFlat{last.x, last.y, 0}, flat{velocity.x, velocity.y, 0};
+    if (lastFlat.Length() - flat.Length() > 6.0F) Bark(d, "horizontal_collision");
+}
+
+// --- Health ---------------------------------------------------------------------------------------------
+
+// TESForm::SetDestroyed's flag; the engine sets it on a destructible reference whose health reaches 0.
+constexpr std::uint32_t kDestroyedFlag = 1u << 23;
+// DestructibleObjectStage::flags: the stage destroys the reference (DSTD "Destroy").
+constexpr std::int8_t kStageDestroys = 0x4;
+
+// With health off, a vehicle wrecked in a game played with it on can be driven again.
+bool Destroyed(const RE::TESObjectREFR& ref) { return healthOn && (ref.GetFormFlags() & kDestroyedFlag) != 0; }
+
+// A destructible reference's health is ExtraObjectHealth (type 0x55, its float at +0x18), as
+// ExtraDataList::GetObjectHealth reads it (OG 0x96AF0, AE 1.11.240 0x28CFD0), not the items' ExtraHealth (0x25).
+std::optional<float> ObjectHealth(const RE::TESObjectREFR& ref)
+{
+    const auto* extra = ref.extraList ? ref.extraList->GetByType(RE::EXTRA_DATA_TYPE::kObjectHealth) : nullptr;
+    return extra ? std::optional(*reinterpret_cast<const float*>(reinterpret_cast<const std::byte*>(extra) + 0x18)) : std::nullopt;
+}
+
+// After the step, from Havok's own wheel state: a vehicle with half or more of its tyres inside the ground for
+// kSinkSeconds has sunk (a hard landing, the ground loading under it), and their bump stops lift it out
+// (CastStartsInside). Logged both ways, at most once in kSinkWarnSeconds (SinkWatch), naming the tyres.
+void Sinking(Drive& d, const Built& b, float delta)
+{
+    const auto& wheels = d.config->wheels;
+    std::size_t inside = 0;
+    std::string which;
+    for (std::size_t i = 0; i < wheels.size(); ++i) {
+        const auto& info = b.objects->wheelsInfo[i];
+        if (info.contactBodyId == havok::kInvalidBodyId || !CastStartsInside(info.currentSuspensionLength, wheels[i].suspensionLength, wheels[i].radius))
+            continue;
+        ++inside;
+        const float side = wheels[i].trackOffset;
+        which += std::format("{}{}{}", which.empty() ? "" : ", ", wheels[i].node, side < 0 ? " left" : side > 0 ? " right" : "");
+    }
+    const int change = d.sinking.Step(Sunk(inside, wheels.size()), delta);
+    if (change > 0)
+        spdlog::warn("vehicles: {} sank: {} of {} tyres ({}) start inside the ground; their bump stops push it out", d.config->editorId, inside,
+            wheels.size(), which);
+    else if (change < 0) spdlog::info("vehicles: {} is back on its wheels", d.config->editorId);
+}
+
+// A hard crash damages the vehicle the way a hit does (TESObjectREFR::DamageObject). `velocity` is the
+// chassis' at the start of this frame, before the plugin's own pushes (boost, turning on the spot), and the last
+// frame's was taken after them, so only what the physics step did counts.
+void Crash(Drive& d, RE::TESObjectREFR& ref, Vec3 velocity, float delta)
+{
+    if (!healthOn || !d.haveVelocity) return;
+    const float damage = CrashDamage(d.crash.Step(d.lastVelocity, velocity, delta), d.config->health);
+    if (damage <= 0.0F || GodMode()) return;
+    using Fn = void (*)(RE::TESObjectREFR*, float, bool);
+    static REL::Relocation<Fn> damageObject{ids::DamageObject};
+    damageObject(&ref, damage, false);
+    const Vec3 from = d.crash.from, to = d.crash.to;
+    spdlog::info("vehicles: {} crashed for {:.0f} damage ({:.0f} of {} left): {:.0f} km/h level {:+.1f} m/s up -> {:.0f} km/h {:+.1f} m/s up",
+        d.config->editorId, damage, ObjectHealth(ref).value_or(-1.0F), d.config->health, Vec3{from.x, from.y, 0}.Length() * 3.6F, from.z,
+        Vec3{to.x, to.y, 0}.Length() * 3.6F, to.z);
+}
+
+using StoreObjectDamageFn = void (*)(void*, float, RE::bhkNPCollisionObject*, RE::bhkNPCollisionObject*, RE::TESObjectREFR*, RE::TESObjectREFR*);
+StoreObjectDamageFn originalStoreObjectDamage = nullptr;
+
+// The engine's physics damage (GameIDs.h StoreObjectDamageHelper) takes about 100 off a destructible reference for
+// each contact against anything of 100 kg or more (the ground too) that changes its speed by 7 m/s, whatever its
+// health; a chassis bottoming out on a bump makes several at once. A vehicle's crashes are the plugin's (Crash), so
+// the engine's skip it; what it hits still takes them. Runs where the engine handles contacts: configs is read-only.
+void StoreObjectDamage(void* listener, float speed, RE::bhkNPCollisionObject* hit, RE::bhkNPCollisionObject* other, RE::TESObjectREFR* hitRef,
+    RE::TESObjectREFR* otherRef)
+{
+    if (hitRef && ConfigOf(hitRef)) return;
+    originalStoreObjectDamage(listener, speed, hit, other, hitRef, otherRef);
+}
+
+using DestructibleDamageFn = void (*)(RE::BGSDestructibleObjectForm*, RE::TESObjectREFR*, float, bool);
+DestructibleDamageFn originalDestructibleDamage = nullptr;
+
+// Every damage a destructible reference takes ends here (GameIDs.h DestructibleDamageObject): in god mode a vehicle's
+// is dropped, gunfire, melee, explosions, its riders' share and its burning alike. Durability divides all but the
+// burning (selfDamage), whose time is its own. May run off the main thread.
+void DestructibleDamage(RE::BGSDestructibleObjectForm* form, RE::TESObjectREFR* ref, float damage, bool selfDamage)
+{
+    if (ref && ConfigOf(ref)) {
+        if (GodMode()) return;
+        if (!selfDamage) damage /= durability.load(std::memory_order_relaxed);
+    }
+    originalDestructibleDamage(form, ref, damage, selfDamage);
+}
+
+// A wreck with no model of its own is charred: vanilla's CritFireCharFXS (a fire kill's), which settles at 40% for as
+// long as it plays. The engine drops shader effects with the 3D, so ScanWrecks puts it back.
+RE::TESEffectShader* CharShader()
+{
+    static auto* const shader = fusionframework::forms::LookupForm<RE::TESEffectShader>(0x145365, "Fallout4.esm");
+    return shader;
+}
+
+// Calls `each` with every live char effect on `ref`.
+template <class Each>
+void ForCharEffects(RE::TESObjectREFR& ref, Each&& each)
+{
+    auto* lists = RE::ProcessLists::GetSingleton();
+    if (!lists || !CharShader()) return;
+    const auto handle = ref.GetHandle();
+    lists->ForEachShaderEffect([&](RE::ShaderReferenceEffect* effect) {
+        if (effect->effectData == CharShader() && effect->target == handle && !effect->finished) each(*effect);
+        return RE::BSContainer::ForEachResult::kContinue;
+    });
+}
+
+constexpr float kWreckScanSeconds = 1.0F, kWreckScanRadius = 20000.0F;
+float wreckScan = 0;
+
+// Every second, the vehicles in range: a wreck with no model of its own is charred again, and any vehicle left past the
+// engine's upright limit (10 degrees) has its reference set level, or it can be neither aimed at nor got into (Upright).
+// The engine copies a moving body's turn onto its reference (TESObjectREFR::TransChangeCallback: a motorcycle wrecked on
+// its side), and Ground sets one on slopes of up to 22 degrees (a restored van). Only the reference turns;
+// the 3D lies as it is until it is reloaded.
+void ScanWrecks(RE::PlayerCharacter& player, float delta)
+{
+    if ((wreckScan -= delta) > 0) return;
+    wreckScan = kWreckScanSeconds;
+    auto* tes = RE::TES::GetSingleton();
+    if (!tes) return;
+    static auto* settings = RE::GameSettingCollection::GetSingleton();
+    static auto* uprightAngle = settings ? settings->GetSetting("fFurnitureUprightAngle") : nullptr;
+    const float limit = uprightAngle ? uprightAngle->GetFloat() : 0.0F;
+    std::vector<RE::ObjectRefHandle> bare, lying;
+    tes->ForEachReferenceInRange(player.data.location, kWreckScanRadius, [&](RE::TESObjectREFR* ref) {
+        if (ref && ConfigOf(ref) && ref->Get3D()) {
+            const bool driven = drive && drive->handle == ref->GetHandle();
+            if (!driven && !Upright(ref->data.angle.x, ref->data.angle.y, limit)) lying.push_back(ref->GetHandle());
+            if (Destroyed(*ref) && CharShader() && !hulked.contains(ref->GetObjectReference())) {
+                bool charred = false;
+                ForCharEffects(*ref, [&](RE::ShaderReferenceEffect&) { charred = true; });
+                if (!charred) bare.push_back(ref->GetHandle());
+            }
+        }
+        return RE::BSContainer::ForEachResult::kContinue;
+    });
+    for (const auto& handle : bare)
+        if (auto ref = handle.get()) ref->ApplyEffectShader(CharShader(), -1.0F);
+    for (const auto& handle : lying)
+        if (auto ref = handle.get(); ref && ref->Get3D()) {
+            ref->SetAngleOnReference({0, 0, Heading(FromNi(ref->Get3D()->world.rotate).c1)});
+            spdlog::info("vehicles: {:08X} lay past the upright limit; its reference is set level so it can be aimed at", ref->GetFormID());
+        }
+}
+
+// The engine's own destruction (DEST) for a catalog FURN, from its catalog health: weapons, explosions and melee
+// then damage its references, the engine keeps their health (ExtraObjectHealth, saved with the game), burns them down,
+// shows the model's damage stages and sets off the explosion at 0. A reference is flagged destructible when it is
+// created or loaded (TESObjectREFR::InitItemImpl) if its base has stages, so this runs at data ready. On the game's
+// heap: the engine frees a form's DEST with it. `wreck` (the catalog's STAT, not owned) is the destroying stage's
+// replacement model: the engine swaps the reference's 3D to it (ExtraModelSwap, saved) as it does a vanilla car's hulk.
+void MakeDestructible(RE::TESFurniture& furniture, const Config& config, RE::BGSExplosion* explosion, RE::BGSModelMaterialSwap* wreck)
+{
+    const auto table = DamageStages(config.health);
+    auto** stages = RE::calloc<RE::DestructibleObjectStage*>(table.size());
+    for (std::size_t i = 0; i < table.size(); ++i) {
+        auto* stage = RE::calloc<RE::DestructibleObjectStage>(1);
+        stage->healthPercentage = table[i].percent;
+        stage->modelDamageStage = table[i].modelStage;
+        stage->selfDamagePerSecond = table[i].burnPerSecond;
+        if (table[i].destroys) {
+            stage->flags = kStageDestroys;
+            stage->explosion = explosion;
+            stage->replacementModel = wreck;
+        }
+        stages[i] = stage;
+    }
+    auto* data = RE::calloc<RE::DestructibleObjectData>(1);
+    data->health = config.health;
+    data->numStages = static_cast<std::int8_t>(table.size());
+    data->stagesArray = stages;
+    auto& destructible = static_cast<RE::BGSDestructibleObjectForm&>(furniture);
+    if (destructible.data) spdlog::info("vehicles: {}'s own destruction data gives way to its catalog health", config.editorId);
+    destructible.data = data;
+}
+
+// --- Audio / FX -----------------------------------------------------------------------------------------
+
+const SoundForms* SoundOf(const Drive& d, const char* name)
+{
+    const auto it = d.assets->sounds.find(name);
+    return it == d.assets->sounds.end() ? nullptr : &it->second;
+}
+
+void PlayOnce(const Drive& d, const char* name, RE::NiAVObject* at)
+{
+    if (const auto* sound = SoundOf(d, name)) StartSound(sound->start, at);
+}
+
+// A looping VWWD sound: started when `on` turns true, stopped (and its stop sound played) when it turns false.
+void Loop(Drive& d, const char* name, bool on, RE::NiAVObject* at, float pitch = 1.0F)
+{
+    const auto* sound = SoundOf(d, name);
+    if (!sound) return;
+    auto found = d.loops.find(name);
+    if (on && found == d.loops.end()) found = d.loops.emplace(name, StartSound(sound->start, at)).first;
+    if (on) {
+        if (pitch != 1.0F) found->second.SetFrequency(pitch);
+        return;
+    }
+    if (found == d.loops.end()) return;
+    found->second.Stop();
+    d.loops.erase(found);
+    StartSound(sound->stop, at);
+}
+
+// Ends every loop with its stop sound (the motor's engine-off).
+void StopLoops(Drive& d)
+{
+    auto ref = d.handle.get();
+    std::vector<std::string> names;
+    for (const auto& [name, handle] : d.loops) names.push_back(name);
+    for (const auto& name : names) Loop(d, name.c_str(), false, ref ? ref->Get3D() : nullptr);
+}
+
+RE::ObjectRefHandle Place(RE::TESBoundObject* base, RE::TESObjectREFR& near, Vec3 at, RE::NiPoint3 angles)
+{
+    auto* cell = near.GetParentCell();
+    auto* data = RE::TESDataHandler::GetSingleton();
+    if (!base || !cell || !data) return {};
+    RE::NEW_REFR_DATA create;
+    create.location = ToNi(at);
+    create.direction = angles;
+    create.object = base;
+    if (cell->IsInterior()) create.interior = cell;
+    else create.world = cell->worldSpace;
+    return data->CreateReferenceAtLocation(create);
+}
+
+void Remove(RE::ObjectRefHandle handle)
+{
+    if (auto ref = handle.get()) {
+        ref->Disable();
+        ref->SetDelete(true);
+    }
+}
+
+// --- Headlights -----------------------------------------------------------------------------------------
+//
+// Each lit vehicle's light, by the vehicle's FormID: the FormID of its catalog LIGH placed at the middle of its lamps
+// (0 until the next driven frame places it). Driven or parked, a vehicle stays lit until its lights are switched
+// off, its core runs dry while driven, or it is wrecked or gone. Kept in the co-save.
+std::unordered_map<std::uint32_t, std::uint32_t> lit;
+// The co-save handler may run off the main thread.
+std::recursive_mutex lightsLock;
+constexpr std::uint32_t kLightsRecord = 'LITE';
+
+bool Lit(const RE::TESObjectREFR& vehicle)
+{
+    const std::scoped_lock guard(lightsLock);
+    return lit.contains(vehicle.GetFormID());
+}
+
+void RemoveLight(std::uint32_t light)
+{
+    if (auto* ref = light ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(light) : nullptr) {
+        ref->Disable();
+        ref->SetDelete(true);
+    }
+}
+
+// The shapes under `node` (the lens shapes cut out of the model) take `emit`, on this vehicle's 3D alone:
+// each lighting property's constructor allocates its own emit colour (kOwnEmit), and a clone copies the values into its
+// own (CopyMembers). The deferred prepass, though, records the colour into the pass's command buffer when it builds the
+// pass and replays that, never reading it again, so a later write would never show. It records one only for a property
+// with kOwnEmit (BSDFPrePassShader::CreateCommandBuffer), so a lens gives the flag up and keeps the same colour, which
+// nothing else points at (the engine no longer frees its 12 bytes when the model unloads). SetFlag dirties the passes;
+// they are rebuilt without a command buffer, and the prepass reads the colour every draw from then on
+// (BSDFPrePassShader::SetupGeometry). A material swap (a paint job) writes its BGSM's emittance through the same
+// pointer (BSShaderData::SetupDataLightingShader), so it stays on this vehicle. A property on external emittance
+// shares a colour with its source and is left alone. Returns the shapes written.
+int Glow(RE::TESObjectREFR& vehicle, const char* node, Emit emit)
+{
+    using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
+    auto* root = vehicle.Get3D();
+    auto* lenses = root ? root->GetObjectByName(RE::BSFixedString(node)) : nullptr;
+    if (!lenses) return 0;
+    int written = 0;
+    RE::BSVisit::TraverseScenegraphGeometries(lenses, [&](RE::BSGeometry* geometry) {
+        auto* shader = netimmerse_cast<RE::BSLightingShaderProperty*>(geometry->properties[1].get());
+        if (shader && shader->emitColor && shader->flags.none(Flag::kExternalEmittance)) {
+            shader->SetFlag(Flag::kOwnEmit, false);
+            *shader->emitColor = RE::NiColor(emit.colour.x, emit.colour.y, emit.colour.z);
+            shader->emitColorScale = emit.scale;
+            ++written;
+        }
+        return RE::BSVisitControl::kContinue;
+    });
+    return written;
+}
+
+// An airship's spotlights: add-on lights of its model, so they fly with it whoever or whatever does. Culling their nodes
+// hides the beams only; a light is put out by its dimmer, read from each newly loaded 3D, where it is on.
+struct Spotlights {
+    RE::NiPointer<RE::NiAVObject> root;
+    std::vector<std::pair<RE::NiPointer<RE::NiLight>, float>> lights;
+};
+std::unordered_map<std::uint32_t, Spotlights> spotlights;
+
+void ShowSpotlights(RE::TESObjectREFR& vehicle, bool on)
+{
+    const auto* config = ConfigOf(&vehicle);
+    auto* root = vehicle.Get3D();
+    if (!config || !config->airship || config->airship->spotlights.empty()) return;
+    if (!root) {
+        spotlights.erase(vehicle.GetFormID());
+        return;
+    }
+    auto& found = spotlights[vehicle.GetFormID()];
+    if (found.root.get() != root) found = {};
+    found.root.reset(root);
+    const bool first = found.lights.empty();
+    const auto collect = [&](auto& self, RE::NiAVObject* object) -> void {
+        if (auto* light = netimmerse_cast<RE::NiLight*>(object)) found.lights.emplace_back(light, light->dimmer);
+        if (auto* node = object->IsNode())
+            for (auto& child : node->children)
+                if (child) self(self, child.get());
+    };
+    for (const auto& name : config->airship->spotlights) {
+        auto* node = root->GetObjectByName(RE::BSFixedString(name));
+        if (!node) continue;
+        if (first) collect(collect, node);
+        node->SetAppCulled(!on);
+    }
+    for (auto& [light, dimmer] : found.lights) light->dimmer = on ? dimmer : 0.0F;
+    if (first && !found.lights.empty()) spdlog::info("vehicles: {} has {} spotlight lights", config->editorId, found.lights.size());
+}
+
+int ShowLenses(RE::TESObjectREFR& vehicle, bool on)
+{
+    ShowSpotlights(vehicle, on);
+    return Glow(vehicle, kLensNode, LensEmit(on));
+}
+
+// A loaded vehicle's lenses as its lights are (its 3D is built dark).
+void EnsureLamps(RE::TESObjectREFR& vehicle, const Config& config)
+{
+    if (!config.fx.lamps.at.empty() || config.airship) ShowLenses(vehicle, Lit(vehicle));
+}
+
+int PutOut(RE::TESObjectREFR& vehicle)
+{
+    const std::scoped_lock guard(lightsLock);
+    if (const auto found = lit.find(vehicle.GetFormID()); found != lit.end()) {
+        RemoveLight(found->second);
+        lit.erase(found);
+    }
+    return ShowLenses(vehicle, false);
+}
+
+// A spot light shines along its node's +X (NiSpotLight::UpdateWorldData; the shadow camera,
+// BSShadowFrustumLight::UpdateCamerasI, copies the light's world rotation and looks down +X). A placed LIGH hangs its
+// light under its root unturned (TESObjectLIGH::GenDynamic), so the root is BeamBasis: +X forward and dipped toward
+// the road. Its angle says the same, level, on level ground, for the 3D the engine builds from it after a load.
+void UpdateHeadlight(Drive& d, RE::TESObjectREFR& ref, const Basis& chassis, Vec3 origin)
+{
+    const std::scoped_lock guard(lightsLock);
+    const auto found = lit.find(ref.GetFormID());
+    if (found == lit.end() || !d.assets->headlight) return;
+    const Vec3 lamps = LampsCentre(d.config->fx.lamps);
+    const Vec3 at = origin + chassis.Apply(lamps);
+    const float heading = Heading(chassis.c1) - kPi / 2.0F;
+    auto* light = found->second ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(found->second) : nullptr;
+    if (!light) {
+        if (auto placed = Place(d.assets->headlight, ref, at, {0, 0, heading}).get()) found->second = placed->GetFormID();
+        return;
+    }
+    // Placed in the cell it was switched on in, it follows the vehicle into each cell it reaches, or it unloads with the
+    // cell it left.
+    const bool recell = ExteriorCell(ToVec(light->data.location)) != ExteriorCell(at);
+    light->SetLocationOnReference(ToNi(at));
+    light->SetAngleOnReference({0, 0, heading});
+    if (const auto* cell = light->GetParentCell(); recell && cell && cell->IsExterior()) UpdateParentCell(light);
+    if (auto* node = light->Get3D()) {
+        const auto* ligh = d.assets->headlight->As<RE::TESObjectLIGH>();
+        node->local.translate = ToNi(at);
+        // A boat's lamp is that high over the water, not over its keel; a hover car's, over the ground under it.
+        const float height = lamps.z - (d.config->boat ? d.config->boat->draft : 0.0F) + (d.config->hover ? d.config->hover->height : 0.0F);
+        node->local.rotate = ToNi(BeamBasis(chassis, BeamDip(height, ligh ? static_cast<float>(ligh->data.radius) : 0.0F)));
+        UpdateNode(node);
+    }
+}
+
+void SetHeadlights(Drive& d, bool on, RE::NiAVObject* root)
+{
+    const std::scoped_lock guard(lightsLock);
+    auto ref = d.handle.get();
+    if (!ref || on == Lit(*ref)) return;
+    PlayOnce(d, on ? "headlight_on" : "headlight_off", root);
+    if (on) lit.emplace(ref->GetFormID(), 0);
+    const int lenses = on ? ShowLenses(*ref, true) : PutOut(*ref);
+    spdlog::info("vehicles: {} headlights {}, {} lens shapes written", d.config->editorId, on ? "on" : "off", lenses);
+}
+
+// Every frame: a lit vehicle that is wrecked or gone goes dark; the others keep their lenses lit (a 3D loaded or rebuilt
+// since is dark).
+void KeepLights()
+{
+    const std::scoped_lock guard(lightsLock);
+    // An unloaded airship's 3D is held by its entry alone: an unlit ship is never shown again to drop it.
+    std::erase_if(spotlights, [](const auto& entry) { return entry.second.root && entry.second.root->refCount == 1; });
+    for (auto it = lit.begin(); it != lit.end();) {
+        auto* vehicle = RE::TESForm::GetFormByID<RE::TESObjectREFR>(it->first);
+        // An unloaded temporary vehicle may be gone from the form table for now (ScanTrailers' rule), its light with it.
+        if (!vehicle || (!vehicle->IsDeleted() && !Destroyed(*vehicle))) {
+            if (vehicle) ShowLenses(*vehicle, true);
+            ++it;
+            continue;
+        }
+        RemoveLight(it->second);
+        ShowLenses(*vehicle, false);
+        it = lit.erase(it);
+    }
+}
+
+void SaveLights(const F4SE::SerializationInterface* serial)
+{
+    const std::scoped_lock guard(lightsLock);
+    if (!serial->OpenRecord(kLightsRecord, 1)) return;
+    for (const auto& [vehicle, light] : lit) {
+        serial->WriteRecordData(vehicle);
+        serial->WriteRecordData(light);
+    }
+}
+
+bool LoadLights(const F4SE::SerializationInterface* serial, std::uint32_t type, std::uint32_t version, std::uint32_t length)
+{
+    const std::scoped_lock guard(lightsLock);
+    if (type != kLightsRecord) return false;
+    if (version != 1) return true;
+    std::uint32_t vehicle = 0, light = 0;
+    for (std::uint32_t read = 0; read + 8 <= length; read += 8) {
+        if (serial->ReadRecordData(vehicle) != 4 || serial->ReadRecordData(light) != 4) break;
+        // A vehicle from a plugin no longer loaded is dropped; a light that did not resolve is placed again.
+        if (const auto resolved = serial->ResolveFormID(vehicle)) lit[*resolved] = serial->ResolveFormID(light).value_or(0);
+    }
+    return true;
+}
+
+void RevertLights()
+{
+    const std::scoped_lock guard(lightsLock);
+    lit.clear();
+    spotlights.clear();
+}
+
+// --- Trailer --------------------------------------------------------------------------------------------
+//
+// A truck's trailer (Config::trailer) is an activator placed straight behind it, and its linked ref by
+// B21_Veh_TrailerLink. Driven, it is a Havok vehicle of its own with no drive, on a ball joint from its kingpin to the
+// truck's fifth wheel: it swings behind on turns, is pushed back when the truck reverses and brakes with it. The two
+// chassis share the camera's collision group, so they never collide. Parked, both are keyframed.
+//
+// The trailer is placed by ScanTrailers, not on the object-loaded event alone: Set3DVerySimple sends that event only
+// for a reference that tracks load events (TESObjectREFR::TracksLoadEvents: a script or an alias), so a freshly spawned
+// truck (placeatme) never gets it; only a cell attach or a game load does.
+
+// A trailer whose kingpin is farther than this from the hitch when the drive hitches it is hitched straight behind.
+constexpr float kHitchSlack = 60.0F;
+// Trucks this near the player get their trailer checked: the loaded cells (uGridsToLoad 5) reach about 2.5 cells out.
+constexpr float kTrailerScanRadius = 12288.0F;
+constexpr float kTrailerScanSeconds = 1.0F;
+
+// Some catalog vehicle has a trailer (ReadVehicleData): without, nothing is scanned.
+bool trailerTrucks = false;
+float trailerScan = 0;
+// Each truck's trailer seen this session, by the truck's FormID: a deleted truck takes its trailer with it. Trucks whose
+// trailer could not be placed are logged once.
+std::unordered_map<std::uint32_t, RE::ObjectRefHandle> trailers;
+std::unordered_set<std::uint32_t> trailerFailed;
+
+RE::BGSKeyword* TrailerLink()
+{
+    static auto* link = fusionframework::forms::LookupForm<RE::BGSKeyword>(0x000853, "B21_Vehicles.esp");
+    return link;
+}
+
+RE::TESObjectREFR* TrailerOf(RE::TESObjectREFR& truck)
+{
+    auto* trailer = TrailerLink() ? truck.GetLinkedRef(TrailerLink()) : nullptr;
+    return trailer && !trailer->IsDeleted() ? trailer : nullptr;
+}
+
+// The same interior, or the same worldspace.
+bool SamePlace(const RE::TESObjectCELL& a, const RE::TESObjectCELL& b)
+{
+    return a.IsInterior() ? &a == &b : !b.IsInterior() && a.worldSpace == b.worldSpace;
+}
+
+// A truck gets its trailer the first time it is seen (or after the trailer was deleted). One moved apart from it, or
+// left in another worldspace or interior, is replaced by a new one straight behind (the trailer keeps no state, and a
+// new reference in the truck's cell loads at once where a moved unloaded one might not). SetLinkedRef records the link
+// in the save, so the trailer is found again after a load. `why` names the caller in the log; `fate` (FateOf) whether
+// one is placed, kept as it is or removed.
+void EnsureTrailer(RE::TESObjectREFR& truck, const Config& config, const char* why, TrailerFate fate = TrailerFate::kPlace)
+{
+    if (!config.trailer) return;
+    if (!TrailerLink()) {
+        static bool logged = false;
+        if (!std::exchange(logged, true)) spdlog::error("vehicles: B21_Vehicles.esp|000853 (B21_Veh_TrailerLink) is not a loaded KYWD; no truck gets a trailer");
+        return;
+    }
+    const auto& t = *config.trailer;
+    const auto id = truck.GetFormID();
+    auto* cell = truck.GetParentCell();
+    if (!cell) return;
+    const Vec3 origin = ToVec(truck.data.location);
+    const float heading = truck.data.angle.z;
+    if (fate == TrailerFate::kRemove) {
+        if (auto* cart = TrailerOf(truck)) {
+            spdlog::info("vehicles: {} {:08X}: no dog rides or follows; its cart {:08X} goes ({})", config.editorId, id, cart->GetFormID(), why);
+            Remove(cart->GetHandle());
+        }
+        trailers.erase(id);
+        return;
+    }
+    if (auto* trailer = TrailerOf(truck)) {
+        if (trailers.insert_or_assign(id, trailer->GetHandle()).second)
+            spdlog::info("vehicles: {} {:08X} has trailer {:08X} ({}, {})", config.editorId, id, trailer->GetFormID(), why, trailer->Get3D() ? "loaded" : "not loaded");
+        auto* trailerCell = trailer->GetParentCell();
+        if (!trailerCell) return;
+        const bool samePlace = SamePlace(*cell, *trailerCell);
+        const float gap = samePlace ? HitchGap(origin, heading, ToVec(trailer->data.location), trailer->data.angle.z, t) : 0.0F;
+        if ((samePlace && gap <= kTrailerAdrift) || fate == TrailerFate::kKeep) return;
+        if (samePlace) spdlog::info("vehicles: {} {:08X}: trailer {:08X} is {:.0f} from the hitch, replaced ({})", config.editorId, id, trailer->GetFormID(), gap, why);
+        else spdlog::info("vehicles: {} {:08X}: trailer {:08X} is in another cell or worldspace, replaced ({})", config.editorId, id, trailer->GetFormID(), why);
+        Remove(trailer->GetHandle());
+    }
+    if (fate == TrailerFate::kKeep) return;
+    auto* base = fusionframework::forms::LookupForm<RE::TESObjectACTI>(t.form.local, t.form.plugin);
+    RE::NiPointer<RE::TESObjectREFR> placed;
+    const auto parked = ParkedPose(origin, heading, t);
+    if (base) placed = Place(base, truck, parked.origin, ToNi(RefAngles(parked.rotation))).get();
+    if (!placed) {
+        if (trailerFailed.insert(id).second)
+            spdlog::warn("vehicles: {} {:08X}: no trailer placed ({}): {}|{:06X} {}", config.editorId, id, why, t.form.plugin, t.form.local,
+                base ? "could not be placed" : "is not a loaded ACTI");
+        return;
+    }
+    truck.SetLinkedRef(placed.get(), TrailerLink());
+    trailers.insert_or_assign(id, placed->GetHandle());
+    spdlog::info("vehicles: {} {:08X} gets trailer {:08X} ({}){}", config.editorId, id, placed->GetFormID(), why,
+        TrailerOf(truck) == placed.get() ? "" : ", but the link did not take");
+}
+
+bool DogFollows(RE::PlayerCharacter& player);
+
+// Once a second: every loaded truck near the player that nobody drives gets its trailer (EnsureTrailer), a parked
+// bike keeps its dog cart while a dog follows the player, and a deleted truck's trailer is removed.
+void ScanTrailers(RE::PlayerCharacter& player, float delta)
+{
+    if (!trailerTrucks || (trailerScan -= delta) > 0) return;
+    trailerScan = kTrailerScanSeconds;
+    auto* tes = RE::TES::GetSingleton();
+    if (!tes) return;
+    std::vector<RE::ObjectRefHandle> trucks;
+    tes->ForEachReferenceInRange(player.data.location, kTrailerScanRadius, [&](RE::TESObjectREFR* ref) {
+        const auto* config = ref && !ref->IsDisabled() && !ref->IsDeleted() ? ConfigOf(ref) : nullptr;
+        // A placement preview has its Havok detached: no body.
+        auto* collision = config && config->trailer ? Chassis(ref->Get3D()) : nullptr;
+        if (collision && collision->GetBody() && !(drive && drive->handle == ref->GetHandle())) trucks.push_back(ref->GetHandle());
+        return RE::BSContainer::ForEachResult::kContinue;
+    });
+    // Placing references inside the walk would change the cells' lists under it.
+    const bool dog = DogFollows(player);
+    for (const auto& handle : trucks)
+        if (auto truck = handle.get()) EnsureTrailer(*truck, *ConfigOf(truck.get()), "scan", FateOf(*ConfigOf(truck.get())->trailer, false, dog));
+    for (auto it = trailers.begin(); it != trailers.end();) {
+        // An unloaded temporary truck may be gone from the form table for now: only a deleted one counts.
+        auto* truck = RE::TESForm::GetFormByID<RE::TESObjectREFR>(it->first);
+        if (!truck || !truck->IsDeleted()) {
+            ++it;
+            continue;
+        }
+        if (auto trailer = it->second.get()) spdlog::info("vehicles: truck {:08X} was deleted; its trailer {:08X} goes too", it->first, trailer->GetFormID());
+        Remove(it->second);
+        it = trailers.erase(it);
+    }
+}
+
+// The ball joint, each pivot in its own body's frame (Havok units): the fifth wheel on the truck, the kingpin on the
+// trailer.
+void Join(Drive& d, const Built& truck)
+{
+    using Construct = void* (*)(void*);
+    using Create = std::uint32_t* (*)(RE::hknpBSWorld*, std::uint32_t*, const ConstraintCinfo*);
+    static REL::Relocation<Construct> construct{ids::BallAndSocketConstruct};
+    static REL::Relocation<Create> create{ids::WorldCreateConstraint};
+    const auto& t = *d.config->trailer;
+    d.joint = std::make_unique<BallJoint>();
+    auto* data = d.joint->data.data();
+    construct(data);
+    // memSizeAndRefCount: a zero size half keeps Havok from counting references to it or freeing it (HavokVehicle.h's way).
+    const std::uint32_t unowned = 1;
+    std::memcpy(data + 8, &unowned, sizeof(unowned));
+    const auto pivot = [&](std::size_t at, Vec3 p) {
+        const std::array<float, 4> v{p.x * kGameToHavok, p.y * kGameToHavok, p.z * kGameToHavok, 0.0F};
+        std::memcpy(data + at, v.data(), sizeof(v));
+    };
+    pivot(48, t.hitch);
+    pivot(64, t.kingpin);
+    const ConstraintCinfo cinfo{data, truck.body, d.trailer->body};
+    truck.np->m_worldLock.lock_write();
+    create(truck.np, &d.jointId, &cinfo);
+    truck.np->m_worldLock.unlock_write();
+    if (d.jointId == 0x7FFF'FFFF) spdlog::error("vehicles: the trailer's ball joint was not created; it rolls free of the truck");
+}
+
+// The joint comes off before either body goes; then the trailer is parked where it is.
+void Unhitch(Drive& d)
+{
+    if (!d.trailer) return;
+    auto& b = *d.trailer;
+    if (d.jointId != 0x7FFF'FFFF) {
+        using Destroy = void (*)(RE::hknpBSWorld*, const std::uint32_t*, std::int32_t);
+        static REL::Relocation<Destroy> destroy{ids::WorldDestroyConstraints};
+        b.np->m_worldLock.lock_write();
+        destroy(b.np, &d.jointId, 1);
+        b.np->m_worldLock.unlock_write();
+        d.jointId = 0x7FFF'FFFF;
+    }
+    d.joint.reset();
+    UnbuildVehicle(b);
+    if (auto trailer = d.trailerHandle.get(); trailer && trailer->Get3D() && d.savedTrailerGroup != 0xFFFF'FFFF)
+        RE::bhkWorld::SetCollisionGroup(trailer->Get3D(), d.savedTrailerGroup, true, true);
+    d.savedTrailerGroup = 0xFFFF'FFFF;
+    d.trailer.reset();
+    spdlog::info("vehicles: trailer unhitched");
+}
+
+// Builds the trailer's vehicle and hitches it, turned as it was parked (straight behind if it is not at the hitch).
+void Hitch(Drive& d, const Built& truck, RE::TESObjectREFR& trailer, const Basis& chassis, Vec3 origin)
+{
+    const auto& t = *d.config->trailer;
+    auto* root = trailer.Get3D();
+    auto* cell = trailer.GetParentCell();
+    if (!root || !cell || cell->GetbhkWorld() != truck.world.get()) {
+        if (!std::exchange(d.trailerWaitLogged, true))
+            spdlog::info("vehicles: trailer {:08X} is not loaded in the truck's world yet ({}); hitched once it is", trailer.GetFormID(),
+                !root ? "no 3D" : !cell ? "no cell" : "another physics world");
+        return;
+    }
+    const Pose parked{FromNi(root->world.rotate), ToVec(root->world.translate)};
+    const float gap = (parked.origin + parked.rotation.Apply(t.kingpin) - (origin + chassis.Apply(t.hitch))).Length();
+    const float articulation = gap <= kHitchSlack ? Articulation(chassis, parked.rotation) : 0.0F;
+    if (auto* collision = Chassis(root); collision && collision->GetBody()) {
+        d.savedTrailerGroup = collision->GetBody()->m_collisionFilterInfo >> 16;
+        RE::bhkWorld::SetCollisionGroup(root, kCameraGroup, true, true);
+    }
+    auto built = BuildVehicle(t.vehicle, trailer, d.trailerUnbuildable);
+    if (!built) {
+        if (d.savedTrailerGroup != 0xFFFF'FFFF) RE::bhkWorld::SetCollisionGroup(root, std::exchange(d.savedTrailerGroup, 0xFFFF'FFFF), true, true);
+        return;
+    }
+    // Its 3D, the body, can stand off what its reference records (the last drive's frame, a slope): positions follow it.
+    built->refOrigin = parked.origin;
+    const auto pose = HitchedPose({chassis, origin}, t, articulation);
+    SetBodyPose(*built, pose.rotation, pose.origin);
+    d.trailer = std::move(built);
+    d.trailerGrid = ExteriorCell(ToVec(trailer.data.location));
+    Join(d, truck);
+    spdlog::info("vehicles: trailer {:08X} hitched (joint {:X}) at {:.0f} degrees, kingpin {:.0f} from the hitch", trailer.GetFormID(), d.jointId,
+        articulation / kDegToRad, gap);
+}
+
+// The driven vehicle's tail lamps. Set every frame while lit: a 3D loaded since is built dark.
+void ShowBrakeLamps(Drive& d, RE::TESObjectREFR& vehicle, bool on)
+{
+    const bool was = std::exchange(d.brakeLit, on);
+    if (!on && !was) return;
+    const int lenses = Glow(vehicle, kBrakeLensNode, BrakeEmit(on));
+    if (on != was) spdlog::info("vehicles: {} brake lamps {}, {} lens shapes written", d.config->editorId, on ? "on" : "off", lenses);
+}
+
+// Each driven frame of a truck with a trailer: hitched once the trailer is loaded beside it, then braked with it (it
+// takes the truck's pedal and handbrake, and has no drive), its reference kept where it is.
+void Tow(Drive& d, const Built& truck, RE::TESObjectREFR& truckRef, const Basis& chassis, Vec3 origin)
+{
+    if (!d.config->trailer) return;
+    // A dog that follows got on with the player (BoardPassengers): a cart nobody rides in goes.
+    if (!std::exchange(d.trailerChecked, true))
+        EnsureTrailer(truckRef, *d.config, "drive", FateOf(*d.config->trailer, std::ranges::contains(d.passengers, true, &Drive::Passenger::cart), false));
+    auto* trailer = TrailerOf(truckRef);
+    if (d.trailer && (!trailer || trailer->GetHandle() != d.trailerHandle || trailer->Get3D() != d.trailer->collision->sceneObject)) Unhitch(d);
+    if (!trailer) return;
+    if (!d.trailer && !d.trailerUnbuildable) {
+        d.trailerHandle = trailer->GetHandle();
+        Hitch(d, truck, *trailer, chassis, origin);
+    }
+    if (!d.trailer) return;
+    auto& b = *d.trailer;
+    const auto& t = *d.config->trailer;
+    b.objects->status.positionX = 0;
+    b.objects->status.positionY = truck.objects->status.positionY;
+    b.objects->status.handbrakeButtonPressed = truck.objects->status.handbrakeButtonPressed;
+    const auto& body = BodyOf(b);
+    const auto frame = FrameOf(body);
+    // It crosses cells as the truck does, and is left behind by its body as the truck is: a cart seen standing where the
+    // bike crossed, its body still on the joint.
+    if (auto* root = trailer->Get3D()) RejoinBody(b, t.vehicle, *root, frame.rotation, b.refOrigin + (frame.translation - b.bodyOrigin) * kHavokToGame);
+    b.objects->wheelCollide.wheelCollisionFilterInfo = WheelFilter(body.m_collisionFilterInfo);
+    b.objects->aerodynamics.extraGravityws = havok::V(ExtraGravity(t.vehicle.physics.extraGravity, frame.rotation, OnWheels(b)));
+    b.np->ActivateBody(BodyId(b.body));
+    // Recorded hitched to the truck as its reference records it (level, below), so a load puts it back on the fifth wheel.
+    const auto parked = ParkedPose(origin, Heading(chassis.c1), t, Articulation(chassis, frame.rotation));
+    trailer->SetLocationOnReference(ToNi(parked.origin));
+    trailer->SetAngleOnReference(ToNi(RefAngles(parked.rotation)));
+    if (auto* cell = trailer->GetParentCell(); cell && cell->IsExterior()) {
+        if (const auto grid = ExteriorCell(parked.origin); grid != d.trailerGrid) {
+            d.trailerGrid = grid;
+            UpdateParentCell(trailer);
+        }
+    }
+    UpdateWheels(b, frame.rotation, t.vehicle);
+}
+
+// Applies a converted boost effect at `node`: an art object stays until finished, an explosion or other bound
+// object is placed once, an effect shader plays on the rover.
+void Effect(Drive& d, RE::TESObjectREFR& ref, RE::TESForm* form, RE::NiAVObject* node, float seconds)
+{
+    if (!form || !node) return;
+    if (auto* art = form->As<RE::BGSArtObject>()) {
+        // Only open-ended effects are remembered (to finish them); timed ones end and free themselves.
+        if (auto* effect = ref.ApplyArtObject(art, seconds, nullptr, false, false, node); effect && seconds < 0) d.boostEffects.push_back(effect);
+    } else if (auto* shader = form->As<RE::TESEffectShader>())
+        ref.ApplyEffectShader(shader, seconds < 0 ? 1.0F : seconds);
+    else if (auto* base = form->As<RE::TESBoundObject>()) {
+        const auto placed = Place(base, ref, ToVec(node->world.translate), {});
+        if (!form->As<RE::BGSExplosion>()) d.dust.emplace_back(placed, 1.5F);
+    }
+}
+
+void ThrusterEffects(Drive& d, RE::TESObjectREFR& ref, bool vertical, float seconds)
+{
+    auto* root = ref.Get3D();
+    if (!root) return;
+    for (const auto& name : d.config->fx.thrusters) {
+        if ((name.find("Vertical") != std::string::npos) != vertical) continue;
+        Effect(d, ref, vertical ? d.assets->verticalBoost : d.assets->boost, root->GetObjectByName(RE::BSFixedString(name)), seconds);
+    }
+    if (vertical)
+        for (const auto& name : d.config->fx.verticalThrusters) Effect(d, ref, d.assets->verticalBoost, root->GetObjectByName(RE::BSFixedString(name)), seconds);
+}
+
+// Finishes the open-ended boost effects still alive (matched against the live list, never dereferenced blind).
+void EndBoostEffects(Drive& d)
+{
+    auto* lists = RE::ProcessLists::GetSingleton();
+    if (lists && !d.boostEffects.empty()) {
+        lists->ForEachModelEffect([&](RE::ModelReferenceEffect* effect) {
+            if (std::ranges::find(d.boostEffects, effect) != d.boostEffects.end()) effect->finished = true;
+            return RE::BSContainer::ForEachResult::kContinue;
+        });
+    }
+    d.boostEffects.clear();
+}
+
+std::string_view MaterialAt(Vec3 at)
+{
+    using Fn = std::uint32_t (*)(RE::TES*, const RE::NiPoint3&);
+    static REL::Relocation<Fn> material{ids::TESGetMaterialType};
+    auto* tes = RE::TES::GetSingleton();
+    const auto found = tes ? materialNames.find(material(tes, ToNi(at))) : materialNames.end();
+    return found == materialNames.end() ? std::string_view{} : found->second;
+}
+
+// Wheel dust by surface: each grounded wheel kicks up its surface's VMRT dust form every 0.3 s above 15 km/h.
+void WheelDust(Drive& d, RE::TESObjectREFR& ref, const Built& b, float speedKmh, float delta)
+{
+    for (auto& [handle, left] : d.dust) left -= delta;
+    std::erase_if(d.dust, [](auto& entry) {
+        if (entry.second > 0) return false;
+        Remove(entry.first);
+        return true;
+    });
+    if (d.assets->dust.empty() || speedKmh < 15.0F) return;
+    constexpr std::size_t kMaxDust = 12;
+    for (std::size_t i = 0; i < b.wheels.size() && d.dust.size() < kMaxDust; ++i) {
+        const auto& info = b.objects->wheelsInfo[i];
+        if (info.currentSuspensionLength >= b.objects->suspensionParams[i].length - 1e-3F) continue;
+        if ((d.dustTimer[i] -= delta) > 0) continue;
+        d.dustTimer[i] = 0.3F;
+        const auto at = ToVec(b.wheels[i].node->world.translate);
+        const auto material = MaterialAt(at);
+        for (const auto& [pattern, form] : d.assets->dust) {
+            if (!GlobMatch(pattern, material)) continue;
+            Effect(d, ref, form, b.wheels[i].node.get(), 1.0F);
+            break;
+        }
+    }
+}
+
+Vec3 GamePoint(const Built& b, const havok::Vector4& p) { return b.refOrigin + (Vec3{p.x, p.y, p.z} - b.bodyOrigin) * kHavokToGame; }
+
+// A lane's ground under its grounded wheels this frame: the mean of their mark points (under each wheel's centre on its
+// contact's plane, so a linear cast's edge contact and a ray's give the same line) and the hardest skid among them.
+marks::Contact LaneContact(const Built& b, const skid::Lane& lane)
+{
+    marks::Contact out;
+    Vec3 at, normal;
+    float down = 0;
+    for (const auto i : lane.wheels) {
+        const auto& w = b.objects->wheelsInfo[i];
+        if (w.contactBodyId == havok::kInvalidBodyId || w.currentSuspensionLength >= b.objects->suspensionParams[i].length - 1e-3F) continue;
+        const auto& dir = w.suspensionDirectionWs;
+        const Vec3 suspension{dir.x, dir.y, dir.z};
+        const Vec3 centre = GamePoint(b, w.hardPointWs) + suspension * (w.currentSuspensionLength * kHavokToGame);
+        const Vec3 n{w.contactNormal.x, w.contactNormal.y, w.contactNormal.z};
+        at = at + skid::GroundUnder(centre, suspension, GamePoint(b, w.contactPosition), n, skid::kLift);
+        normal = normal + n;
+        down += 1.0F;
+        out.intensity = std::max(out.intensity, skid::Intensity(w.skidEnergyDensity, w.forwardSlipVelocity, w.sideSlipVelocity));
+    }
+    out.down = down > 0;
+    if (out.down) {
+        out.at = at * (1.0F / down);
+        out.normal = skid::Normalized(normal, kUp);
+    }
+    return out;
+}
+
+std::vector<marks::Contact> LaneContacts(const Built& b)
+{
+    std::vector<marks::Contact> contacts;
+    for (const auto& lane : b.lanes) contacts.push_back(LaneContact(b, lane));
+    return contacts;
+}
+
+// Skids (SkidRules.h): each lane's tyre marks, a squeal while a wheel skids on hard ground (louder and higher the harder)
+// and dirt thrown from a wheel skidding on soft ground; a hitched trailer's lanes mark too.
+void Skid(Drive& d, RE::TESObjectREFR& ref, const Built& b, float delta)
+{
+    if (d.config->boat || d.config->hover) return;
+    auto contacts = LaneContacts(b);
+    d.laneSkids.resize(contacts.size());
+    float squeal = 0;
+    for (std::size_t i = 0; i < contacts.size(); ++i) {
+        auto& contact = contacts[i];
+        auto& lane = d.laneSkids[i];
+        lane.lookup -= delta;
+        lane.dirt -= delta;
+        if (!contact.down || contact.intensity <= 0.0F) continue;
+        if (lane.lookup <= 0.0F) {
+            lane.material = MaterialAt(contact.at);
+            lane.lookup = skid::kDirtSeconds;
+        }
+        contact.surface = d.waterZ && *d.waterZ > contact.at.z ? skid::Surface::kWater : skid::SurfaceOf(lane.material);
+        if (contact.intensity < skid::kAudible) continue;
+        if (contact.surface == skid::Surface::kHard) squeal = std::max(squeal, contact.intensity);
+        if (contact.surface != skid::Surface::kSoft || lane.dirt > 0.0F) continue;
+        lane.dirt = skid::kDirtSeconds;
+        auto* dirt = d.assets->skidDirt;
+        for (const auto& [pattern, form] : d.assets->dust)
+            if (GlobMatch(pattern, lane.material)) {
+                dirt = form;
+                break;
+            }
+        Effect(d, ref, dirt, b.wheels[b.lanes[i].wheels.front()].node.get(), 1.0F);
+    }
+    if (marks::Enabled() && skid::Marks(*d.config)) marks::Lay(ref.GetFormID(), ref.GetParentCell(), b.lanes, contacts);
+    const bool squealing = squeal >= skid::kAudible;
+    Loop(d, "skid", squealing, ref.Get3D(), skid::SquealPitch(squeal));
+    if (const auto loop = d.loops.find("skid"); squealing && loop != d.loops.end()) loop->second.SetStaticAttenuation(skid::SquealAttenuation(squeal));
+    if (!d.trailer || !d.config->trailer || !marks::Enabled() || !skid::Marks(d.config->trailer->vehicle)) return;
+    auto trailer = d.trailerHandle.get();
+    if (!trailer) return;
+    auto towed = LaneContacts(*d.trailer);
+    for (auto& contact : towed)
+        if (contact.down && contact.intensity > 0.0F)
+            contact.surface = d.waterZ && *d.waterZ > contact.at.z ? skid::Surface::kWater : skid::SurfaceOf(MaterialAt(contact.at));
+    marks::Lay(trailer->GetFormID(), trailer->GetParentCell(), d.trailer->lanes, towed);
+}
+
+void StopStart(Drive& d)
+{
+    if (d.starting) d.starting->first.Stop();
+    d.starting.reset();
+    d.started = false;
+}
+
+void UpdateAudio(Drive& d, RE::TESObjectREFR& ref, const Built& b, float speedKmh, float alongKmh, float delta)
+{
+    auto* root = ref.Get3D();
+    const auto& instance = b.objects->instance;
+    // Coming alive (getting in, or a fresh core), an engine with an engine_start sound plays it before its loops.
+    const auto start = d.config->sounds.find("engine_start");
+    const bool hasStart = start != d.config->sounds.end();
+    const float loopsAfter = hasStart ? LoopsAfter(start->second.loopsAfter) : 0.0F;
+    const bool spinsUp = hasStart && !start->second.loopsAfter;
+    if (!d.powered) StopStart(d);
+    else if (const auto* sound = SoundOf(d, "engine_start"); !sound) d.started = true;
+    else {
+        // The handle stays (StopStart stops a start whose loops came in under it), and its seconds count on for
+        // LoopsFadeIn.
+        if (!d.starting) d.starting.emplace(StartSound(sound->start, root), 0.0F);
+        else d.starting->second += delta;
+        if (!d.started) d.started = !EngineStarting(d.starting->second, loopsAfter);
+    }
+    const auto& physics = d.config->physics;
+    d.revs += std::clamp(instance.rpm - d.revs, -kRevsPerSecond * delta, kRevsPerSecond * delta);
+    const auto motor = d.config->sounds.find("motor");
+    const bool crossing = d.config->sounds.contains("idle") && motor != d.config->sounds.end();
+    if (crossing) {
+        // By the motor's rtpc: a ground engine's rpm and pedal (Havok's positionY: negative ahead; braking is none), an
+        // aircraft's throttle (its pedal only brakes).
+        const bool byRpm = motor->second.rtpc == "rpm";
+        const float y = b.objects->status.positionY;
+        const float pedal = !byRpm ? 0.0F : instance.isReversing ? std::max(0.0F, y) : std::max(0.0F, -y);
+        const float target = EngineCross(EngineShare(d.revs, speedKmh, physics, byRpm ? "rpm" : motor->second.rtpc, d.throttle), pedal);
+        d.cross += std::clamp(target - d.cross, -kCrossPerSecond * delta, kCrossPerSecond * delta);
+    }
+    const float fadeIn = hasStart && d.starting ? LoopsFadeIn(d.starting->second - loopsAfter) : 1.0F;
+    const float spin = !spinsUp ? 1.0F
+                       : d.config->rotor ? EngineSpinPitch(d.throttle)
+                                         : EngineSpinPitch(d.starting ? d.starting->second / kStartSpinSeconds : 1.0F);
+    // The motor, a recorded engine's idle, a propeller's flight note, an aircraft's jet roar and a tank's tracks: pitched
+    // by what their `rtpc` names (over their `pitch`). An idle and a motor cross (CrossGains); a loop with `throttle_db`
+    // is as loud as it says; either comes in under the start's tail. Any other keeps its SNDR's static attenuation.
+    for (const char* name : {"motor", "idle", "flight", "jet", "tracks", "tracks_slow"}) {
+        const auto sound = d.config->sounds.find(name);
+        if (sound == d.config->sounds.end()) continue;
+        Loop(d, name, d.started, root, EnginePitch(d.revs, speedKmh, physics, sound->second.rtpc, d.throttle, sound->second.pitch.value_or(kEnginePitch)) * spin);
+        const auto loop = d.loops.find(name);
+        const std::string_view which = name;
+        const bool crossed = crossing && (which == "idle" || which == "motor");
+        if (loop == d.loops.end() || (!crossed && !sound->second.throttleDb)) continue;
+        const int db = GainAttenuation(fadeIn * (crossed ? CrossGains(d.cross)[which == "motor"] : 1.0F)) +
+                       (sound->second.throttleDb ? ThrottleAttenuation(*sound->second.throttleDb,
+                                                       EngineShare(d.revs, speedKmh, physics, sound->second.rtpc, d.throttle))
+                                                 : 0);
+        loop->second.SetStaticAttenuation(static_cast<std::uint16_t>(std::min(db, 0xFFFF)));
+    }
+    if (const auto& boat = d.config->boat) {
+        // By the boat's own top speed, not EngineShare's physics one; silent once the hull leaves the water.
+        const float share = WaterShare(speedKmh, *boat);
+        const bool rowed = d.config->rider.oars || d.config->rider.paddle;
+        const float rowedGain = rowed ? RowedWaterGain(d.rowing.effort) : 1.0F;
+        for (const char* name : {"water_idle", "water"}) {
+            const auto sound = d.config->sounds.find(name);
+            if (sound == d.config->sounds.end()) continue;
+            Loop(d, name, d.wet && rowedGain > 0.0F, root, sound->second.pitch ? (*sound->second.pitch)[0] + ((*sound->second.pitch)[1] - (*sound->second.pitch)[0]) * share : 1.0F);
+            const auto loop = d.loops.find(name);
+            if (loop == d.loops.end() || (!rowed && !sound->second.throttleDb)) continue;
+            const int db = GainAttenuation(rowedGain) + (sound->second.throttleDb ? ThrottleAttenuation(*sound->second.throttleDb, share) : 0);
+            loop->second.SetStaticAttenuation(static_cast<std::uint16_t>(std::min(db, 0xFFFF)));
+        }
+        if (d.wet && (d.creakWait -= delta) <= 0.0F) {
+            static std::minstd_rand random{std::random_device{}()};
+            PlayOnce(d, "creak", root);
+            d.creakWait = std::uniform_real_distribution<float>(6.0F, 15.0F)(random);
+        }
+    }
+    for (std::size_t i = 0; i < kTireSounds.size() && i < b.wheels.size(); ++i) {
+        const bool grounded = b.objects->wheelsInfo[i].currentSuspensionLength < b.objects->suspensionParams[i].length - 1e-3F;
+        Loop(d, kTireSounds[i], grounded && speedKmh > 3.0F, b.wheels[i].node.get());
+    }
+    // A vehicle without a vertical boost sound (the REV-8) plays its boost loop for both.
+    const bool ownVertical = d.config->sounds.contains("vertical_boost");
+    Loop(d, "boost", d.boosting || (d.verticalBoosting && !ownVertical), root);
+    if (ownVertical) Loop(d, "vertical_boost", d.verticalBoosting, root);
+    Loop(d, "reverse", d.powered && BackingUp(instance.isReversing, b.objects->status.positionY, alongKmh), root);
+    if (b.liftArms) Loop(d, "lift", d.lift.Moving(), b.liftArms.get());
+}
+
+// A honk is heard by the AI as a shot is: the player's detection event at the vehicle, worth the game setting of the
+// [Vehicles] sHornAlert level (AIProcess::SetActorsDetectionEvent, the path of ObjectReference.CreateDetectionEvent
+// and of every impact and explosion).
+void HornAlert(RE::TESObjectREFR& vehicle)
+{
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    auto* settings = RE::GameSettingCollection::GetSingleton();
+    const char* name = HornAlertSetting(hornAlert);
+    const auto* level = name && settings ? settings->GetSetting(name) : nullptr;
+    if (!player || !player->currentProcess || !level) return;
+    using Fn = void (*)(RE::AIProcess*, RE::Actor*, const RE::NiPoint3&, std::int32_t, RE::TESObjectREFR*);
+    static REL::Relocation<Fn> setEvent{RE::ID::AIProcess::SetActorsDetectionEvent};
+    setEvent(player->currentProcess, player, vehicle.data.location, level->GetInt(), &vehicle);
+}
+
+// Havok shifted in the last step: the nose dips while its clutch delay holds the torque back, and a vehicle with a
+// `gear_change` sound plays it pulling up through the gears (GearSound: not over kerbs, which drop a gear or two and
+// climb back).
+void Shift(Drive& d, Built& b, const Basis& chassis, float positionY, float speedKmh, float delta, RE::NiAVObject* root)
+{
+    const auto gear = b.objects->instance.currentGear;
+    const auto from = std::exchange(b.gear, gear);
+    if (d.gearSound.Heard(from, gear, positionY, speedKmh, delta)) PlayOnce(d, "gear_change", root);
+    if (!ShiftFelt(from, gear, speedKmh)) return;
+    const auto& motion = *MotionOf(b.np, BodyOf(b));
+    const auto& q = motion.orientation;
+    // setBodyAngularVelocity takes world axes; hknpMotion keeps its own.
+    const Vec3 spin = QuatRotate({q.x, q.y, q.z}, q.w, {motion.angularVelocity.x, motion.angularVelocity.y, motion.angularVelocity.z}) -
+                      chassis.c0 * kShiftPitch;
+    b.np->SetBodyAngularVelocity(BodyId(b.body), RE::hkVector4f{spin.x, spin.y, spin.z, 0});
+}
+
+void StopEffects(Drive& d)
+{
+    StopStart(d);
+    StopLoops(d);
+    if (auto ref = d.handle.get(); ref && d.config->airship) FlightSounds(d.flight, *d.config, *ref, ref->Get3D(), 0.0F, false);
+    StopFireLoop(d);
+    for (auto& gunner : d.gunners) StopFireLoop(gunner);
+    RemoveFlashes(d, std::numeric_limits<float>::infinity());
+    for (auto& [_, recoil] : d.recoils) recoil.sinceShot = kRecoilKick + kRecoilReturn;
+    if (auto ref = d.handle.get()) PoseRecoils(d, *ref, 0.0F);
+    EndBoostEffects(d);
+    d.boostShown = false;
+    for (auto& [handle, left] : d.dust) Remove(handle);
+    d.dust.clear();
+}
+
+// --- Passengers -----------------------------------------------------------------------------------------
+
+void SetRestrained(RE::Actor& actor, bool on)
+{
+    using Fn = void (*)(RE::Actor*, bool);
+    static REL::Relocation<Fn> restrain{ids::ActorSetRestrained};
+    restrain(&actor, on);
+}
+
+// Restrained is a life state, as knocked down is: one who is down is held once they are up.
+void RestrainRider(RE::Actor& actor)
+{
+    if (RE::ACTOR_LIFE_STATE(actor.lifeState) == RE::ACTOR_LIFE_STATE::kAlive) SetRestrained(actor, true);
+}
+
+RE::NiPointer<RE::Actor> ActorOf(const RE::ObjectRefHandle& handle)
+{
+    const auto ref = handle.get();
+    return RE::NiPointer<RE::Actor>(ref ? ref->As<RE::Actor>() : nullptr);
+}
+
+// The first passenger says the converted bark for `event` (Starfield's VehiclePassenger* topic subtypes) when its
+// cooldowns allow.
+void Bark(Drive& d, const std::string& event)
+{
+    const auto topic = d.assets->barks.find(event);
+    const auto passenger = d.passengers.empty() ? nullptr : ActorOf(d.passengers.front().actor);
+    if (topic == d.assets->barks.end() || !passenger || passenger->IsDead(false) || !d.barks.Take(event, d.clock)) return;
+    using Fn = void (*)(RE::TESObjectREFR*, RE::TESTopic*, RE::TESTopicInfo*, RE::Actor*, RE::TESObjectREFR*, bool);
+    static REL::Relocation<Fn> say{ids::SayTopic};
+    say(passenger.get(), topic->second, nullptr, nullptr, RE::PlayerCharacter::GetSingleton(), false);
+}
+
+bool Rides(const Drive& d, const RE::ObjectRefHandle& handle)
+{
+    const auto is = [&](const auto& rider) { return rider.actor == handle; };
+    return std::ranges::any_of(d.passengers, is) || std::ranges::any_of(d.gunners, is);
+}
+
+// The passengers and the gunners.
+std::vector<RE::NiPointer<RE::Actor>> CompanionsAboard(const Drive& d)
+{
+    std::vector<RE::NiPointer<RE::Actor>> out;
+    const auto add = [&](const auto& rider) {
+        if (auto actor = ActorOf(rider.actor)) out.push_back(std::move(actor));
+    };
+    std::ranges::for_each(d.passengers, add);
+    std::ranges::for_each(d.gunners, add);
+    return out;
+}
+
+// Told to wait: FollowersScript's command, or B21_Teams' own for its light slots.
+bool Waits(RE::Actor& actor)
+{
+    static auto* state = fusionframework::forms::LookupForm<RE::ActorValueInfo>(0x000344, "Fallout4.esm");
+    static auto* wait = fusionframework::forms::LookupForm<RE::TESGlobal>(0x02A107, "Fallout4.esm");
+    static auto* teamWaiting = fusionframework::forms::LookupForm<RE::ActorValueInfo>(0x000803, "B21_Teams.esp");
+    return (state && wait && actor.GetActorValue(*state) == wait->value) || (teamWaiting && actor.GetActorValue(*teamWaiting) == 1.0F);
+}
+
+const B21Teams_Api* Teams()
+{
+    static const auto* teams = fusionframework::api::Find<B21Teams_Api>(kB21TeamsApi);
+    return teams;
+}
+
+// The current companions (CurrentCompanionFaction) near the player who are not aboard yet or told to wait, then the rest of B21_Teams'
+// team when it is installed.
+std::vector<RE::Actor*> FindCompanions(const Drive& d, RE::PlayerCharacter& player)
+{
+    static auto* faction = fusionframework::forms::LookupForm<RE::TESFaction>(0x023C01, "Fallout4.esm");
+    auto* lists = RE::ProcessLists::GetSingleton();
+    const auto* teams = Teams();
+    std::vector<RE::Actor*> companions, members;
+    if (!faction || !lists) return {};
+    constexpr float kRange = 3000.0F;
+    for (const auto& handle : lists->highActorHandles) {
+        const auto actor = handle.get();
+        if (!actor || actor.get() == &player || actor->IsDead(true) || !actor->Get3D() || Rides(d, actor->GetHandle()) || Waits(*actor)) continue;
+        if ((ToVec(actor->data.location) - ToVec(player.data.location)).Length() > kRange) continue;
+        if (actor->IsInFaction(faction)) companions.push_back(actor.get());
+        else if (FUSIONFRAMEWORK_API_HAS(teams, isMember) && teams->isMember(actor->GetFormID())) members.push_back(actor.get());
+    }
+    companions.insert(companions.end(), members.begin(), members.end());
+    return companions;
+}
+
+bool IsDog(const RE::Actor& actor)
+{
+    static auto* dog = fusionframework::forms::LookupForm<RE::BGSKeyword>(0x021AD0, "Fallout4.esm");
+    return actor.race && actor.race->HasKeyword(dog);
+}
+
+// A dog companion is near the player and not told to wait: a parked bike keeps its dog cart.
+bool DogFollows(RE::PlayerCharacter& player)
+{
+    static const Drive nobody;
+    return std::ranges::any_of(FindCompanions(nobody, player), [](const RE::Actor* actor) { return IsDog(*actor); });
+}
+
+// The dog cart behind the driven bike: its 3D as this frame draws it, else (not placed or loaded yet) where it hitches.
+Pose CartPose(const Drive& d, RE::TESObjectREFR* bike, const Basis& chassis, Vec3 origin)
+{
+    auto* cart = bike ? TrailerOf(*bike) : nullptr;
+    if (auto* root = cart ? cart->Get3D() : nullptr) return {FromNi(root->world.rotate), ToVec(root->world.translate)};
+    return HitchedPose({chassis, origin}, *d.config->trailer, 0.0F);
+}
+
+void StopIdle(RE::Actor& actor)
+{
+    using Fn = void (*)(RE::AIProcess*, RE::Actor*, bool, bool);
+    static REL::Relocation<Fn> stop{ids::StopCurrentIdle};
+    if (actor.currentProcess) stop(actor.currentProcess, &actor, true, false);
+}
+
+// Something else (a hit, a line of dialogue) may end the idle: it is asked for again until it takes.
+void KeepIdle(RE::Actor& passenger, RE::TESIdleForm* idle, float& wait, float delta)
+{
+    constexpr float kRetrySeconds = 1.0F;
+    wait -= delta;
+    auto* process = passenger.currentProcess;
+    if (!idle || wait > 0 || !process || !process->middleHigh || process->middleHigh->currentIdle == idle) return;
+    using Fn = bool (*)(RE::AIProcess*, RE::Actor&, RE::DEFAULT_OBJECT, RE::TESIdleForm*, bool, RE::TESObjectREFR*);
+    static REL::Relocation<Fn> play{ids::SetupSpecialIdle};
+    const bool played = play(process, passenger, RE::DEFAULT_OBJECT::kActionIdle, idle, true, nullptr);
+    spdlog::info("vehicles: {:08X} rides in idle {:08X}: {}", passenger.GetFormID(), idle->GetFormID(), played);
+    wait = kRetrySeconds;
+}
+
+constexpr std::size_t kMaxRiders = 16;
+
+// The companions near the player teleport to the seats, then the back (RideOf), and ride there, restrained. `aloft`: none
+// is left to fall, so one with no seat rides out of sight.
+void BoardPassengers(Drive& d, RE::PlayerCharacter& player, bool aloft)
+{
+    if (!passengers) return;
+    static auto* person = fusionframework::forms::LookupForm<RE::BGSKeyword>(0x013794, "Fallout4.esm");
+    static auto* dogSit = fusionframework::forms::LookupForm<RE::TESIdleForm>(0x000991, "B21_Vehicles.esp");
+    const auto& seats = d.config->seats;
+    const auto& cart = d.config->trailer;
+    const auto before = d.passengers.size();
+    std::size_t taken = 0;
+    for (auto* companion : FindCompanions(d, player)) {
+        if (d.passengers.size() + d.gunners.size() >= kMaxRiders) break;
+        const bool isPerson = companion->race && companion->race->HasKeyword(person);
+        const bool isDog = IsDog(*companion);
+        if (isDog && cart && cart->dog && !std::ranges::contains(d.passengers, true, &Drive::Passenger::cart)) {
+            Drive::Passenger rider{companion->GetHandle(), *cart->dog};
+            rider.cart = true;
+            rider.idle = dogSit;
+            companion->DrawWeaponMagicHands(false);
+            RestrainRider(*companion);
+            rider.savedGroup = SetRiderGroup(*companion, kCameraGroup);
+            spdlog::info("vehicles: {:08X} rides in the cart", companion->GetFormID());
+            d.passengers.push_back(rider);
+            continue;
+        }
+        while (std::ranges::contains(d.passengers, taken + 1, &Drive::Passenger::ride)) ++taken;
+        auto ride = RideOf(*d.config, taken, isPerson || isDog);
+        if (!ride && aloft) ride = kInBack;
+        if (!ride) break;
+        Drive::Passenger rider{companion->GetHandle(), d.seat, true};
+        rider.ride = *ride;
+        if (*ride != kInBack) {
+            const auto& seat = seats[*ride];
+            // The seats' offsets are metres in chassis space; the driver's is where the furniture put the player.
+            rider.seat = d.seat + (seat.offset - seats[0].offset) * kHavokToGame;
+            rider.hidden = d.config->hideDriver && !seat.stand;
+            // A dog sits behind its origin and on the cushion; a person's origin is the floor under it.
+            constexpr Vec3 kDogOnCushion{0, 35, 24};
+            if (isDog) {
+                rider.idle = dogSit;
+                if (!seat.stand) rider.seat = rider.seat + kDogOnCushion;
+            } else if (!seat.stand && isPerson) {
+                rider.idle = fusionframework::forms::LookupForm<RE::TESIdleForm>(0x000990, "B21_Vehicles.esp");
+            }
+        }
+        companion->DrawWeaponMagicHands(false);
+        RestrainRider(*companion);
+        rider.savedGroup = SetRiderGroup(*companion, kCameraGroup);
+        spdlog::info("vehicles: {:08X} rides in {}", companion->GetFormID(), *ride == kInBack ? "the back" : std::format("seat {}", *ride));
+        d.passengers.push_back(rider);
+    }
+    if (d.passengers.size() > before) Bark(d, "enter_vehicle");
+}
+
+// They can move again, where they are.
+void ReleasePassenger(Drive::Passenger& rider, RE::Actor& actor)
+{
+    if (rider.idle) StopIdle(actor);
+    if (rider.idle && IsDog(actor)) actor.SetGraphVariableBool("bFreezeRotationUpdate", false);
+    SetRestrained(actor, false);
+    SetRiderGroup(actor, rider.savedGroup);
+    if (auto* body = actor.Get3D(); body && rider.hidden) body->SetAppCulled(false);
+}
+
+void CarryPassengers(Drive& d, RE::TESObjectREFR& ref, const Basis& chassis, Vec3 origin, float delta)
+{
+    std::erase_if(d.passengers, [](Drive::Passenger& rider) {
+        const auto actor = ActorOf(rider.actor);
+        if (actor && !actor->IsDead(true)) return false;
+        if (actor) ReleasePassenger(rider, *actor);
+        return true;
+    });
+    const auto cart = std::ranges::contains(d.passengers, true, &Drive::Passenger::cart) ? std::optional(CartPose(d, &ref, chassis, origin)) : std::nullopt;
+    for (auto& rider : d.passengers) {
+        const auto actor = ActorOf(rider.actor);
+        const auto& on = rider.cart ? cart->rotation : chassis;
+        const float heading = Heading(on.c1);
+        RestrainRider(*actor);
+        actor->SetPosition(ToNi((rider.cart ? cart->origin : origin) + on.Apply(rider.seat)), true);
+        actor->SetHeading(heading);
+        HoldRider(*actor);
+        KeepIdle(*actor, rider.idle, rider.idleWait, delta);
+        // The vehicle's turning is the rider's: ActorTurnDeltaChannel queues TurnLeft / TurnRight from it unless this is
+        // set, and Dogmeat's graph leaves a sit for a turn in place on them (a person's furniture loop takes no turn).
+        if (rider.idle && IsDog(*actor)) actor->SetGraphVariableBool("bFreezeRotationUpdate", true);
+        // SetPosition moves only the 3D root's local: the skeleton the frame draws follows it now (Seat, below). A
+        // restrained actor's 3D does not take its heading.
+        if (auto* body = actor->Get3D()) {
+            body->local.rotate = ToNi(rider.idle ? on : Stood(heading, 0));
+            if (rider.hidden) body->SetAppCulled(true);
+            UpdateNode(body);
+        }
+    }
+}
+
+// --- Door gunners (GunnerRules.h) -----------------------------------------------------------------------
+
+// Companions with a person's skeleton (ActorTypeNPC: ghouls and Nick Valentine too) near the vehicle teleport to its door
+// guns and man them, the lead companion first.
+void BoardGunners(Drive& d, RE::PlayerCharacter& player)
+{
+    if (!passengers || d.config->gunners.empty()) return;
+    static auto* person = fusionframework::forms::LookupForm<RE::BGSKeyword>(0x013794, "Fallout4.esm");
+    auto candidates = FindCompanions(d, player);
+    // The NPC's own race: in power armor the actor's is PowerArmorRace.
+    std::erase_if(candidates, [](RE::Actor* actor) {
+        const auto* npc = actor->GetNPC();
+        return !npc || !npc->formRace || !npc->formRace->HasKeyword(person);
+    });
+    for (std::size_t i = 0, next = 0; i < std::min(d.config->gunners.size(), pose::kSlots - 1) && next < candidates.size(); ++i) {
+        if (!d.assets->doorGuns[i].form || std::ranges::contains(d.gunners, i, &Drive::Gunner::index)) continue;
+        auto* actor = candidates[next++];
+        Drive::Gunner gunner{i, actor->GetHandle()};
+        if (actor->race && actor->race->HasKeyword(person)) gunner.idle = fusionframework::forms::LookupForm<RE::TESIdleForm>(0x000992, "B21_Vehicles.esp");
+        actor->DrawWeaponMagicHands(false);
+        RestrainRider(*actor);
+        gunner.savedGroup = SetRiderGroup(*actor, kCameraGroup);
+        spdlog::info("vehicles: {:08X} mans door gun {}", actor->GetFormID(), i);
+        d.gunners.push_back(std::move(gunner));
+    }
+}
+
+// The gunner's hands come off the gun and they can move again.
+void ReleaseGunner(Drive::Gunner& gunner, RE::Actor* actor)
+{
+    StopFireLoop(gunner);
+    pose::Clear(1 + gunner.index);
+    if (!actor) return;
+    if (gunner.idle) StopIdle(*actor);
+    SetRestrained(*actor, false);
+    SetRiderGroup(*actor, gunner.savedGroup);
+}
+
+// The middle of a body, where a gunner aims.
+Vec3 BodyMiddle(const RE::Actor& actor)
+{
+    const auto* body = actor.Get3D();
+    return body && body->worldBound.fRadius > 0 ? ToVec(body->worldBound.center) : ToVec(actor.data.location) + kUp * 60.0F;
+}
+
+// The nearest enemy of the player in the gun's arc and range with nothing solid between.
+RE::ObjectRefHandle FindTarget(const DoorGun& gun, RE::PlayerCharacter& player, RE::TESObjectREFR& ref, const Basis& door, Vec3 muzzle)
+{
+    auto* lists = RE::ProcessLists::GetSingleton();
+    if (!lists) return {};
+    std::vector<std::pair<float, RE::NiPointer<RE::Actor>>> enemies;
+    for (const auto& handle : lists->highActorHandles) {
+        const auto actor = handle.get();
+        if (!actor || actor.get() == &player || actor->IsDead(false) || actor->IsDisabled() || !actor->Get3D()) continue;
+        const Vec3 to = BodyMiddle(*actor) - muzzle;
+        if (to.Length() > gun.range || !gunner::AimInArc(door.ApplyInverse(to), gun.weapon.arc) || !actor->GetHostileToActor(&player)) continue;
+        enemies.emplace_back(to.Length(), actor);
+    }
+    std::ranges::sort(enemies, {}, [](const auto& enemy) { return enemy.first; });
+    for (const auto& [_, enemy] : enemies)
+        if (!gunfire::Pick(ref.GetParentCell(), muzzle, BodyMiddle(*enemy), false)) return enemy->GetHandle();
+    return {};
+}
+
+// A shot down the barrel, strayed a little, from the gunner.
+void FireDoorGun(Drive& d, Drive::Gunner& g, const Gun& gun, RE::Actor& actor, RE::TESObjectREFR& ref, RE::NiAVObject& muzzle, const Basis& aimed)
+{
+    const float interval = std::max(0.1F, gun.form->weaponData.attackDelaySec);
+    auto* projectile = ProjectileOf(gun);
+    if (!projectile || !g.power.TryFire(gun.config, interval)) return;
+    static std::minstd_rand random{std::random_device{}()};
+    std::uniform_real_distribution<float> stray(-gunner::kSpread, gunner::kSpread);
+    const Vec3 direction = AimDirection(aimed, {stray(random), stray(random)});
+    const Vec3 origin = ToVec(muzzle.world.translate) + direction * 30.0F;
+    gunfire::Launch(*gun.form, *projectile, actor, ref.GetParentCell(), origin, direction);
+    Flash(d, *projectile, muzzle);
+    FireSound(g, gun.fireSound ? gun.fireSound : gun.form->weaponData.attackSound, muzzle, ToNi(origin));
+}
+
+// Each gunner's gun turns on its target and fires; they stand behind it, hands on its grips.
+void CarryGunners(Drive& d, RE::PlayerCharacter& player, RE::TESObjectREFR& ref, const Basis& chassis, Vec3 origin, float delta)
+{
+    std::erase_if(d.gunners, [](Drive::Gunner& g) {
+        const auto held = g.actor.get();
+        auto* actor = held ? held->As<RE::Actor>() : nullptr;
+        if (actor && !actor->IsDead(true)) return false;
+        ReleaseGunner(g, actor);
+        return true;
+    });
+    for (auto& g : d.gunners) {
+        const auto& config = d.config->gunners[g.index];
+        const auto& gun = d.assets->doorGuns[g.index];
+        const auto held = g.actor.get();
+        auto& actor = *held->As<RE::Actor>();
+        RestrainRider(actor);
+        auto* yaw = Find(ref, config.yaw);
+        auto* tilt = Find(ref, config.tilt);
+        auto* muzzle = Find(ref, config.weapon.muzzles[0].node);
+        if (!yaw || !tilt || !muzzle) continue;
+
+        const Basis door = Compose(chassis, gunner::Door(config));
+        const Vec3 from = ToVec(muzzle->world.translate);
+        if ((g.lookIn -= delta) <= 0) {
+            g.lookIn = gunner::kLookSeconds;
+            g.target = FindTarget(config, player, ref, door, from);
+            // The fight around them has them draw their own weapon, which the hands on the grips would hold.
+            if (actor.GetWeaponMagicDrawn()) actor.DrawWeaponMagicHands(false);
+        }
+        std::optional<Aim> wanted;
+        if (const auto target = g.target.get())
+            if (const auto* enemy = target->As<RE::Actor>(); enemy && !enemy->IsDead(false))
+                wanted = gunner::AimInArc(door.ApplyInverse(BodyMiddle(*enemy) - from), config.weapon.arc);
+        g.aim = gunner::Step(g.aim, wanted.value_or(Aim{}), delta);
+        const Basis turned = Compose(door, RotateZ(-g.aim.at.yaw)), aimed = Compose(turned, RotateX(g.aim.at.pitch));
+        Turn(*yaw, turned);
+        Turn(*tilt, aimed);
+        g.power.Step(delta, config.weapon);
+        const bool fires = wanted && gunner::OnTarget(g.aim.at, *wanted);
+        if (fires) FireDoorGun(d, g, gun, actor, ref, *muzzle, aimed);
+        const bool firing = FireLoopOn(fires, g.power.sinceShot, std::max(0.1F, gun.form->weaponData.attackDelaySec));
+        if (!firing) StopFireLoop(g);
+        if (auto* barrel = firing ? Find(ref, config.barrel) : nullptr) {
+            g.spin = std::remainder(g.spin + gunner::kSpinPerSecond * delta, 2.0F * kPi);
+            barrel->local.rotate = ToNi(RotateY(g.spin));
+            UpdateNode(barrel);
+        }
+
+        pose::Pose asked;
+        for (std::size_t side = 0; side < 2; ++side) asked.hands[side] = ToVec(tilt->world.translate) + aimed.Apply(config.grips[side]);
+        g.spot = gunner::Stand(config, chassis.ApplyInverse((asked.hands[0] + asked.hands[1]) * 0.5F - origin), g.aim.at.yaw);
+        const Vec3 stands = origin + chassis.Apply(g.spot);
+        const float heading = Heading(turned.c1);
+        actor.SetPosition(ToNi(stands), true);
+        actor.SetHeading(heading);
+        HoldRider(actor);
+        KeepIdle(actor, g.idle, g.idleWait, delta);
+        asked.tilt = Compose(turned, Transposed(Stood(heading, 0)));
+        asked.forward = turned.c1;
+        asked.right = turned.c0;
+        asked.grip = true;
+        asked.gripRadius = config.gripRadius;
+        for (std::size_t side = 0; side < 2; ++side) {
+            asked.hands[side] = asked.hands[side] - stands;
+            asked.grips[side] = aimed.c2 * -1.0F;
+        }
+        pose::Set(actor, asked, 1 + g.index);
+        // A restrained actor's 3D does not take its heading.
+        if (auto* body = actor.Get3D()) {
+            body->local.rotate = ToNi(Stood(heading, 0));
+            UpdateNode(body);
+        }
+    }
+}
+
+// `count` places to stand round `beside`: each the next clear spot of two rings with ground under it, else `beside`.
+std::vector<Vec3> SpotsRound(RE::TESObjectCELL* cell, Vec3 beside, std::size_t count)
+{
+    constexpr int kRing = 8;
+    constexpr float kWaistUp = 60.0F, kDown = 160.0F;
+    const Vec3 waist = beside + kUp * kWaistUp;
+    std::vector<Vec3> out;
+    for (int i = 0; cell && i < 2 * kRing && out.size() < count; ++i) {
+        const Vec3 spot = waist + RotateZ(2.0F * kPi * static_cast<float>(i % kRing) / kRing).Apply(kForward * (i < kRing ? 80.0F : 150.0F));
+        if (gunfire::Pick(cell, waist, spot)) continue;
+        if (const auto ground = gunfire::Pick(cell, spot, spot - kUp * kDown)) out.push_back(spot - kUp * (kDown * *ground));
+    }
+    out.resize(count, beside);
+    return out;
+}
+
+// Everyone gets out, round `beside`, else beside their own seats, and is free again.
+void UnloadCompanions(Drive& d, RE::TESObjectREFR* ref, std::optional<Vec3> beside)
+{
+    const auto aboard = CompanionsAboard(d);
+    auto* root = ref ? ref->Get3D() : nullptr;
+    const auto step = [&](RE::Actor& actor, Vec3 seat, bool right) {
+        if (beside || !root) return;
+        const auto probes = ExitProbes(seat, kExitSide);
+        actor.SetPosition(ToNi(ToVec(ref->data.location) + FromNi(root->world.rotate).Apply(right ? probes[0] : probes[1])), true);
+    };
+    for (auto& g : d.gunners) {
+        const auto actor = ActorOf(g.actor);
+        ReleaseGunner(g, actor.get());
+        if (actor) step(*actor, g.spot, g.spot.x >= 0);
+    }
+    auto* cart = ref && d.config->trailer ? TrailerOf(*ref) : nullptr;
+    for (auto& rider : d.passengers) {
+        const auto actor = ActorOf(rider.actor);
+        if (!actor) continue;
+        ReleasePassenger(rider, *actor);
+        if (auto* box = rider.cart && cart && !beside ? cart->Get3D() : nullptr)
+            actor->SetPosition(ToNi(ToVec(box->world.translate) + FromNi(box->world.rotate).Apply(ExitProbes(rider.seat, kExitSide)[0])), true);
+        else step(*actor, rider.seat, rider.seat.x >= d.seat.x);
+    }
+    d.gunners.clear();
+    d.passengers.clear();
+    if (!beside || !ref) return;
+    const auto spots = SpotsRound(ref->GetParentCell(), *beside, aboard.size());
+    for (std::size_t i = 0; i < aboard.size(); ++i) aboard[i]->SetPosition(ToNi(spots[i]), true);
+}
+
+// GameScript::MoveObjectTo, Papyrus MoveTo's body (GameIDs.h): `cell` an interior, else null with `world`.
+void MoveObjectTo(RE::TESObjectREFR& ref, RE::TESObjectCELL* cell, RE::TESWorldSpace* world, Vec3 at, const RE::NiPoint3& angle)
+{
+    using Fn = void (*)(RE::TESObjectREFR&, const RE::ObjectRefHandle&, RE::TESObjectCELL*, RE::TESWorldSpace*, const RE::NiPoint3&, const RE::NiPoint3&);
+    static REL::Relocation<Fn> move{ids::MoveObjectTo};
+    move(ref, RE::ObjectRefHandle{}, cell, world, ToNi(at), angle);
+}
+
+// B21_Teams' members, and `also`, farther than `reach` from the player, loaded or not, warp to them. Teams' parallel
+// teammates follow by their own mods' rules.
+void BringTeam(RE::PlayerCharacter& player, std::vector<std::uint32_t> also = {}, float reach = 2000.0F)
+{
+    const auto* teams = Teams();
+    auto* cell = player.GetParentCell();
+    if (!passengers || !cell) return;
+    if (FUSIONFRAMEWORK_API_HAS(teams, members) && teams->enabled()) {
+        std::vector<B21Teams_Member> members(teams->members(nullptr, 0));
+        members.resize(std::min<std::size_t>(members.size(), teams->members(members.data(), static_cast<std::uint32_t>(members.size()))));
+        for (const auto& member : members)
+            if (member.role != B21Teams_Parallel && std::ranges::find(also, member.formID) == also.end()) also.push_back(member.formID);
+    }
+    std::vector<RE::Actor*> behind;
+    for (const auto id : also) {
+        auto* actor = RE::TESForm::GetFormByID<RE::Actor>(id);
+        if (!actor || actor->IsDead(false) || actor->IsDisabled() || Waits(*actor) || actor->GetCurrentScene()) continue;
+        const auto* other = actor->GetParentCell();
+        const bool sameSpace = other && (cell->IsInterior() ? other == cell : !other->IsInterior() && other->worldSpace == cell->worldSpace);
+        if (!sameSpace || (ToVec(actor->data.location) - ToVec(player.data.location)).Length() > reach) behind.push_back(actor);
+    }
+    const bool inside = cell->IsInterior();
+    const auto spots = SpotsRound(cell, ToVec(player.data.location), behind.size());
+    for (std::size_t i = 0; i < behind.size(); ++i) {
+        spdlog::info("vehicles: {:08X} was left behind; brought along", behind[i]->GetFormID());
+        MoveObjectTo(*behind[i], inside ? cell : nullptr, inside ? nullptr : cell->worldSpace, spots[i], {0, 0, player.data.angle.z});
+    }
+}
+
+// --- Riders' damage ---------------------------------------------------------------------------------------
+
+using DoDamageFn = bool (*)(RE::Actor*, float, RE::Actor*);
+DoDamageFn originalDoDamage = nullptr;
+// What DoDamage shields, written by Shield each frame: the vehicle (form id; 0 none), the companions riding in it and
+// its armor. DoDamage runs wherever the engine deals damage; a frame-old value shields one hit more or less.
+std::atomic<std::uint32_t> shieldedVehicle{0};
+std::array<std::atomic<std::uint32_t>, kMaxRiders> shieldedRiders{};
+std::atomic<float> shieldArmor{1.0F};
+
+// Main thread: the vehicle's share of a rider's damage.
+void DamageVehicle(std::uint32_t id, float damage)
+{
+    auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+    if (!ref || ref->IsDeleted() || ref->IsDead(false) || Destroyed(*ref)) return;
+    static REL::Relocation<void (*)(RE::TESObjectREFR*, float, bool)> damageObject{ids::DamageObject};
+    damageObject(ref, damage, false);
+}
+
+// Actor::DoDamage (GameIDs.h): a rider's damage is split with the vehicle (SplitRiderDamage).
+bool DoDamage(RE::Actor* actor, float damage, RE::Actor* source)
+{
+    const auto vehicle = shieldedVehicle.load(std::memory_order_relaxed);
+    if (vehicle && damage > 0.0F && actor &&
+        (actor == RE::PlayerCharacter::GetSingleton() ||
+            std::ranges::any_of(shieldedRiders, [id = actor->GetFormID()](const auto& rider) { return rider.load(std::memory_order_relaxed) == id; }))) {
+        // shortcut: an explosion also damages the vehicle directly, so its blast counts twice on the vehicle; tell
+        // explosion hits apart (DoHitMe's HitData) if wrecks come too soon under fire.
+        const auto split = SplitRiderDamage(damage, shieldArmor.load(std::memory_order_relaxed), source != nullptr);
+        if (split.vehicle > 0.0F) F4SE::GetTaskInterface()->AddTask([vehicle, share = split.vehicle] { DamageVehicle(vehicle, share); });
+        damage = split.rider;
+    }
+    return originalDoDamage(actor, damage, source);
+}
+
+// Main thread, each frame: what DoDamage shields now. Nothing on foot, in a wreck (its riders get out and take the
+// blast) or with the setting off.
+void Shield(RE::PlayerCharacter& player)
+{
+    std::uint32_t vehicle = 0;
+    std::array<std::uint32_t, kMaxRiders> riders{};
+    float armor = 1.0F;
+    if (originalDoDamage) {
+        if (const auto seated = SeatedVehicle(player); seated && !Destroyed(*seated)) {
+            vehicle = seated->GetFormID();
+            armor = ConfigOf(seated.get())->armor;
+            const auto aboard = drive ? CompanionsAboard(*drive) : std::vector<RE::NiPointer<RE::Actor>>{};
+            for (std::size_t i = 0; i < std::min(aboard.size(), riders.size()); ++i) riders[i] = aboard[i]->GetFormID();
+        }
+    }
+    shieldArmor.store(armor, std::memory_order_relaxed);
+    for (std::size_t i = 0; i < riders.size(); ++i) shieldedRiders[i].store(riders[i], std::memory_order_relaxed);
+    shieldedVehicle.store(vehicle, std::memory_order_relaxed);
+}
+
+// --- Sight through the hull -----------------------------------------------------------------------------
+
+// The AI's line-of-sight picks (Actor::CalculateLOS for detection and aim, CombatUtilities::CalculateExactLOS for
+// combat LOS, cover and attack spots) keep their closest hit through SpecificItemCollector, and a hit on anything but
+// the target blocks. The chassis is L_ANIMSTATIC, which L_LOS collides with, and it encloses its riders, so no enemy
+// would see them or attack. Those picks see through the chassis the player sits in, as through its windows.
+// A shooter then holds its fire unless CombatUtilities::CalculateProjectileLOS, which keeps its closest hit through
+// ProjectileLOSCollector, reaches the target: those picks see through it too. The shots still land on the hull.
+std::atomic<std::uint32_t> seeThroughBody{0x7FFF'FFFF};
+using AddHitFn = void (*)(RE::hknpClosestHitCollector*, const RE::hknpCollisionResult&);
+AddHitFn originalAddHit = nullptr, originalProjectileAddHit = nullptr;
+
+// On the AI's job threads.
+void AddHit(RE::hknpClosestHitCollector* collector, const RE::hknpCollisionResult& hit)
+{
+    if (hit.hitBodyInfo.bodyId.m_value != seeThroughBody.load(std::memory_order_relaxed)) originalAddHit(collector, hit);
+}
+
+void ProjectileAddHit(RE::hknpClosestHitCollector* collector, const RE::hknpCollisionResult& hit)
+{
+    if (hit.hitBodyInfo.bodyId.m_value != seeThroughBody.load(std::memory_order_relaxed)) originalProjectileAddHit(collector, hit);
+}
+
+// Main thread, each frame.
+void SeeThrough(RE::PlayerCharacter& player)
+{
+    const auto seated = SeatedVehicle(player);
+    auto* collision = seated ? Chassis(seated->Get3D()) : nullptr;
+    const auto* body = collision ? collision->GetBody() : nullptr;
+    seeThroughBody.store(body ? body->m_id.m_value : 0x7FFF'FFFF, std::memory_order_relaxed);
+}
+
+// --- Melee at the hull ----------------------------------------------------------------------------------
+
+// A melee attacker swings when CombatUtilities::CalculateMeleeDistanceSquared puts its target within reach
+// (CombatBehaviorContextMelee::CheckAttack / CheckAttackRange) and hits whoever GetFacingTarget finds within it, both
+// measured to the target's own place; CheckAttack then wants CalculateMovementLOS clear from torso to torso, and
+// CombatBehaviorCheckUnreachableTarget the same ray. A rider sits inside the hull, out of reach, and that ray ends in
+// the hull, so no melee enemy would swing at one. For a rider the reach goes to the hull nearest the attacker
+// (NearestOnHull), and a ray stopped by the rider's own vehicle reaches them. The hit lands on the rider, and DoDamage
+// gives the vehicle its armor share.
+struct Hull {
+    // The player, then the companions.
+    std::array<const RE::TESObjectREFR*, 1 + kMaxRiders> riders{};
+    const RE::TESObjectREFR* vehicle = nullptr;
+    Basis chassis;
+    Vec3 origin;
+    Box box;
+};
+std::mutex hullLock;
+Hull hull;
+
+// On the AI's job threads: the hull `target` rides in.
+std::optional<Hull> HullOf(const RE::TESObjectREFR* target)
+{
+    std::scoped_lock lock(hullLock);
+    if (!target || !hull.vehicle || std::ranges::find(hull.riders, target) == hull.riders.end()) return std::nullopt;
+    return hull;
+}
+
+using MeleeDistanceFn = float (*)(RE::Actor*, const RE::NiPoint3&, RE::Actor*, const RE::NiPoint3&);
+MeleeDistanceFn originalMeleeDistance = nullptr;
+
+float MeleeDistance(RE::Actor* attacker, const RE::NiPoint3& at, RE::Actor* target, const RE::NiPoint3& targetAt)
+{
+    const auto h = HullOf(target);
+    if (!h) return originalMeleeDistance(attacker, at, target, targetAt);
+    // CheckAttack asks for anticipated places: the hull goes where the rider is expected.
+    const Vec3 origin = h->origin + ToVec(targetAt) - ToVec(target->data.location);
+    return originalMeleeDistance(attacker, at, target, ToNi(NearestOnHull(h->box, h->chassis, origin, ToVec(at))));
+}
+
+using MovementLosFn = bool (*)(RE::Actor*, const RE::TESObjectREFR*, const RE::NiPoint3&, const RE::NiPoint3&, RE::NiPoint3*,
+    RE::TESObjectREFR**, float*);
+MovementLosFn originalMovementLos = nullptr;
+
+bool MovementLos(RE::Actor* actor, const RE::TESObjectREFR* target, const RE::NiPoint3& from, const RE::NiPoint3& to, RE::NiPoint3* hitAt,
+    RE::TESObjectREFR** hitRef, float* fraction)
+{
+    RE::TESObjectREFR* hit = nullptr;
+    auto** hitOut = hitRef ? hitRef : &hit;
+    if (originalMovementLos(actor, target, from, to, hitAt, hitOut, fraction)) return true;
+    const auto h = HullOf(target);
+    return h && *hitOut == h->vehicle;
+}
+
+// Main thread, each frame.
+void PublishHull(RE::PlayerCharacter& player)
+{
+    Hull next;
+    const auto seated = SeatedVehicle(player);
+    if (auto* root = seated && !Destroyed(*seated) ? seated->Get3D() : nullptr) {
+        const auto aboard = drive ? CompanionsAboard(*drive) : std::vector<RE::NiPointer<RE::Actor>>{};
+        next = {{&player}, seated.get(), FromNi(root->world.rotate), ToVec(root->world.translate), BoundsOf(*seated->GetObjectReference())};
+        for (std::size_t i = 0; i < std::min(aboard.size(), next.riders.size() - 1); ++i) next.riders[i + 1] = aboard[i].get();
+    }
+    std::scoped_lock lock(hullLock);
+    hull = next;
+}
+
+// --- Riders stay seated ---------------------------------------------------------------------------------
+
+// A hit stands a sitting actor up (Actor::AttackedBy: StopInteractingQuick unless InCanUseForCombatFurniture, which also
+// wants the actor's interacting state), a knockdown or paralysis ragdolls them out (DoKnockExplosion and KnockParalyze,
+// after Actor::CanKnockDown), and a stagger runs its action on their graph (Actor::Stagger). The riders of a vehicle
+// that is not a wreck (PublishHull) count as in combat furniture, cannot be knocked down and do not stagger; their
+// damage still splits through DoDamage. Getting out, a wreck and a flood go through StopInteractingQuick themselves.
+using InCombatFurnitureFn = bool (*)(const RE::Actor*);
+InCombatFurnitureFn originalInCombatFurniture = nullptr;
+bool InCombatFurniture(const RE::Actor* actor) { return HullOf(actor) || originalInCombatFurniture(actor); }
+
+using CanKnockDownFn = bool (*)(RE::Actor*, bool);
+CanKnockDownFn originalCanKnockDown = nullptr;
+bool CanKnockDown(RE::Actor* actor, bool allowDead) { return !HullOf(actor) && originalCanKnockDown(actor, allowDead); }
+
+bool Stagger(RE::Actor& actor, std::int32_t, RE::BGSAction*, const RE::HitData*) { return !HullOf(&actor); }
+
+void IdleBark(Drive& d, float speedKmh, float delta)
+{
+    d.clock += delta;
+    d.stoppedFor = speedKmh < 1.0F ? d.stoppedFor + delta : 0.0F;
+    // shortcut: 20 s parked with the engine running reads as Starfield's NonMovingIdle trigger (its timer is unread).
+    if (d.stoppedFor > 20.0F) {
+        d.stoppedFor = 0;
+        Bark(d, "non_moving_idle");
+    }
+}
+
+struct DeathSink : RE::BSTEventSink<RE::TESDeathEvent> {
+    RE::BSEventNotifyControl ProcessEvent(const RE::TESDeathEvent& event, RE::BSTEventSource<RE::TESDeathEvent>*) override
+    {
+        if (!drive || drive->standing || !event.dead || !event.actorDying || event.actorKiller.get() != RE::PlayerCharacter::GetSingleton())
+            return RE::BSEventNotifyControl::kContinue;
+        Bark(*drive, drive->struck.contains(event.actorDying->GetFormID()) ? "kill_with_collision" : "kill_with_weapon");
+        return RE::BSEventNotifyControl::kContinue;
+    }
+};
+
+// --- Unarmed swings on a vehicle ------------------------------------------------------------------------
+
+std::uint32_t UnarmedWeaponOf(RE::Actor& actor)
+{
+    using Fn = RE::BGSObjectInstanceT<RE::TESObjectWEAP>* (*)(RE::Actor*, RE::BGSObjectInstanceT<RE::TESObjectWEAP>*);
+    static REL::Relocation<Fn> unarmed{ids::GetUnarmedWeapon};
+    RE::BGSObjectInstanceT<RE::TESObjectWEAP> weapon{nullptr, nullptr};
+    unarmed(&actor, &weapon);
+    return weapon.object ? weapon.object->GetFormID() : 0;
+}
+
+// Main thread: the damage the engine works out for the attacker's unarmed swing, as Actor::ObjectHit does for an armed
+// one (no weapon: InitializeHitData takes the attacker's unarmed one).
+// shortcut: health damage only; an unarmed weapon's typed damage (a creature's poison) is left out, add
+// HitData::ApplyTypedDamageToDestructibleRef if it should wear vehicles down too.
+float UnarmedSwingDamage(RE::Actor& attacker)
+{
+    // AE inlines HitData's constructor: zeroed, equip index -1, then ClearData, as OG's.
+    alignas(RE::HitData) std::array<std::byte, sizeof(RE::HitData)> storage{};
+    auto* hit = reinterpret_cast<RE::HitData*>(storage.data());
+    hit->equipIndex.index = 0xFFFF'FFFF;
+    using InitializeFn = void (*)(RE::HitData*, RE::Actor*, RE::Actor*, const RE::BGSObjectInstanceT<RE::TESObjectWEAP>&, RE::BGSEquipIndex, bool);
+    static REL::Relocation<void (*)(RE::HitData*)> clear{ids::HitDataClearData}, destroy{ids::HitDataDestructor};
+    static REL::Relocation<InitializeFn> initialize{ids::InitializeHitData};
+    clear(hit);
+    const RE::BGSObjectInstanceT<RE::TESObjectWEAP> noWeapon{nullptr, nullptr};
+    initialize(hit, &attacker, nullptr, noWeapon, RE::BGSEquipIndex{0}, true);
+    const float damage = hit->healthDamage;
+    destroy(hit);
+    return damage;
+}
+
+// Actor::ObjectHit damages the object a melee swing lands on, but not with a fist or a creature's attack (the race's
+// unarmed weapon, GetUnarmedWeapon in GameIDs.h); its TESHitEvent still names it. A vehicle takes those swings too, so
+// a parked one is beaten up like any armed swing does.
+struct HitSink : RE::BSTEventSink<RE::TESHitEvent> {
+    RE::BSEventNotifyControl ProcessEvent(const RE::TESHitEvent& event, RE::BSTEventSource<RE::TESHitEvent>*) override
+    {
+        const auto* vehicle = event.target.get();
+        auto* attacker = event.cause ? event.cause->As<RE::Actor>() : nullptr;
+        // ObjectHit's event carries no hit data and no projectile.
+        if (attacker && vehicle && event.sourceFormID && !event.usesHitData && !event.projectileFormID && ConfigOf(vehicle))
+            F4SE::GetTaskInterface()->AddTask([attackerId = attacker->GetFormID(), vehicleId = vehicle->GetFormID(), weapon = event.sourceFormID] {
+                auto* attacker = RE::TESForm::GetFormByID<RE::Actor>(attackerId);
+                if (attacker && weapon == UnarmedWeaponOf(*attacker)) DamageVehicle(vehicleId, UnarmedSwingDamage(*attacker));
+            });
+        return RE::BSEventNotifyControl::kContinue;
+    }
+};
+
+// --- Restrictions ---------------------------------------------------------------------------------------
+
+// Released by Reset: a load applies the saved layers by index, so one kept across it can be a loaded script's.
+RE::BSTSmartPointer<RE::BSInputEnableLayer> restrictLayer;
+
+// While driving: no fast travel, VATS or favorites (an input-enable layer, as Papyrus InputEnableLayer does) and no
+// workshop. Doors need Activate, which drives the exit while seated, so they are out of reach already. FO4's
+// FavoritesManager opens the favorites menu on the D-pad quickkeys, the vehicle's weapon switch; the layer
+// gates only that handler, so the driving input hook still reads the raw buttons.
+void Restrict(bool on)
+{
+    auto* inputs = RE::BSInputEnableManager::GetSingleton();
+    if (!inputs) return;
+    if (!restrictLayer && !inputs->AllocateNewLayer(restrictLayer, "B21_Vehicles")) return;
+    if (!restrictLayer) return;
+    inputs->EnableOtherEvent(restrictLayer->layerID, RE::OtherInputEvents::OTHER_EVENT_FLAG::kFastTravel, !on, RE::UserEvents::SENDER_ID::kScript);
+    inputs->EnableUserEvent(restrictLayer->layerID, RE::UserEvents::USER_EVENT_FLAG::kVATS, !on, RE::UserEvents::SENDER_ID::kScript);
+    inputs->EnableOtherEvent(restrictLayer->layerID, RE::OtherInputEvents::OTHER_EVENT_FLAG::kFavorites, !on, RE::UserEvents::SENDER_ID::kScript);
+}
+
+struct MenuSink : RE::BSTEventSink<RE::MenuOpenCloseEvent> {
+    RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent& event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+    {
+        if (!event.opening) return RE::BSEventNotifyControl::kContinue;
+        const std::string_view menu = event.menuName.c_str();
+        const bool workshop = menu == "WorkshopMenu";
+        if (!workshop && menu != "PipboyMenu") return RE::BSEventNotifyControl::kContinue;
+        // Menu events can arrive off the game thread; the drive state is the game thread's.
+        F4SE::GetTaskInterface()->AddTask([workshop] {
+            if (!drive || drive->standing) return;
+            if (workshop) {
+                if (auto* queue = RE::UIMessageQueue::GetSingleton()) queue->AddMessage("WorkshopMenu", RE::UI_MESSAGE_TYPE::kHide);
+                Notify(i18n::Text("You cannot use the workshop while driving.").c_str());
+            } else if (!std::exchange(drive->fastTravelWarned, true))
+                Notify(i18n::Text("You cannot fast travel while driving.").c_str());
+        });
+        return RE::BSEventNotifyControl::kContinue;
+    }
+};
+
+// --- Survey ---------------------------------------------------------------------------------------------
+
+// Starfield's scanner has no FO4 counterpart. Survey mode here is one pulse: for kSurveySeconds every living
+// actor (hostiles in red) and every loose item or container within kSurveyRadius glows with FO4's Detect Life
+// shaders (Fallout4.esm DetectLifeFXS / DetectLifeHostileFXS).
+constexpr float kSurveySeconds = 6.0F, kSurveyRadius = 2100.0F;
+
+bool Surveyable(const RE::TESObjectREFR& ref)
+{
+    const auto* base = ref.GetObjectReference();
+    if (!base) return false;
+    switch (base->GetFormType()) {
+    case RE::ENUM_FORM_ID::kMISC:
+    case RE::ENUM_FORM_ID::kWEAP:
+    case RE::ENUM_FORM_ID::kARMO:
+    case RE::ENUM_FORM_ID::kALCH:
+    case RE::ENUM_FORM_ID::kAMMO:
+    case RE::ENUM_FORM_ID::kBOOK:
+    case RE::ENUM_FORM_ID::kKEYM:
+    case RE::ENUM_FORM_ID::kNOTE:
+    case RE::ENUM_FORM_ID::kCONT: return true;
+    default: return false;
+    }
+}
+
+void Survey(Drive& d, RE::PlayerCharacter& player)
+{
+    if (d.survey > 0) return;
+    static auto* friendly = fusionframework::forms::LookupForm<RE::TESEffectShader>(0x22517C, "Fallout4.esm");
+    static auto* hostile = fusionframework::forms::LookupForm<RE::TESEffectShader>(0x22517E, "Fallout4.esm");
+    auto* tes = RE::TES::GetSingleton();
+    if (!friendly || !hostile || !tes) {
+        spdlog::warn("vehicles: survey needs Fallout4.esm's DetectLifeFXS / DetectLifeHostileFXS");
+        return;
+    }
+    d.survey = kSurveySeconds;
+    std::size_t marked = 0;
+    tes->ForEachReferenceInRange(player.data.location, kSurveyRadius, [&](RE::TESObjectREFR* ref) {
+        if (!ref || ref == &player || ref->IsDisabled() || !ref->Get3D() || Rides(d, ref->GetHandle()) || ref->GetHandle() == d.handle)
+            return RE::BSContainer::ForEachResult::kContinue;
+        RE::TESEffectShader* shader = nullptr;
+        if (auto* actor = ref->As<RE::Actor>()) {
+            if (!actor->IsDead(false)) shader = actor->GetHostileToActor(&player) ? hostile : friendly;
+        } else if (Surveyable(*ref))
+            shader = friendly;
+        if (shader && ref->ApplyEffectShader(shader, kSurveySeconds)) ++marked;
+        return RE::BSContainer::ForEachResult::kContinue;
+    });
+    spdlog::debug("vehicles: survey marked {} references", marked);
+}
+
+// FO4's compass is not one of the widgets the Vertibird HUD mode leaves up: list the mode among the compass's own. Taken
+// out again after the drive, as a real vertibird ride's button hints sit where the compass would.
+void AllowCompass(bool on)
+{
+    constexpr std::size_t kValidModes = 0xC8;  // HUDComponentBase::validHUDModes, OG and AE
+    const auto menu = RE::UI::GetSingleton() ? RE::UI::GetSingleton()->GetMenu<RE::HUDMenu>() : nullptr;
+    if (!menu) return;
+    const auto vtable = RE::VTABLE::HUDCompass[0].address();
+    for (auto& object : menu->hudObjects) {
+        auto* const component = reinterpret_cast<std::uint8_t*>(object.get());
+        if (!component || *reinterpret_cast<std::uintptr_t*>(component) != vtable) continue;
+        auto& modes = reinterpret_cast<RE::HUDModes*>(component + kValidModes)->validHUDModes;
+        const RE::BSFixedString name("VertibirdMode");
+        const auto listed = std::ranges::find_if(modes, [&](const RE::HUDModeType& mode) { return mode.modeString == name; });
+        if (on && listed == modes.end()) modes.emplace_back("VertibirdMode");
+        else if (!on && listed != modes.end()) modes.erase(listed);
+    }
+}
+
+// The walking HUD but for the compass hides behind the Vertibird HUD mode (the vanilla seated-vehicle mode) while the
+// overlay shows.
+void SetHud(Drive& d, bool on)
+{
+    if (on == d.hudMode) return;
+    d.hudMode = on;
+    AllowCompass(on);
+    if (on) RE::SendHUDMessage::PushHUDMode(RE::HUDModeType("VertibirdMode"));
+    else {
+        RE::SendHUDMessage::PopHUDMode(RE::HUDModeType("VertibirdMode"));
+        ui::Hide();
+    }
+}
+
+void ShowHud(Drive& d, const RE::TESObjectREFR& ref, float speedKmh)
+{
+    SetHud(d, true);
+    ui::View view;
+    view.name = garage::DisplayName(ref);
+    view.speedKmh = speedKmh;
+    view.imperial = settings::ImperialUnits();
+    view.look = settings::HudLook();
+    if (healthOn) view.health = HealthFraction(ObjectHealth(ref), d.config->health);
+    if (d.config->fuel) view.fuel = fuel::Shown(ref);
+    view.fuelName = fuel::MeterName(*d.config);
+    view.fuelIcon = d.config->fuelType == fuel::Type::kItem ? nullptr : fuel::IconKey(d.config->fuelType);
+    view.pedalling = d.pedalling;
+    view.godMode = GodMode();
+    view.hasBoost = d.config->boost;
+    view.boost = d.boostMeter.charge;
+    view.boosting = d.boosting || d.verticalBoosting;
+    view.hasWeapon = !d.assets->guns.empty() && GunUp(d);
+    if (view.hasWeapon) {
+        const auto& meter = d.power[d.weaponIndex];
+        const auto& gun = d.assets->guns[d.weaponIndex];
+        view.power = meter.charge;
+        view.weapon = gun.config.drop || gun.config.broadside ? std::string(GunName(gun)) : WeaponLabel(GunName(gun), gun.config.muzzles.size(), d.nextMuzzle);
+        view.capacity = ammo::Capacity(gun.config);
+        view.bombs = gun.config.drop;
+        if (auto* rounds = RoundsOf(gun)) {
+            view.reserve = ammo::Reserve(ref, *rounds);
+            if (const char* name = rounds->GetFullName()) view.ammo = name;
+        }
+        view.reloading = meter.charge < 1.0F && meter.sinceShot >= PowerMeter::kRechargeDelay && view.reserve.value_or(1) > 0;
+    }
+    view.aiming = d.aiming;
+    if (d.aimPoint) view.aimPoint = std::array{d.aimPoint->x, d.aimPoint->y, d.aimPoint->z};
+    view.headlights = Lit(ref);
+    view.survey = d.survey;
+    view.landHint = d.dockPrompt;
+    view.gamepad = d.gamepad;
+    view.maxRpm = d.config->physics.maxRpm;
+    view.redlineRpm = d.config->physics.upshiftRpm;
+    view.topSpeedKmh = TopSpeedKmh(*d.config);
+    if (d.built) {
+        const auto& o = *d.built->objects;
+        view.rpm = o.instance.rpm;
+        view.gear = o.instance.currentGear + 1;
+        view.selector = Selector(o.instance.isReversing, o.status.positionY, speedKmh);
+    }
+    for (const auto& hint : DriveHints(*d.config, d.gamepad, padLayout, FirstPerson() && cameraMode == CameraMode::kFixedCam)) view.controls.emplace_back(hint.key, i18n::Text(hint.action));
+    ui::Show(std::move(view));
+}
+
+// Out of the seat without the get-up animation: Actor::StopInteractingQuick(instance) gives the sit state back as
+// normal, ends the furniture camera and the input it took, resets the animation graph and frees the seat. With no
+// spot of ours the engine stands the player at the seat's nearest clear exit (its own timeout does the same).
+void ForceOut(const Drive& d, RE::PlayerCharacter& player)
+{
+    player.StopInteractingQuick(true, !d.exitSpot, true);
+    if (d.exitSpot) player.SetPosition(ToNi(*d.exitSpot), true);
+}
+
+void Standing(RE::PlayerCharacter& player, float delta)
+{
+    auto& d = *drive;
+    const auto state = player.DoGetSitSleepState();
+    d.standTime += delta;
+    // Wrecked or gone meanwhile: its blast or unload must not catch the player halfway up.
+    const auto ref = d.handle.get();
+    const bool atOnce = d.standAtOnce || !ref || ref->IsDeleted() || Destroyed(*ref);
+    const auto step = NextStandStep(PhaseOf(std::to_underlying(state)), d.standTime, atOnce);
+    // Moving stands a seated player up (PlayerControls::HandleMovementInput reads auto-move as forward); the
+    // sit-state request is the fallback.
+    if (auto* controls = RE::PlayerControls::GetSingleton()) controls->data.autoMove = step == StandStep::kWalk || step == StandStep::kAskToStand;
+    switch (step) {
+    case StandStep::kWalk:
+    case StandStep::kWait: break;
+    case StandStep::kAskToStand: player.DoSetSitSleepState(RE::SIT_SLEEP_STATE::kWantToStand); break;
+    case StandStep::kForce:
+        if (d.standAtOnce) spdlog::warn("vehicles: still in {} after getting out at once (sit state {}); forced again", d.config->editorId, std::to_underlying(state));
+        else if (atOnce) spdlog::info("vehicles: {} wrecked or gone during the stand-up (sit state {}); out at once", d.config->editorId, std::to_underlying(state));
+        else spdlog::warn("vehicles: the stand-up out of {} had not finished after {:.1f} s (sit state {}); forced out", d.config->editorId, d.standTime,
+            std::to_underlying(state));
+        ForceOut(d, player);
+        [[fallthrough]];
+    case StandStep::kLeft:
+        End();
+        BringTeam(player);
+        break;
+    }
+}
+
+// The heading the rider faces and the chase view is behind: a plane's is smoothed (plane::ViewHeading, stepped in Seat).
+float RiderHeading(const Drive& d, const Basis& chassis)
+{
+    return d.config->plane && d.lastChassisHeading ? *d.lastChassisHeading : Heading(chassis.c1);
+}
+
+// The steering node follows the steered wheels and the driver's skeleton follows the chassis: tilted with it,
+// leaning against the acceleration, hands on the steering.
+void PoseRider(Drive& d, RE::PlayerCharacter& player, const Basis& chassis, float delta)
+{
+    const auto& rider = d.config->rider;
+    if (!rider.posed || !d.built) return pose::Clear();
+    auto& b = *d.built;
+
+    Basis turn;
+    float lock = 0;
+    if (rider.steeringPitchDeg > 0) {
+        const auto keys = Analog(d.keys);
+        d.stickRight = EasedSteer(d.stickRight, keys.positionX, delta, kStickSeconds);
+        d.stickForward = EasedSteer(d.stickForward, -keys.positionY, delta, kStickSeconds);
+        turn = StickTurn(rider, d.stickRight, d.stickForward);
+    } else {
+        const float steer = SteeringShown(d.config->wheels, b.objects->steeringAngles, d.config->physics.maxSteeringAngleDeg);
+        lock = steer * rider.steeringTurnDeg * kDegToRad;
+        turn = AxisRotation(Unit(rider.steeringAxis), lock);
+    }
+    if (b.steering) {
+        RE::NiTransform local = b.steeringRest;
+        local.rotate = ToNi(Compose(turn, FromNi(b.steeringRest.rotate)));
+        b.steering->local = local;
+        UpdateNode(b.steering.get());
+    }
+    if (b.crank) {
+        const auto& wheels = d.config->wheels;
+        if (const auto rear = std::ranges::find_if(wheels, [](const Wheel& w) { return w.axle == 1; }); rear != wheels.end()) {
+            const auto& info = b.objects->wheelsInfo[static_cast<std::size_t>(rear - wheels.begin())];
+            // The rider's own pedal, not the one LimitedPedal lets off at the top speed (negative is ahead). A gas
+            // bicycle's engine drives it with the rider's feet still.
+            const float pedal = d.config->pedalFallback && !d.pedalling ? 0.0F : Analog(d.keys).positionY;
+            d.crankAngle = CrankTurn(d.crankAngle, info.spinVelocity, rear->radius, rider.pedals->metresPerTurn, pedal < -0.05F ? 1 : pedal > 0.05F ? -1 : 0, delta);
+        }
+        // The pedals turn back as much under the crank (in its rest frame), so they stay level.
+        const Basis rest = FromNi(b.crankRest.rotate);
+        const Basis restInverse{rest.ApplyInverse({1, 0, 0}), rest.ApplyInverse({0, 1, 0}), rest.ApplyInverse({0, 0, 1})};
+        b.crank->local.rotate = ToNi(Compose(RotateX(d.crankAngle), rest));
+        for (std::size_t side = 0; side < 2; ++side)
+            b.pedals[side]->local.rotate = ToNi(Compose(restInverse, Compose(RotateX(-d.crankAngle), Compose(rest, FromNi(b.pedalRests[side].rotate)))));
+        UpdateNode(b.crank.get());
+    }
+    OarAngles oars[2];
+    if (b.oars[0]) {
+        const auto controls = boat::ControlsOf(Analog(d.keys));
+        const auto efforts = OarEfforts(d.powered ? controls.throttle : 0.0F, controls.rudder);
+        const float lastPhase = d.rowing.phase;
+        d.rowing = StepRowing(d.rowing, efforts, rider.oars->strokesPerMin, delta);
+        static REL::Relocation<void**> system{RE::ID::TESWaterSystem::Singleton};
+        static REL::Relocation<void (*)(void*, const RE::NiPoint3&, float)> ripple{ids::WaterAddRipple};
+        for (std::size_t side = 0; side < 2; ++side) {
+            oars[side] = OarAt(d.rowing, efforts[side], *rider.oars);
+            b.oars[side]->local.rotate = ToNi(OarTurn(oars[side], side));
+            UpdateNode(b.oars[side].get());
+            // A small ripple where the blade goes in (a bullet's is 0.01).
+            if (d.waterZ && *system && BladeEnters(lastPhase, d.rowing.phase, efforts[side])) {
+                const auto& world = b.oars[side]->world;
+                const Vec3 blade = ToVec(world.translate) + FromNi(world.rotate).Apply(OarOutboard(side) * (kOarBladeMiddle * world.scale));
+                ripple(*system, RE::NiPoint3{blade.x, blade.y, *d.waterZ}, kOarRippleSize);
+                PlayOnce(d, "stroke", b.oars[side].get());
+            }
+        }
+    }
+    PaddleStroke paddle;
+    if (b.paddle) {
+        const auto controls = boat::ControlsOf(Analog(d.keys));
+        const auto efforts = OarEfforts(d.powered ? controls.throttle : 0.0F, controls.rudder);
+        const auto last = PaddleAt(d.rowing, efforts, *rider.paddle);
+        d.rowing = StepRowing(d.rowing, efforts, rider.paddle->strokesPerMin, delta);
+        paddle = PaddleAt(d.rowing, efforts, *rider.paddle);
+        b.paddle->local.translate = ToNi(paddle.middle);
+        b.paddle->local.rotate = ToNi(paddle.turn);
+        UpdateNode(b.paddle.get());
+        static REL::Relocation<void**> system{RE::ID::TESWaterSystem::Singleton};
+        static REL::Relocation<void (*)(void*, const RE::NiPoint3&, float)> ripple{ids::WaterAddRipple};
+        for (std::size_t side = 0; side < 2 && d.waterZ && *system; ++side) {
+            if (last.wet[side] >= 0.5F || paddle.wet[side] < 0.5F) continue;
+            const auto& world = b.paddle->world;
+            const Vec3 blade = ToVec(world.translate) + FromNi(world.rotate).Apply(kRight * ((side == 0 ? -1.0F : 1.0F) * rider.paddle->blade * world.scale));
+            ripple(*system, RE::NiPoint3{blade.x, blade.y, *d.waterZ}, kOarRippleSize);
+            PlayOnce(d, "stroke", b.paddle.get());
+        }
+    }
+    // First person draws arms only: with nothing to hold they keep their animation, out of view.
+    const bool first = FirstPerson();
+    if (first && !b.steering) return pose::Clear();
+
+    if (first) {
+        // First-person geometry is drawn with a field of view of its own (the console's `fov` sets the two apart):
+        // only with the world's do the hands show on the steering they are put on.
+        if (auto* camera = RE::PlayerCamera::GetSingleton()) {
+            if (!d.savedArmsFov) d.savedArmsFov = camera->firstPersonFOV;
+            camera->firstPersonFOV = camera->worldFOV;
+        }
+        // First person has no body to sway; back in third it starts from still.
+        d.sway = {};
+    } else {
+        d.sway = StepSway(d.sway, d.felt, rider.leanDegPerG, rider.looseness * looseness, delta);
+    }
+
+    // The engine stands the player at the seat with the chassis' heading plus the marker's own (third person) or
+    // the look's (first person, where the arms also pitch with it); the body sits the marker's way on the chassis.
+    // In a turning cab the seat, steering and pedals turn with it (its offsets below are the cab's at rest).
+    // First person the arms are drawn in the view's frame, which FirstUpdate turns by headTurn (last frame's here).
+    const Basis level = Stood(RiderHeading(d, chassis) + d.headingOffset + (first ? 0.0F : d.cabYaw), first ? player.data.angle.x : 0.0F);
+    const Basis stood = first && cameraMode != CameraMode::kFreeCam ? Compose(d.headTurn, level) : level;
+    const Basis cab = Compose(chassis, RotateZ(-d.cabYaw));
+    const Basis seated = Compose(cab, RotateZ(-d.seatHeading));
+    // First person, the player as Place stands them (cab axes, as the offsets taken from it).
+    const Vec3 seat = first ? d.seat + d.config->firstPersonEye + d.head.shift + cab.ApplyInverse(d.eyeMove) : d.seat;
+    pose::Pose asked;
+    asked.tilt = Compose(seated, Transposed(stood));
+    asked.forward = seated.c1;
+    asked.right = seated.c0;
+    asked.leanRoll = d.sway.lean.roll - kCounterLean * kStandLean * Eased(d.footShare);
+    asked.leanPitch = d.sway.lean.pitch + (b.oars[0] ? RowingLean(d.rowing, *rider.oars) : 0.0F) + paddle.lean;
+    asked.twist = paddle.twist;
+    asked.bounce = d.sway.bounce;
+    if (rider.roof) asked.headroom = *rider.roof - seat.z;
+    if (b.steering) {
+        asked.grip = true;
+        asked.steady = true;
+        asked.gripRadius = rider.gripRadius;
+        asked.armReach = rider.armReach;
+        for (std::size_t side = 0; side < 2; ++side) {
+            const Vec3 hand = b.steeringCentre + turn.Apply(rider.hands[side]);
+            asked.hands[side] = cab.Apply(hand - seat);
+            asked.grips[side] = cab.Apply(turn.Apply(GripAxis(rider.grips[side], Unit(rider.steeringAxis), rider.hands[side])));
+            // A steering wheel's rim is held on its outer-rear face, the hand dropped across it; a handlebar as the arm comes.
+            if (rider.grips[side].Length() < 1e-3F) {
+                const RimHand rim = RimHold(Unit(rider.steeringAxis), rider.hands[side], lock);
+                asked.palms[side] = cab.Apply(rim.palm);
+                asked.lines[side] = cab.Apply(rim.line);
+                asked.rimHeld[side] = rim.held;
+            }
+        }
+    } else if (b.oars[0]) {
+        asked.grip = true;
+        asked.gripRadius = rider.oars->gripRadius;
+        Vec3 handles[2];
+        for (std::size_t side = 0; side < 2; ++side) handles[side] = b.oarlocks[side] + OarHandle(oars[side], side, rider.oars->handle);
+        // Each hand takes the handle on its own side of the rower, who faces the stern: the left hand starboard's.
+        const std::size_t rightHand = Dot(cab.Apply(handles[0] - handles[1]), seated.c0) > 0 ? 0 : 1;
+        for (std::size_t hand = 0; hand < 2; ++hand) {
+            const std::size_t side = hand == 1 ? rightHand : 1 - rightHand;
+            asked.hands[hand] = cab.Apply(handles[side] - seat);
+            // Overhand: the index finger toward the handle's end (inboard), the little finger toward the oarlock.
+            asked.grips[hand] = cab.Apply(OarTurn(oars[side], side).Apply(OarOutboard(side)));
+        }
+    } else if (b.paddle) {
+        asked.grip = true;
+        asked.gripRadius = rider.paddle->gripRadius;
+        for (std::size_t hand = 0; hand < 2; ++hand) {
+            // The left hand on the port half; overhand, the little finger toward its blade.
+            const float out = hand == 0 ? -1.0F : 1.0F;
+            asked.hands[hand] = cab.Apply(PaddlePoint(paddle, out * rider.paddle->hands) - seat);
+            asked.grips[hand] = cab.Apply(paddle.turn.Apply(kRight * out));
+        }
+    }
+    if (first) {
+        asked.firstPerson = true;
+        asked.chest = cab.Apply(b.steeringCentre + (rider.hands[0] + rider.hands[1]) * 0.5F - seat) - seated.c2 * kChestDrop;
+    } else if (b.crank) {
+        asked.pedal = true;
+        for (std::size_t side = 0; side < 2; ++side)
+            asked.feet[side] = cab.Apply(b.crankCentre + RotateX(d.crankAngle).Apply(b.pedalOffsets[side]) - seat) + seated.Apply(kAnkleOverPedal);
+    } else if (rider.feet) {
+        asked.pedal = true;
+        for (std::size_t side = 0; side < 2; ++side) asked.feet[side] = cab.Apply((*rider.feet)[side] - seat) + seated.Apply(kAnkleOverPedal);
+        if (d.footShare > 0.0F) {
+            // `chassis` is the leaned bike's.
+            const float e = Eased(d.footShare);
+            const Planted planted = PlantFoot((*rider.feet)[0], d.bodyLean, e);
+            asked.feet[0] = cab.Apply(planted.ankle - seat);
+            asked.groundUp = cab.Apply(planted.up);
+            asked.footFlat = e;
+        }
+    }
+    pose::Set(player, asked);
+}
+
+// The stand-up out of the vehicle (Standing finishes it): the physics parked, the effects, HUD, view and the
+// player's own controls given back. `beside`: a spot to put the player on first. `atOnce`: out without the get-up
+// animation (flooded, wrecked, and every exit but a two-wheeler's: StepsOff), which anything could break off and leave
+// the player stuck halfway up.
+void GetOut(Drive& d, RE::PlayerCharacter& player, RE::TESObjectREFR& ref, std::optional<Vec3> beside, bool atOnce = false)
+{
+    SetHud(d, false);
+    LeaveHelm(d);
+    StopEffects(d);
+    ShowBrakeLamps(d, ref, false);
+    Restrict(false);
+    UnloadCompanions(d, &ref, beside && HasCellAt(player, *beside) ? beside : std::nullopt);
+    SetAiming(d, false);
+    SetSlowMotion(d, false);
+    d.fireDown = false;
+    Unbuild(d);
+    RestoreGroup(d, &ref);
+    RestoreView(d);
+    d.standing = true;
+    d.standAtOnce = atOnce;
+    d.exitDown = false;
+    if (beside && HasCellAt(player, *beside)) {
+        d.exitSpot = beside;
+        player.SetPosition(ToNi(*beside), true);
+    }
+    spdlog::info("vehicles: exiting {}{}", d.config->editorId, atOnce ? " at once" : "");
+    if (atOnce) ForceOut(d, player);
+}
+
+// A boat's unstuck: level on the nearest open water (boat::ChooseOpenWater) round the surface under it, picked down
+// to kUnstuckDepth (a boat on a beach above the lake).
+std::optional<UnstuckPlace> FindOpenWater(RE::TESObjectREFR& ref, const Boat& b, Vec3 origin, float heading)
+{
+    auto* cell = ref.GetParentCell();
+    const auto* base = ref.GetObjectReference();
+    if (!cell || !base) return std::nullopt;
+    const Box box = BoundsOf(*base);
+    const auto water = WaterSurface(*cell, origin, box.max.z + 1000.0F, kUnstuckDepth);
+    if (!water) return std::nullopt;
+    const Basis yaw = RotateZ(-heading);
+    const auto ground = [&](float x, float y, float top) -> std::optional<float> {
+        const Vec3 at = origin + yaw.Apply({x, y, 0});
+        const auto hit = gunfire::Pick(cell, at + kUp * top, at - kUp * kUnstuckDepth, false);
+        return hit ? std::optional(top - (top + kUnstuckDepth) * *hit) : std::nullopt;
+    };
+    const auto spot = boat::ChooseOpenWater(box, b, ground, *water - origin.z);
+    return spot ? std::optional(UnstuckPlace{origin + yaw.Apply(*spot), yaw}) : std::nullopt;
+}
+
+// The trail pose (ChooseTrail) the unstuck key goes back to, in the world: on its wheels upright on the ground there
+// (PlaceOn), else (riding, afloat, flying) level at its origin; its box clear (BoxClear). A truck's pose is kept off
+// where its trailer is now, which the ground picks would take for ground.
+std::optional<TrailPick> FindTrail(Drive& d, RE::TESObjectREFR& ref, Vec3 origin)
+{
+    auto* cell = ref.GetParentCell();
+    const auto* base = ref.GetObjectReference();
+    if (!cell || !base) return std::nullopt;
+    const Box box = BoundsOf(*base);
+    std::optional<std::pair<Vec3, float>> trailer;
+    if (auto towed = d.trailerHandle.get(); d.trailer && towed && towed->GetObjectReference())
+        trailer.emplace(ToVec(towed->data.location), FootprintReach(BoundsOf(*towed->GetObjectReference())));
+    return ChooseTrail(d.trail, box, origin, [&](const TrailPose& pose) -> std::optional<UnstuckPlace> {
+        if (trailer && (pose.origin - trailer->first).Length() < FootprintReach(box) + trailer->second + kUnstuckGap) return std::nullopt;
+        const Basis yaw = RotateZ(-pose.heading);
+        auto place = pose.grounded ? PlaceOn(box, GroundUnder(cell, pose.origin, yaw), {}) : std::optional(UnstuckPlace{});
+        if (!place) return std::nullopt;
+        place = UnstuckPlace{pose.origin + yaw.Apply(place->origin), Compose(yaw, place->axes)};
+        return BoxClear(*cell, box, *place) ? place : std::nullopt;
+    });
+}
+
+// The unstuck key: the chassis stopped dead and moved off where it is stuck, the riders still seated: back along its
+// trail (FindTrail), else onto the nearest clear spot round it (FindUnstuck; a boat onto open water, FindOpenWater).
+// Dropped kUnstuckDrop onto its wheels, unless it goes back to a pose it rode, floated or flew in. A plane too, once it
+// is down and slow; its gear comes down there (plane::GearDown).
+// The chassis is parked, its reference and 3D moved there (Update3DPosition, as ResetFlooded does) and the vehicle
+// built again on the next frame: SetBodyPose on the driven chassis is put straight back where it was stuck.
+void Unstuck(Drive& d, RE::TESObjectREFR& ref)
+{
+    if (d.unstuckCooldown > 0.0F) return Notify(i18n::Text("Wait a moment to reset the vehicle again.").c_str());
+    const auto& b = *d.built;
+    const auto& body = BodyOf(b);
+    const auto frame = FrameOf(body);
+    if (Length(MotionOf(b.np, body)->linearVelocity) * 3.6F > kUnstuckMaxKmh) return Notify(i18n::Text("Slow down to reset the vehicle.").c_str());
+    const Vec3 origin = b.refOrigin + (frame.translation - b.bodyOrigin) * kHavokToGame;
+    const float heading = UprightHeading(frame.rotation);
+    std::optional<UnstuckPlace> place;
+    bool drop = true;
+    if (const auto back = FindTrail(d, ref, origin)) {
+        place = back->place;
+        drop = d.trail.poses[back->index].grounded;
+        spdlog::info("vehicles: {} goes back {} poses along its trail", d.config->editorId, d.trail.poses.size() - back->index);
+        // The pose and the ones after it led here; it is recorded again as the vehicle drives off.
+        d.trail.poses.resize(back->index);
+    } else {
+        place = d.config->boat ? FindOpenWater(ref, *d.config->boat, origin, heading) : FindUnstuck(ref, origin, heading);
+    }
+    if (!place) return Notify(d.config->boat ? i18n::Text("No open water nearby to move the boat to.").c_str() : i18n::Text("No clear ground nearby to set the vehicle on.").c_str());
+    const Pose truck{place->axes, place->origin + kUp * (drop ? kUnstuckDrop : 0.0F)};
+    // Not re-celled here: the drive does it once the chassis is built again (Driving's grid, Tow's trailerGrid), as on
+    // any crossing. Re-celled parked, a reset into the next cell leaves the drawn car behind its body.
+    const auto move = [](RE::TESObjectREFR& moved, const Pose& pose) {
+        moved.SetLocationOnReference(ToNi(pose.origin));
+        moved.SetAngleOnReference(ToNi(RefAngles(pose.rotation)));
+        moved.Update3DPosition(true);
+    };
+    Unbuild(d);
+    move(ref, truck);
+    // A trailer comes too, straight behind; driving hitches it again (Tow).
+    // shortcut: the trailer's own spot is not checked clear; check it as BoxClear does if one ends up inside a wall.
+    if (auto* trailer = d.config->trailer ? TrailerOf(ref) : nullptr) move(*trailer, HitchedPose(truck, *d.config->trailer, 0.0F));
+    d.unstuckCooldown = kUnstuckCooldownSeconds;
+    spdlog::info("vehicles: {} unstuck from {:.0f} {:.0f} {:.0f} to {:.0f} {:.0f} {:.0f}", d.config->editorId, origin.x, origin.y, origin.z,
+        place->origin.x, place->origin.y, place->origin.z);
+}
+
+// Flooded: the engine dies and everyone gets out, onto the nearest dry land (ChooseDryLand), else where an exit
+// finds room (ExitSpot: beside, round the footprint, the roof, the navmesh), else above the roof: never left in a
+// sunk vehicle. The vehicle then offers only a reset (Activate).
+void FloodedOut(Drive& d, RE::PlayerCharacter& player, RE::TESObjectREFR& ref, const Basis& chassis, Vec3 origin, const Box& box, float water)
+{
+    constexpr Box kRider{{-30, -30, 0}, {30, 30, 180}};
+    const float heading = Heading(chassis.c1);
+    auto spot = DryLand(*ref.GetParentCell(), kRider, origin, heading, water);
+    if (!spot) {
+        const auto place = ExitSpot(ref, chassis, origin);
+        spot = place.way == ExitWay::kNone ? origin + chassis.Apply({0, 0, box.max.z + 10.0F}) : place.spot;
+    }
+    spdlog::info("vehicles: {} flooded ({:.0f} deep), out at {:.0f} {:.0f} {:.0f}", d.config->editorId, water - origin.z, spot->x, spot->y, spot->z);
+    Notify(i18n::Format("{} is flooded.", Called(ref, i18n::Text("The vehicle"))).c_str());
+    GetOut(d, player, ref, spot, true);
+}
+
+// The water round a driven vehicle (WaterSurface): a splash as its bottom goes under at speed, a wake along the
+// waterline while it moves through, and out of it once flooded (FloodedOut, which this returns true after). Water that
+// deep over an aircraft in flight (InFlight) is none.
+bool InWater(Drive& d, const Built& b, RE::PlayerCharacter& player, RE::TESObjectREFR& ref, const Basis& chassis, Vec3 origin, float speedKmh,
+    bool inFlight, float delta)
+{
+    constexpr float kProbeAbove = 1000.0F, kSplashMinKmh = 5.0F, kSplashSeconds = 1.0F, kWakeMinKmh = 3.0F;
+    auto* cell = ref.GetParentCell();
+    auto* furniture = ref.GetObjectReference() ? ref.GetObjectReference()->As<RE::TESFurniture>() : nullptr;
+    d.splashCooldown = std::max(0.0F, d.splashCooldown - delta);
+    d.waterZ.reset();
+    if (!cell || !furniture) return false;
+    const Box box = BoundsOf(*furniture);
+    std::uint32_t hitBody = 0;
+    auto water = WaterSurface(*cell, origin, box.max.z + kProbeAbove, 50.0F, &hitBody);
+    // A hover car floods only once its dead engine has dropped it in.
+    if (!d.config->boat && !(d.config->hover && d.powered) && Flooded(water, origin.z, FloodDepth(*d.config, box.max.z))) {
+        if (!inFlight) {
+            spdlog::info("vehicles: {} water at {:.0f} is {}", d.config->editorId, *water, BodyName(b, hitBody));
+            FloodedOut(d, player, ref, chassis, origin, box, *water);
+            return true;
+        }
+        if (!std::exchange(d.skyWaterLogged, true))
+            spdlog::info("vehicles: {} in flight at {:.0f} {:.0f} {:.0f}, {:.0f} km/h: water {:.0f} over it left out ({})", d.config->editorId, origin.x,
+                origin.y, origin.z, speedKmh, *water - origin.z, BodyName(b, hitBody));
+        water.reset();
+    }
+    d.waterZ = water;
+    const bool wet = water && *water > origin.z;
+    const Vec3 middle = origin + chassis.Apply({box.Middle().x, box.Middle().y, 0});
+    if (wet && !std::exchange(d.wet, wet) && speedKmh >= kSplashMinKmh && d.splashCooldown <= 0.0F) {
+        static REL::Relocation<void (*)(float, const RE::NiPoint3&)> splash{ids::PlaySplashEffects};
+        splash(d.config->physics.mass, RE::NiPoint3{middle.x, middle.y, *water});
+        d.splashCooldown = kSplashSeconds;
+    }
+    d.wet = wet;
+    if (const auto& boat = d.config->boat) {
+        // The foam (WakeRules.h) on the surface round the hull, and the spray at its stem, by its speed along its course.
+        const auto& moving = MotionOf(b.np, BodyOf(b))->linearVelocity;
+        const float aheadKmh = wake::CourseKmh(chassis, {moving.x, moving.y, moving.z});
+        marks::LayFoam(ref.GetFormID(), cell, wet ? wake::Heads(*boat, chassis, origin, *water, aheadKmh) : std::vector<wake::FoamHead>{});
+        d.sprayCooldown = std::max(0.0F, d.sprayCooldown - delta);
+        if (const float interval = wake::SprayInterval(aheadKmh); wet && boat->spray && interval > 0.0F && d.sprayCooldown <= 0.0F) {
+            static REL::Relocation<void (*)(float, const RE::NiPoint3&)> splash{ids::PlaySplashEffects};
+            const Vec3 stem = origin + chassis.Apply({0, boat->halfLength, 0});
+            splash(wake::SpraySize(d.config->physics.mass, aheadKmh, boat->topSpeedKmh), RE::NiPoint3{stem.x, stem.y, *water});
+            d.sprayCooldown = interval;
+        }
+    }
+    // The wake (WakeStrokeOf), while the surface crosses the hull: a boat's from its hull, the rest from their bounds
+    // (a rowboat's bounds reach out to its oar blades). A size-0 AddRipple draws nothing but keeps the simulation
+    // running, which stops 10 s after the last ripple.
+    static REL::Relocation<void**> system{RE::ID::TESWaterSystem::Singleton};
+    if (!wet || *water > origin.z + box.max.z || speedKmh < kWakeMinKmh || !*system) {
+        d.wakeLast.clear();
+        return false;
+    }
+    static REL::Relocation<void (*)(void*, const RE::NiPoint3&, float)> ripple{ids::WaterAddRipple};
+    ripple(*system, RE::NiPoint3{origin.x, origin.y, *water}, 0.0F);
+    const auto& boat = d.config->boat;
+    const auto points = WakePoints(boat ? Box{{-boat->halfBeam, -boat->halfLength, 0}, {boat->halfBeam, boat->halfLength, 0}} : box);
+    const bool fresh = d.wakeLast.size() != points.size();
+    d.wakeLast.resize(points.size());
+    static REL::Relocation<RE::BSTArray<RE::NiPoint2>*> strokes{ids::WaterDisplaceOffsets}, lastStrokes{ids::WaterLastDisplaceOffsets};
+    const Vec3 at = ToVec(player.data.location);
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const Vec3 now = origin + chassis.Apply(points[i]);
+        if (const auto stroke = fresh ? std::nullopt : WakeStrokeOf(d.wakeLast[i], now, at)) {
+            // Render reads the two arrays index for index.
+            strokes->push_back({stroke->x, stroke->y});
+            lastStrokes->push_back({stroke->lastX, stroke->lastY});
+        }
+        d.wakeLast[i] = now;
+    }
+    return false;
+}
+
+// The player on the seat of the chassis as this frame draws it: its 3D root, which the Dynamic job list has already
+// moved to the body plus the step's remainder (bhkNPCollisionObject::UpdateWorldData). A leaning two-wheeler takes its
+// rider with it, and a cab that turns its driver round its pivot.
+void Place(Drive& d, RE::PlayerCharacter& player, const RE::NiAVObject& root)
+{
+    const Basis chassis = FromNi(root.world.rotate);
+    const Vec3 eye = FirstPerson() ? d.seat + d.config->firstPersonEye + d.head.shift : d.seat;
+    const Vec3 seat = d.turret ? OnTurret(eye, d.turret->pivot, d.cabYaw) : eye;
+    const Basis lean = AxisRotation(kForward, d.bodyLean);
+    d.seatOnRoot = lean.Apply(seat);
+    d.eyeMove = FirstPerson() ? UnderLeaningEye(Steadied(chassis, d.steady.up).Apply(lean.c2)) + kUp * (d.steady.height - root.world.translate.z) : Vec3{};
+    d.seatOnRoot = d.seatOnRoot + chassis.ApplyInverse(d.eyeMove);
+    // Past the edge of the world the rider stays behind rather than be left in no cell (HasCellAt).
+    if (const Vec3 at = ToVec(root.world.translate) + chassis.Apply(d.seatOnRoot); HasCellAt(player, at)) player.SetPosition(ToNi(at), true);
+    HoldRider(player);
+    player.SetHeading(RiderHeading(d, chassis) + d.headingOffset + (FirstPerson() ? 0.0F : d.cabYaw));
+}
+
+// Ahead of the engine's player update, which aims the camera from where the player stands and updates the skeleton
+// the frame draws. After it, the riders would sit on the next frame's predicted chassis, a frame ahead of the one
+// drawn, and shake.
+void Seat(RE::PlayerCharacter& player, float delta)
+{
+    if (!drive || drive->standing) return;
+    auto& d = *drive;
+    const auto ref = SeatedVehicle(player);
+    if (!ref || ref->GetHandle() != d.handle || Destroyed(*ref)) return;
+    auto* root = ref->Get3D();
+    if (!root) return;
+    if (d.built && d.built->lean && root == d.built->collision->sceneObject) {
+        auto& b = *d.built;
+        d.footDown = d.config->rider.feet && FootDown(d.footDown, d.haveVelocity ? d.lastVelocity.Length() : 0.0F);
+        d.footShare = Approach(d.footShare, d.footDown ? 1.0F : 0.0F, delta / kFootSeconds);
+        SpringOver(d.bodyLean, d.bodyLeanRate, d.footDown ? kStandLean : BodyLean(d.felt.x), kBodyLeanSpring, delta);
+        b.lean->local.rotate = ToNi(Compose(AxisRotation(kForward, d.bodyLean), FromNi(b.leanRest.rotate)));
+        UpdateNode(b.lean.get());
+    }
+    // The chase camera of a seated player stays put in the world as the chassis turns: it turns with it through the
+    // free rotation, and the player's own orbit adds to it.
+    const Basis chassis = FromNi(root->world.rotate);
+    const float heading = d.config->plane && d.lastChassisHeading ? plane::ViewHeading(*d.lastChassisHeading, chassis, delta) : Heading(chassis.c1);
+    auto* camera = RE::PlayerCamera::GetSingleton();
+    if (const auto third = camera && d.lastChassisHeading && !FirstPerson() ? camera->GetState<RE::ThirdPersonState>() : nullptr)
+        third->freeRotation.x += std::remainder(heading - *d.lastChassisHeading, 2.0F * kPi);
+    d.lastChassisHeading = heading;
+    if (!smoothCameraOn || !FirstPerson()) d.steady.started = false;
+    StepSteady(d.steady, chassis.c2, root->world.translate.z, delta);
+    Place(d, player, *root);
+    d.placed = true;
+    // SetPosition moves only the 3D root's local (Actor::SetPosition): its world, read by the camera, follows it now.
+    if (auto* body = player.Get3D(false)) UpdateNode(body);
+}
+
+bool InSky(const RE::TESObjectCELL& cell) { return cell.worldSpace && cell.worldSpace->skyCell == &cell; }
+
+// Whether the ground under `at` is loaded. A ship in the sky cell is loaded where the ground is not.
+bool OverLoadedGround(const RE::TESObjectCELL& cell, Vec3 at)
+{
+    if (!cell.worldSpace) return false;
+    const auto found = cell.worldSpace->cellMap.find(ExteriorCellKey(at));
+    return found != cell.worldSpace->cellMap.end() && found->second && found->second->IsAttached();
+}
+
+// Sets an airship's 3D root and reference at `origin`, turned to `heading`; the engine moves its keyframed hull after.
+void PlaceAirship(std::array<int, 2>& lastGrid, RE::TESObjectREFR& ref, RE::NiAVObject& root, Vec3 origin, float heading)
+{
+    root.local.translate = ToNi(origin);
+    root.local.rotate = ToNi(RotateZ(-heading));
+    UpdateNode(&root);
+    // The reference setters only record the position (saves, cell, AI); the 3D was moved above.
+    ref.SetLocationOnReference(ToNi(origin));
+    ref.SetAngleOnReference({0, 0, heading});
+    if (auto* cell = ref.GetParentCell(); cell && cell->IsExterior() && !InSky(*cell)) {
+        if (const auto grid = ExteriorCell(origin); grid != lastGrid) {
+            lastGrid = grid;
+            UpdateParentCell(&ref);
+        }
+    }
+}
+
+// The hull's keyframed body, if it is where the ship is (not just loaded or moved).
+const RE::hknpBody* HullBody(const RE::TESObjectREFR& ref)
+{
+    auto* collision = Chassis(ref.Get3D());
+    const auto* body = collision ? collision->GetBody() : nullptr;
+    constexpr float kAway = 300.0F;
+    return body && body->m_motionId.m_value != 0 && (FrameOf(*body).translation * kHavokToGame - ToVec(ref.data.location)).Length() < kAway ? body : nullptr;
+}
+
+RE::hknpBSWorld* HavokOf(const RE::TESObjectREFR& ref)
+{
+    const auto* cell = ref.GetParentCell();
+    auto* world = cell ? cell->GetbhkWorld() : nullptr;
+    return world ? world->m_worldNP.get() : nullptr;
+}
+
+// Moves the hull's body: its origin at `velocity` (m/s), turning at `yaw`.
+void PushHull(const RE::TESObjectREFR& ref, Vec3 velocity, float yaw)
+{
+    auto* np = HavokOf(ref);
+    const auto* body = np ? HullBody(ref) : nullptr;
+    if (!body) return;
+    const auto& com = MotionOf(np, *body)->centerOfMassAndMassFactor;
+    const Vec3 arm = Vec3{com.x, com.y, com.z} - FrameOf(*body).translation;
+    const Vec3 at = velocity + Vec3{arm.y, -arm.x, 0} * yaw;
+    np->SetBodyVelocity(BodyId(body->m_id.m_value), RE::hkVector4f{at.x, at.y, at.z, 0}, RE::hkVector4f{0, 0, -yaw, 0});
+}
+
+// Where the hull's body carries whoever walks its decks this frame: their controllers are shown the physics step's
+// remainder ahead as well. False: there is no body to go by.
+// The engine moves a keyframed body after its node over a time it then does not step, so a ship moved by its node alone
+// would shake under everyone aboard.
+bool HullPose(const RE::TESObjectREFR& ref, const airship::State& s, Basis& chassis, Vec3& origin)
+{
+    const auto* body = HavokOf(ref) ? HullBody(ref) : nullptr;
+    if (!body) return false;
+    // bhkWorld's remainder is two floats past its step time (OG 1.10.163 and AE 1.11.240, SetDeltaTime).
+    static REL::Relocation<float*> stepTime{ids::PhysicsStepTime};
+    const float left = stepTime.get()[2];
+    const auto frame = FrameOf(*body);
+    const float heading = UprightHeading(frame.rotation);
+    const Vec3 bow{std::sin(heading), std::cos(heading), 0}, starboard{bow.y, -bow.x, 0};
+    origin = (frame.translation + (bow * s.speed + starboard * s.drift + kUp * s.climb) * left) * kHavokToGame;
+    chassis = RotateZ(-(heading + s.yaw * left));
+    return true;
+}
+
+// An airship's flight (AirshipRules.h). It has no Havok vehicle: its reference and 3D root are moved here, and the
+// engine moves the keyframed hull body to the root (bhkNPCollisionObject::UpdateWorldData; ANIMSTATIC, so a character
+// standing on it keeps its velocity: the decks carry their walkers). Picks leave layer 2 out, so its own hull is none.
+// The ground pick is from the root (the helm, on the deck); the obstacle picks from the hull box's face the way it
+// moves, at its keel, middle and top. It is held short of the edge of the world as a rotorcraft is, and `room` (m)
+// short of where a route ends. `powered`: its engines run, their props and loops with the telegraph. Returns its height
+// over the ground (m). `hulled`: with no one at the helm it is drawn where its body is (HullPose), which is moved instead.
+float StepAirship(Flight& f, RE::TESObjectREFR& ref, RE::NiAVObject& root, const Config& config, const airship::Controls& controls, bool powered,
+    float room, Basis& chassis, Vec3& origin, float delta, bool hulled = false)
+{
+    const auto& a = *config.airship;
+    auto* cell = ref.GetParentCell();
+    if (!cell) return 0.0F;
+    const float heading = Heading(chassis.c1);
+    const Vec3 forward{std::sin(heading), std::cos(heading), 0};
+    const Vec3 right{forward.y, -forward.x, 0};
+    const bool astern = f.air.speed < 0 || (f.air.speed == 0 && controls.telegraph < 0);
+    const Vec3 way = f.air.Way() > 0.1F ? Unit(forward * f.air.speed + right * f.air.drift) : astern ? forward * -1.0F : forward;
+    const float reach = airship::PickReach(f.air.Way(), a) * kHavokToGame;
+    float ahead = rotor::EdgeDistance(origin, way, reach, [&](Vec3 at) { return HasCellAt(ref, at); });
+    const float face = astern ? a.hullMin.y : a.hullMax.y;
+    const auto look = [&](Vec3 point) {
+        const Vec3 from = origin + chassis.Apply(point);
+        if (const auto hit = gunfire::Pick(cell, from, from + way * reach, false)) ahead = std::min(ahead, *hit * reach);
+    };
+    const bool drifting = std::abs(f.air.drift) > 0.5F;
+    for (const float z : {a.hullMin.z, (a.hullMin.z + a.hullMax.z) / 2, a.hullMax.z}) {
+        look({0, face, z});
+        if (drifting) look({f.air.drift > 0 ? a.hullMax.x : a.hullMin.x, (a.hullMin.y + a.hullMax.y) / 2, z});
+    }
+    const float height = HeightAboveGround(ref, origin);
+    const float clear = std::min(ahead >= rotor::kNoEdge ? airship::kClear : ahead * kGameToHavok, room + airship::kStandOff);
+    f.air = airship::Fly(f.air, controls, a, height * kGameToHavok, clear, delta);
+
+    const float turned = hulled ? heading : heading + f.air.yaw * delta;
+    const Vec3 bow{std::sin(turned), std::cos(turned), 0}, starboard{bow.y, -bow.x, 0};
+    const Vec3 velocity = bow * f.air.speed + starboard * f.air.drift + kUp * f.air.climb;
+    if (!hulled) origin = origin + velocity * (kHavokToGame * delta);
+    chassis = RotateZ(-turned);
+    PlaceAirship(f.grid, ref, root, origin, turned);
+    // After the node's update, which sets the body's velocity too.
+    if (hulled) PushHull(ref, velocity, f.air.yaw);
+
+    if (std::exchange(f.root, &root) != &root) {
+        f.props.clear();
+        f.jets.clear();
+    }
+    const auto turn = [&](auto& nodes, const std::vector<Rotor>& parts, float angle) {
+        if (nodes.empty())
+            for (const auto& part : parts) {
+                RE::NiPointer<RE::NiAVObject> node{root.GetObjectByName(RE::BSFixedString(part.node))};
+                if (!node) spdlog::warn("vehicles: {} has no node {}; it does not turn", config.editorId, part.node);
+                const auto rest = node ? node->local : RE::NiTransform{};
+                nodes.emplace_back(std::move(node), rest);
+            }
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            auto& [node, rest] = nodes[i];
+            if (!node) continue;
+            node->local.rotate = ToNi(Compose(AxisRotation(Unit(parts[i].axis), angle), FromNi(rest.rotate)));
+            UpdateNode(node.get());
+        }
+    };
+    f.propAngle = std::fmod(f.propAngle + airship::PropTurn(a.rpm, powered ? controls.telegraph : 0.0F, delta), 2.0F * std::numbers::pi_v<float>);
+    turn(f.props, a.props, f.propAngle);
+    f.jetDeg = Approach(f.jetDeg, powered ? a.jetDeg * controls.telegraph : 0.0F, airship::kJetRate * delta);
+    turn(f.jets, a.jets, f.jetDeg * kDegToRad);
+    {
+        const std::scoped_lock guard(lightsLock);
+        ShowSpotlights(ref, Lit(ref));
+    }
+    FlightSounds(f, config, ref, &root, controls.telegraph, powered);
+    if ((f.logTimer += delta) >= 1.0F) {
+        f.logTimer = 0;
+        spdlog::debug("vehicles: airship {:.0f} km/h, telegraph {:.2f}, climb {:.1f} m/s, yaw {:.1f} deg/s, {:.0f} over the ground, {:.0f} clear ahead, at {:.0f} {:.0f} {:.0f}",
+            f.air.speed * 3.6F, controls.telegraph, f.air.climb, f.air.yaw / kDegToRad, height, ahead, origin.x, origin.y, origin.z);
+    }
+    return height * kGameToHavok;
+}
+
+// At the helm: W/S held speed it up and slow it (let go, it keeps its way), Shift fast, A/D turn, C/Ctrl climb and sink,
+// Space stops it (W or S calls that off), L lands where it is (C or Space calls it off). Out of fuel or landing it brakes by itself: with
+// no way to brake it could never be left to land.
+void FlyAirship(Drive& d, RE::TESObjectREFR& ref, RE::NiAVObject& root, Basis& chassis, Vec3& origin, float& speedKmh, float delta)
+{
+    // Mooring (Berth) moves it: it comes to rest there.
+    if (berthing && berthing->ship == ref.GetFormID()) {
+        d.flight.air = {};
+        d.landing = d.stopping = false;
+        d.throttle = 0;
+        speedKmh = 0;
+        return;
+    }
+    const auto input = Analog(d.keys);
+    d.powered = !d.config->fuel || fuel::Burn(ref, d.config->fuelRate, std::abs(d.throttle), delta, *d.config) > 0.0F;
+    d.throttle = d.powered && !d.landing ? airship::Telegraph(-input.positionY) : 0.0F;
+    if (d.throttle != 0 || d.flight.air.Way() == 0) d.stopping = false;
+    float climb = d.powered ? float(d.climb) - float(d.descend) : 0.0F;
+    if (d.landing) climb = airship::LandClimb(climb, d.flight.air);
+    const airship::Controls controls{d.throttle, input.positionX, climb, d.boostHeld, d.powered && !d.landing, d.stopping};
+    const float height = StepAirship(d.flight, ref, root, *d.config, controls, d.powered, airship::kClear, chassis, origin, delta);
+    if (d.landing && airship::Landed(height, d.flight.air)) {
+        d.landing = false;
+        Notify(i18n::Text("Landed").c_str());
+    }
+    speedKmh = d.flight.air.Way() * 3.6F;
+    d.fastLoading = FastLoading(d.fastLoading, speedKmh);
+}
+
+// An airship's engine loops (its catalog `motor` and `flight`) while its engines run, pitched by the telegraph's size
+// over their `pitch`; stopped with their stop sound.
+void FlightSounds(Flight& f, const Config& config, RE::TESObjectREFR& ref, RE::NiAVObject* at, float telegraph, bool on)
+{
+    const auto found = assets.find(ref.GetObjectReference());
+    if (found == assets.end()) return;
+    for (const char* name : {"motor", "flight"}) {
+        const auto sound = config.sounds.find(name);
+        const auto forms = found->second.sounds.find(name);
+        if (sound == config.sounds.end() || forms == found->second.sounds.end()) continue;
+        auto loop = f.loops.find(name);
+        if (!on) {
+            if (loop == f.loops.end()) continue;
+            loop->second.Stop();
+            f.loops.erase(loop);
+            StartSound(forms->second.stop, at);
+            continue;
+        }
+        if (loop == f.loops.end()) loop = f.loops.emplace(name, StartSound(forms->second.start, at)).first;
+        const auto range = sound->second.pitch.value_or(kEnginePitch);
+        loop->second.SetFrequency(range[0] + (range[1] - range[0]) * std::min(std::abs(telegraph), 1.0F));
+    }
+}
+
+// --- Planned routes (Fusion Map) ----------------------------------------------------------------------------
+//
+// Plan route in an airship's vehicle menu opens Fusion Map to pick a destination; the ship then climbs to cruise height,
+// turns and flies there by itself (AirshipRules.h Pilot), and comes down until its deck touches the ground. A route to
+// another worldspace climbs, then jumps: the player aboard goes through the engine's loading screen (teammates follow
+// them, as the engine brings them along), and the ship is set at cruise height over the destination once its cells
+// load. It flies only while its 3D is loaded. Taking the helm or Cancel route ends it.
+
+constexpr float kRouteMapSeconds = 2.0F;
+// How far past the bow the route reads the ground it climbs over (game units, ~70 m): inside the loaded cells.
+constexpr float kLookAhead = 5000.0F;
+// A jump with no height of its own (a spot, not a location) puts the player this high (game units), held there until
+// the destination's ground is picked; given up on after kJumpWaitSeconds.
+constexpr float kJumpHeight = 20000.0F;
+constexpr float kGroundWaitSeconds = 10.0F, kJumpWaitSeconds = 60.0F;
+constexpr float kCountdownSeconds = 10.0F;
+// The player is held on the deck a moment after the ship is set down, while its keyframed hull catches up with the 3D.
+constexpr float kSettleSeconds = 0.5F;
+
+// The top of the ground, statics, trees, props or water over (at.x, at.y), picked from high above `at`.
+std::optional<float> GroundTop(RE::TESObjectCELL& cell, Vec3 at)
+{
+    constexpr float kSpan = 30000.0F;
+    constexpr auto layer = [](RE::COL_LAYER l) { return 1ULL << std::to_underlying(l); };
+    // Water is looked for no higher than this over the ground, under the engine's ceiling.
+    constexpr float kDeepest = 4000.0F;
+    constexpr std::uint64_t kLayers = layer(RE::COL_LAYER::kStatic) | layer(RE::COL_LAYER::kTerrain) | layer(RE::COL_LAYER::kGround) |
+        layer(RE::COL_LAYER::kTrees) | layer(RE::COL_LAYER::kProps);
+    auto* world = cell.GetbhkWorld();
+    auto* np = world ? world->m_worldNP.get() : nullptr;
+    if (!np) return std::nullopt;
+    std::uint32_t body = 0;
+    const Vec3 end = at - kUp * kSpan;
+    auto hit = PickOn(cell, at + kUp * kSpan, end, kLayers, &body);
+    // The engine boxes in the loaded cells with bodies of no layer, the ceiling 200 m over the highest land: it is not ground.
+    const auto& bodies = np->m_bodyManager.m_bodies;
+    if (hit && body < static_cast<std::uint32_t>(bodies.size()) && !(bodies[body].m_collisionFilterInfo & 0x7F)) hit = PickOn(cell, *hit - kUp * 1000.0F, end, kLayers);
+    if (!hit) return std::nullopt;
+    return WaterSurface(cell, *hit, kDeepest, 0.0F).value_or(hit->z);
+}
+
+// The player through a loading screen into another worldspace.
+void MoveTo(RE::TESObjectREFR& ref, RE::TESWorldSpace& world, Vec3 at, const RE::NiPoint3& angle)
+{
+    MoveObjectTo(ref, nullptr, &world, at, angle);
+}
+
+// Whether `world` has a cell at `at`. Its cell map has only those read in so far: the rest are asked for.
+bool WorldHasCellAt(RE::TESWorldSpace& world, Vec3 at)
+{
+    if (const auto found = world.cellMap.find(ExteriorCellKey(at)); found != world.cellMap.end() && found->second) return true;
+    static REL::Relocation<RE::TESObjectCELL* (*)(RE::TESWorldSpace*, std::int32_t, std::int32_t)> loadCell{ids::WorldLoadCell};
+    const auto [x, y] = ExteriorCell(at);
+    return loadCell(&world, x, y) != nullptr;
+}
+
+bool Aboard(RE::PlayerCharacter& player, const Airship& a, Vec3 origin, const Basis& chassis)
+{
+    const Vec3 p = chassis.ApplyInverse(ToVec(player.data.location) - origin);
+    return p.x >= a.hullMin.x && p.x <= a.hullMax.x && p.y >= a.hullMin.y && p.y <= a.hullMax.y && p.z >= a.hullMin.z && p.z <= a.hullMax.z;
+}
+
+// The hull box alone also matches the same coordinates in another worldspace.
+bool AboardShip(RE::PlayerCharacter& player, const RE::TESObjectREFR& ship, const Airship& a)
+{
+    const auto* at = player.GetParentCell();
+    const auto* shipCell = ship.GetParentCell();
+    return at && shipCell && at->worldSpace == shipCell->worldSpace && Aboard(player, a, ToVec(ship.data.location), RotateZ(-ship.data.angle.z));
+}
+
+void EndVoyage(const std::string& note)
+{
+    if (!voyage) return;
+    maplink::HideRoute(voyage->ship);
+    if (auto* ship = RE::TESForm::GetFormByID<RE::TESObjectREFR>(voyage->ship); ship && ConfigOf(ship)) {
+        FlightSounds(voyage->flight, *ConfigOf(ship), *ship, ship->Get3D(), 0.0F, false);
+        PushHull(*ship, {}, 0.0F);
+    }
+    if (auto* player = RE::PlayerCharacter::GetSingleton(); player && voyage->riding)
+        if (auto* controller = ControllerOf(*player)) controller->fakeSupport = false;
+    if (auto* smoke = voyage->signal ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(voyage->signal) : nullptr) Remove(smoke->GetHandle());
+    voyage.reset();
+    if (!note.empty()) Notify(note.c_str());
+}
+
+RE::TESObjectREFR* HomeShip();
+
+// Power armor standing on the home ship's decks (its frames, and any the player parked), by its place in the ship's frame.
+struct DeckArmor {
+    std::uint32_t id = 0;
+    Spot spot;
+};
+std::vector<DeckArmor> deckArmor;
+float deckArmorTimer = 0;
+
+void Jump(Voyage& v, RE::PlayerCharacter& player, RE::TESObjectREFR& ship, Vec3 origin, const Basis& chassis)
+{
+    auto* world = RE::TESForm::GetFormByID<RE::TESWorldSpace>(v.to.world);
+    const Vec3 riding = chassis.ApplyInverse(ToVec(player.data.location) - origin);
+    const Vec3 deck = Vec3{v.to.x, v.to.y, v.to.z ? *v.to.z + airship::kCruiseHeight * kHavokToGame : kJumpHeight} + chassis.Apply(riding);
+    if (!world || !WorldHasCellAt(*world, deck)) {
+        spdlog::warn("vehicles: worldspace {:08X} has no cell at {:.0f} {:.0f}", v.to.world, deck.x, deck.y);
+        return EndVoyage(i18n::Format("{} cannot reach that world.", garage::DisplayName(ship)));
+    }
+    spdlog::info("vehicles: {:08X} jumps to worldspace {:08X} at {:.0f} {:.0f}", ship.GetFormID(), v.to.world, v.to.x, v.to.y);
+    if (const auto* config = ConfigOf(&ship)) FlightSounds(v.flight, *config, ship, ship.Get3D(), 0.0F, false);
+    v.riding = riding;
+    v.arriving = v.settled = 0;
+    static const Drive nobody;
+    v.crew.clear();
+    for (const auto* companion : FindCompanions(nobody, player)) v.crew.push_back(companion->GetFormID());
+    if (const auto* cell = ship.GetParentCell(); cell && InSky(*cell)) UpdateParentCell(&ship);
+    // Ahead of the player: once this world unloads, a temporary reference is out of memory and cannot be moved.
+    if (&ship == HomeShip())
+        for (const auto& one : deckArmor)
+            if (auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(one.id); ref && !ref->IsDeleted() && !ref->IsDisabled())
+                MoveTo(*ref, *world, deck + chassis.Apply(one.spot.at - riding), {0, 0, ship.data.angle.z + one.spot.heading});
+    MoveTo(player, *world, deck, player.data.angle);
+}
+
+// After a jump: the player waits in the air for the destination's cells, then the ship is set at cruise height over
+// the destination with the player where they stood on it, and flies the rest of the route.
+void Arrive(Voyage& v, RE::PlayerCharacter& player, RE::TESObjectREFR& ship, float delta)
+{
+    v.arriving += delta;
+    auto* world = RE::TESForm::GetFormByID<RE::TESWorldSpace>(v.to.world);
+    auto* cell = player.GetParentCell();
+    if (!world || !cell || cell->worldSpace != world || !cell->GetbhkWorld()) {
+        if (v.arriving > kJumpWaitSeconds) EndVoyage(i18n::Format("{} could not cross to that world.", garage::DisplayName(ship)));
+        return;
+    }
+    HoldRider(player);
+    const float heading = ship.data.angle.z;
+    if (!v.landing) {
+        const auto ground = GroundTop(*cell, {v.to.x, v.to.y, 0});
+        if (!ground && v.arriving < kGroundWaitSeconds) return;
+        v.landing = Vec3{v.to.x, v.to.y, ground.value_or(v.to.z.value_or(0.0F)) + airship::kCruiseHeight * kHavokToGame};
+        MoveTo(ship, *world, *v.landing, {0, 0, heading});
+    }
+    player.SetPosition(ToNi(*v.landing + RotateZ(-heading).Apply(*v.riding)), true);
+    auto* root = ship.Get3D();
+    if (!root) {
+        if (v.arriving > kJumpWaitSeconds) EndVoyage(i18n::Format("{} could not cross to that world.", garage::DisplayName(ship)));
+        return;
+    }
+    PlaceAirship(v.flight.grid, ship, *root, *v.landing, heading);
+    if ((v.settled += delta) < kSettleSeconds) return;
+    if (auto* controller = ControllerOf(player)) controller->fakeSupport = false;
+    spdlog::info("vehicles: {:08X} arrived in worldspace {:08X} at {:.0f} {:.0f} {:.0f}", ship.GetFormID(), v.to.world, v.landing->x, v.landing->y, v.landing->z);
+    // The engine brings along whom it will, but to no deck: the ship was not there yet.
+    constexpr float kOnDeck = 400.0F;
+    BringTeam(player, std::exchange(v.crew, {}), kOnDeck);
+    v.riding.reset();
+    v.landing.reset();
+    v.leg = airship::Leg::kCruise;
+}
+
+void Voyaging(RE::PlayerCharacter& player, float delta)
+{
+    if (!voyage) return;
+    auto& v = *voyage;
+    const auto countdown = std::exchange(v.countdown, std::nullopt);
+    auto* ship = RE::TESForm::GetFormByID<RE::TESObjectREFR>(v.ship);
+    const auto* config = ship && !ship->IsDeleted() && !ship->IsDisabled() ? ConfigOf(ship) : nullptr;
+    if (!config || !config->airship || Destroyed(*ship)) return EndVoyage({});
+    if (drive && !drive->standing && drive->handle == ship->GetHandle()) return;
+    if (v.riding) return Arrive(v, player, *ship, delta);
+    if ((v.mapTimer -= delta) <= 0) {
+        v.mapTimer = kRouteMapSeconds;
+        maplink::ShowRoute(*ship, v.to);
+    }
+    auto* root = ship->Get3D();
+    auto* cell = ship->GetParentCell();
+    if (!root || !cell || cell->IsInterior() || !cell->GetbhkWorld() || !OverLoadedGround(*cell, ToVec(ship->data.location))) {
+        PushHull(*ship, {}, 0.0F);
+        return FlightSounds(v.flight, *config, *ship, root, 0.0F, false);
+    }
+    const auto& a = *config->airship;
+    Basis chassis = FromNi(root->world.rotate);
+    Vec3 origin = ToVec(ship->data.location);
+    const bool hulled = HullPose(*ship, v.flight.air, chassis, origin);
+    const bool here = cell->worldSpace && cell->worldSpace->GetFormID() == v.to.world;
+    // A save loads the ship where it was: a leg for the other side of the jump climbs again from there.
+    if (here ? v.leg == airship::Leg::kJump : v.leg != airship::Leg::kJump) v.leg = airship::Leg::kClimb;
+    const float heading = Heading(chassis.c1);
+    const Vec3 forward{std::sin(heading), std::cos(heading), 0}, right{forward.y, -forward.x, 0};
+    // Nothing picked under it (cells still loading): held where it is.
+    // Coming down over a signal, what it hovers over is the smoke.
+    const bool overSignal = v.signal && v.leg == airship::Leg::kDescend && v.to.z;
+    const float ground = overSignal ? *v.to.z : GroundTop(*cell, origin).value_or(origin.z - airship::kCruiseHeight * kHavokToGame);
+    float top = ground;
+    for (const float past : {a.hullMax.y, a.hullMax.y + kLookAhead})
+        for (const float aside : {a.hullMin.x, 0.0F, a.hullMax.x})
+            if (const auto t = GroundTop(*cell, origin + forward * past + right * aside)) top = std::max(top, *t);
+    const Vec3 offset = Vec3{v.to.x - origin.x, v.to.y - origin.y, 0} * kGameToHavok;
+    auto course = airship::Pilot(v.leg, offset, here, heading, (origin.z - ground) * kGameToHavok, (top - ground) * kGameToHavok, v.flight.air, a);
+    v.leg = course.leg;
+    if (auto* ramp = v.berth && here && v.leg == airship::Leg::kDescend ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(v.berth) : nullptr;
+        ramp && StartBerth(*ship, ramp))
+        return;
+    if (v.signal && v.leg == airship::Leg::kDescend && (origin.z - ground) * kGameToHavok <= airship::kSignalHeight) {
+        spdlog::info("vehicles: {:08X} hovers at {:.0f}, over {:.0f}", v.ship, origin.z, ground);
+        return EndVoyage(i18n::Format("{} is overhead. Look up at it to go aboard.", garage::DisplayName(*ship)));
+    }
+    if (v.leg == airship::Leg::kArrived) return EndVoyage(i18n::Format("{} has arrived.", garage::DisplayName(*ship)));
+    if (v.leg == airship::Leg::kJump) {
+        // Seated (a bench, a docked vertibird) the loading screen would take the player and leave the seat behind.
+        if (Aboard(player, a, origin, chassis) && !drive && player.DoGetSitSleepState() == RE::SIT_SLEEP_STATE::kNormal) {
+            v.countdown = countdown.value_or(kCountdownSeconds + delta) - delta;
+            if (*v.countdown <= 0.0F) {
+                v.countdown.reset();
+                return Jump(v, player, *ship, origin, chassis);
+            }
+        } else if (!std::exchange(v.waitTold, true)) {
+            spdlog::info("vehicles: {:08X} waits for the player to come aboard", ship->GetFormID());
+            Notify(i18n::Format("{} waits for you aboard before it leaves this world.", garage::DisplayName(*ship)).c_str());
+        }
+    }
+    const bool powered = !config->fuel || fuel::Burn(*ship, config->fuelRate, std::abs(course.controls.telegraph), delta, *config) > 0.0F;
+    if (!powered) course.controls = {};
+    StepAirship(v.flight, *ship, *root, *config, course.controls, powered, course.room, chassis, origin, delta, hulled);
+}
+
+void ShowCountdown()
+{
+    static bool shown = false;
+    const bool show = voyage && voyage->countdown;
+    if (!show && !shown) return;
+    shown = show;
+    if (!show) return ui::Announce({}, settings::HudLook());
+    const auto* world = RE::TESForm::GetFormByID<RE::TESWorldSpace>(voyage->to.world);
+    const char* name = world ? world->GetFullName() : nullptr;
+    const int seconds = static_cast<int>(std::ceil(*voyage->countdown));
+    ui::Announce(i18n::Format("Crossing to {} in {}", std::string(name && *name ? name : voyage->to.name.c_str()), seconds), settings::HudLook());
+}
+
+void EndDrift()
+{
+    if (!drifter) return;
+    if (auto* ship = RE::TESForm::GetFormByID<RE::TESObjectREFR>(drifter->ship); ship && ConfigOf(ship)) {
+        FlightSounds(drifter->flight, *ConfigOf(ship), *ship, ship->Get3D(), 0.0F, false);
+        PushHull(*ship, {}, 0.0F);
+    }
+    drifter.reset();
+}
+
+// A new order for the ship calls off its glide onto a berth, which would go on placing it each frame.
+void EndBerth(const RE::TESObjectREFR& ship)
+{
+    if (!berthing || berthing->ship != ship.GetFormID()) return;
+    PushHull(ship, {}, 0.0F);
+    berthing.reset();
+}
+
+// The airship flies on without its pilot (Adrift), its engine loops with it.
+void LeaveHelm(Drive& d)
+{
+    const auto ref = d.handle.get();
+    if (!d.config->airship || !ref || Destroyed(*ref)) return;
+    const bool landing = std::exchange(d.landing, false);
+    if (!landing && d.flight.air.Way() < airship::kStopped) return;
+    EndDrift();
+    drifter = Drifter{ref->GetFormID(), std::exchange(d.flight, {}), landing, d.stopping};
+}
+
+void Adrift(float delta)
+{
+    if (!drifter) return;
+    auto& f = *drifter;
+    auto* ship = RE::TESForm::GetFormByID<RE::TESObjectREFR>(f.ship);
+    const auto* config = ship && !ship->IsDeleted() && !ship->IsDisabled() ? ConfigOf(ship) : nullptr;
+    if (!config || Destroyed(*ship)) return EndDrift();
+    auto* root = ship->Get3D();
+    const auto* cell = ship->GetParentCell();
+    // Out of sight it waits where it is, and while a player just set on its deck is held there.
+    if (!root || !cell || cell->IsInterior() || !cell->GetbhkWorld() || !OverLoadedGround(*cell, ToVec(ship->data.location)) || homeHeld) {
+        PushHull(*ship, {}, 0.0F);
+        return FlightSounds(f.flight, *config, *ship, root, 0.0F, false);
+    }
+    Basis chassis = FromNi(root->world.rotate);
+    Vec3 origin = ToVec(ship->data.location);
+    const bool hulled = HullPose(*ship, f.flight.air, chassis, origin);
+    const bool powered = !config->fuel || fuel::Burn(*ship, config->fuelRate, 0.0F, delta, *config) > 0.0F;
+    const float climb = f.landing ? airship::LandClimb(0.0F, f.flight.air) : 0.0F;
+    const float height = StepAirship(f.flight, *ship, *root, *config, {.climb = climb, .coast = powered && !f.landing, .stop = f.stopping}, powered,
+        airship::kClear, chassis, origin, delta, hulled);
+    if (f.landing ? !airship::Landed(height, f.flight.air) : f.flight.air.Way() >= airship::kStopped || f.flight.air.climb != 0 || f.flight.air.yaw != 0) return;
+    if (f.landing) Notify(i18n::Text("Landed").c_str());
+    EndDrift();
+}
+
+void StartVoyage(RE::TESObjectREFR& ship, maplink::Destination to)
+{
+    const auto id = ship.GetFormID();
+    Flight kept;
+    if (voyage && voyage->ship == id) kept = std::move(voyage->flight);
+    else EndVoyage({});
+    if (drifter && drifter->ship == id) {
+        kept = std::move(drifter->flight);
+        drifter.reset();
+    }
+    EndBerth(ship);
+    const auto name = garage::DisplayName(ship);
+    Notify((to.name.empty() ? i18n::Format("{} sets course for the marked spot.", name) : i18n::Format("{} sets course for {}.", name, to.name)).c_str());
+    spdlog::info("vehicles: {:08X} sets course for worldspace {:08X} at {:.0f} {:.0f}", id, to.world, to.x, to.y);
+    voyage = Voyage{.ship = id, .to = std::move(to), .flight = std::move(kept), .mapTimer = kRouteMapSeconds};
+    owned::Drive(ship);
+    maplink::ShowRoute(ship, voyage->to);
+}
+
+void PlanRoute(RE::TESObjectREFR& ship)
+{
+    maplink::PickDestination(garage::DisplayName(ship), [id = ship.GetFormID()](std::optional<maplink::Destination> to) {
+        auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+        const auto* config = to && ref ? ConfigOf(ref) : nullptr;
+        if (!config || !config->airship || Destroyed(*ref)) return;
+        if (drive && !drive->standing && drive->handle == ref->GetHandle()) drive->routeTo = std::move(to);
+        else StartVoyage(*ref, std::move(*to));
+    });
+}
+
+constexpr std::uint32_t kVoyageRecord = 'VOYG';
+
+void SaveVoyage(const F4SE::SerializationInterface* serial)
+{
+    if (!voyage || !serial->OpenRecord(kVoyageRecord, 5)) return;
+    const auto& v = *voyage;
+    // Mid-jump the player waits in the air where the save puts them: the load holds them there and arrives again.
+    const auto leg = static_cast<std::uint8_t>(v.leg);
+    const std::uint8_t hasZ = v.to.z.has_value(), hasRiding = v.riding.has_value();
+    const Vec3 riding = v.riding.value_or(Vec3{});
+    const auto name = std::string_view(v.to.name).substr(0, 255);
+    const auto length = static_cast<std::uint8_t>(name.size());
+    serial->WriteRecordData(v.ship);
+    serial->WriteRecordData(v.to.world);
+    serial->WriteRecordData(v.to.x);
+    serial->WriteRecordData(v.to.y);
+    serial->WriteRecordData(hasZ);
+    serial->WriteRecordData(v.to.z.value_or(0.0F));
+    serial->WriteRecordData(leg);
+    serial->WriteRecordData(length);
+    serial->WriteRecordData(name.data(), length);
+    serial->WriteRecordData(v.signal);
+    serial->WriteRecordData(v.berth);
+    serial->WriteRecordData(hasRiding);
+    serial->WriteRecordData(riding.x);
+    serial->WriteRecordData(riding.y);
+    serial->WriteRecordData(riding.z);
+    // The followers a jump fetches to the deck on arrival, besides B21_Teams members.
+    const auto crew = static_cast<std::uint32_t>(v.crew.size());
+    serial->WriteRecordData(crew);
+    for (const auto id : v.crew) serial->WriteRecordData(id);
+}
+
+bool LoadVoyage(const F4SE::SerializationInterface* serial, std::uint32_t type, std::uint32_t version, std::uint32_t)
+{
+    if (type != kVoyageRecord) return false;
+    if (version < 1 || version > 5) return true;
+    Voyage v;
+    std::uint8_t hasZ = 0, leg = 0, length = 0, hasRiding = 0;
+    Vec3 riding;
+    float z = 0;
+    if (serial->ReadRecordData(v.ship) != 4 || serial->ReadRecordData(v.to.world) != 4 || serial->ReadRecordData(v.to.x) != 4 ||
+        serial->ReadRecordData(v.to.y) != 4 || serial->ReadRecordData(hasZ) != 1 || serial->ReadRecordData(z) != 4 || serial->ReadRecordData(leg) != 1 ||
+        serial->ReadRecordData(length) != 1)
+        return true;
+    v.to.name.resize(length);
+    if (serial->ReadRecordData(v.to.name.data(), length) != length) return true;
+    if (version >= 2 && serial->ReadRecordData(v.signal) != 4) return true;
+    if (version >= 3 && serial->ReadRecordData(v.berth) != 4) return true;
+    if (version >= 4 &&
+        (serial->ReadRecordData(hasRiding) != 1 || serial->ReadRecordData(riding.x) != 4 || serial->ReadRecordData(riding.y) != 4 ||
+            serial->ReadRecordData(riding.z) != 4))
+        return true;
+    std::uint32_t crew = 0;
+    if (version >= 5 && serial->ReadRecordData(crew) != 4) return true;
+    for (std::uint32_t i = 0; i < crew; ++i) {
+        RE::TESFormID id = 0;
+        if (serial->ReadRecordData(id) != 4) return true;
+        if (const auto resolved = serial->ResolveFormID(id)) v.crew.push_back(*resolved);
+    }
+    // Before v4 a mid-jump route was saved as a climb, without the player's spot on the deck.
+    if (hasRiding) v.riding = riding;
+    if (v.berth) v.berth = serial->ResolveFormID(v.berth).value_or(0);
+    const auto ship = serial->ResolveFormID(v.ship);
+    const auto world = serial->ResolveFormID(v.to.world);
+    // A ship or worldspace from a plugin no longer loaded ends the route.
+    if (!ship || !world || leg > std::to_underlying(airship::Leg::kDescend)) return true;
+    v.ship = *ship;
+    v.to.world = *world;
+    if (hasZ) v.to.z = z;
+    v.leg = static_cast<airship::Leg>(leg);
+    // Fusion Map clears its routes on a load: the line goes again on the first frame.
+    voyage = std::move(v);
+    return true;
+}
+
+// --- Docked aircraft --------------------------------------------------------------------------------------------
+//
+// L in the air near one of an airship's docks (catalog `airship.docks`) flies an aircraft with a `dock` entry up into it
+// (DockRules.h), keyframed and moved with the ship from then on, whoever or whatever flies it. The climb key casts off.
+
+struct Mooring {
+    std::uint32_t ship = 0, vehicle = 0;
+    std::uint8_t dock = 0;
+    float time = dock::kDocked;
+    // 1 docking, -1 leaving, 0 docked.
+    int way = 0;
+    // The flight to the path's start: from where in the ship's frame, its heading there, the seconds gone and in all.
+    struct Approach {
+        Spot from;
+        float gone = 0, seconds = 0;
+    };
+    std::optional<Approach> approach;
+    std::array<int, 2> grid{};
+    // The 3D its folding parts were read at rest from: a reload reads them again.
+    RE::NiPointer<RE::NiAVObject> root;
+    std::unordered_map<std::string, std::pair<RE::NiPointer<RE::NiAVObject>, RE::NiTransform>> parts;
+};
+std::vector<Mooring> moorings;
+
+// An airship's arm on its way down or up, its joints at rest.
+struct DockArm {
+    std::uint32_t ship = 0;
+    std::uint8_t dock = 0;
+    float down = 0;
+    RE::NiPointer<RE::NiAVObject> root;
+    std::vector<std::pair<RE::NiPointer<RE::NiAVObject>, RE::NiTransform>> joints;
+};
+std::vector<DockArm> dockArms;
+
+Mooring* MooringOf(const RE::TESObjectREFR& vehicle)
+{
+    const auto found = std::ranges::find(moorings, vehicle.GetFormID(), &Mooring::vehicle);
+    return found != moorings.end() ? &*found : nullptr;
+}
+
+const Dock* DockOf(const Mooring& m)
+{
+    const auto* ship = RE::TESForm::GetFormByID<RE::TESObjectREFR>(m.ship);
+    const auto* config = ship ? ConfigOf(ship) : nullptr;
+    return config && config->airship && m.dock < config->airship->docks.size() ? &config->airship->docks[m.dock] : nullptr;
+}
+
+// Picked beside the ship, down the column its path runs in: under the helm, what is part of the ship or hangs from it can be in the way.
+bool RoomUnder(RE::TESObjectREFR& ship, const Dock& dock, const Docking& docking)
+{
+    constexpr float kAbove = 300.0F;
+    auto* cell = ship.GetParentCell();
+    if (docking.level || !cell || !cell->GetbhkWorld()) return true;
+    const Vec3 place = dock::Place(dock, docking, dock::kStart);
+    const Vec3 at = ToVec(ship.data.location) + RotateZ(-ship.data.angle.z).Apply(place);
+    const float deck = ship.data.location.z;
+    std::uint64_t layers = 0;
+    for (const auto layer : {RE::COL_LAYER::kStatic, RE::COL_LAYER::kTerrain, RE::COL_LAYER::kGround, RE::COL_LAYER::kTrees, RE::COL_LAYER::kProps})
+        layers |= 1ULL << std::to_underlying(layer);
+    const auto hit = PickOn(*cell, {at.x, at.y, deck + kAbove}, {at.x, at.y, deck - dock::kRoomUnder}, layers);
+    if (hit) spdlog::info("vehicles: {:08X}'s dock has something {:.0f} under the deck", ship.GetFormID(), deck - hit->z);
+    return !hit;
+}
+
+struct FreeDock {
+    RE::TESObjectREFR* ship = nullptr;
+    std::uint8_t index = 0;
+};
+
+// The nearest free dock whose path starts within reach of the vehicle.
+std::optional<FreeDock> FindDock(RE::TESObjectREFR& vehicle, const Config& config)
+{
+    const auto& docking = *config.dock;
+    auto* tes = RE::TES::GetSingleton();
+    if (!tes) return std::nullopt;
+    std::optional<FreeDock> best;
+    float nearest = config.plane ? dock::kPlaneReach : dock::kReach;
+    const Vec3 from = ToVec(vehicle.data.location);
+    tes->ForEachReferenceInRange(vehicle.data.location, nearest + 2.0F * dock::kReach, [&](RE::TESObjectREFR* ship) {
+        const auto* config = ship && !ship->IsDisabled() && !ship->IsDeleted() && ship->Get3D() && !Destroyed(*ship) ? ConfigOf(ship) : nullptr;
+        if (!config || !config->airship) return RE::BSContainer::ForEachResult::kContinue;
+        const auto& docks = config->airship->docks;
+        for (std::size_t i = 0; i < docks.size(); ++i) {
+            const bool taken = std::ranges::any_of(moorings, [&](const Mooring& m) { return m.ship == ship->GetFormID() && m.dock == i; });
+            const Vec3 start = ToVec(ship->data.location) + RotateZ(-ship->data.angle.z).Apply(dock::Place(docks[i], docking, dock::kStart));
+            if (const float far = (start - from).Length(); !taken && far < nearest) {
+                nearest = far;
+                best = FreeDock{ship, static_cast<std::uint8_t>(i)};
+            }
+        }
+        return RE::BSContainer::ForEachResult::kContinue;
+    });
+    return best;
+}
+
+// The land key near a dock. False: there is none, so it lands.
+bool DockNear(Drive& d, RE::TESObjectREFR& vehicle)
+{
+    const auto found = FindDock(vehicle, *d.config);
+    if (!found) return false;
+    auto& ship = *found->ship;
+    const auto name = garage::DisplayName(ship);
+    if (!RoomUnder(ship, ConfigOf(&ship)->airship->docks[found->index], *d.config->dock)) {
+        Notify(i18n::Format("{} is too low to dock with.", name).c_str());
+        return false;
+    }
+    Mooring m{.ship = ship.GetFormID(), .vehicle = vehicle.GetFormID(), .dock = found->index, .time = dock::kStart, .way = 1};
+    const float heading = ship.data.angle.z;
+    const Vec3 from = RotateZ(-heading).ApplyInverse(ToVec(vehicle.data.location) - ToVec(ship.data.location));
+    const Vec3 start = dock::Place(*DockOf(m), *d.config->dock, dock::kStart);
+    m.approach = Mooring::Approach{{from, vehicle.data.angle.z - heading}, 0.0F, 1.0F + (start - from).Length() / (d.config->plane ? dock::kPlaneApproachSpeed : dock::kApproachSpeed)};
+    m.grid = ExteriorCell(ToVec(vehicle.data.location));
+    Unbuild(d);
+    d.felt = {};
+    d.dockPrompt.clear();
+    moorings.push_back(std::move(m));
+    Notify(i18n::Format("Docking with {}", name).c_str());
+    spdlog::info("vehicles: {:08X} docks with {:08X} at {}", vehicle.GetFormID(), ship.GetFormID(), found->index);
+    return true;
+}
+
+void PutPartsBack(Mooring& m)
+{
+    for (auto& [name, part] : m.parts) {
+        part.first->local = part.second;
+        UpdateNode(part.first.get());
+    }
+    m.parts.clear();
+    m.root.reset();
+}
+
+// The climb key on a docked vehicle.
+void CastOff(Drive& d, RE::TESObjectREFR& vehicle)
+{
+    auto* m = MooringOf(vehicle);
+    if (!m || m->way < 0) return;
+    if (m->approach) {
+        d.throttle = 1.0F;
+        d.launch = d.config->plane;
+        PutPartsBack(*m);
+        std::erase_if(moorings, [id = vehicle.GetFormID()](const Mooring& one) { return one.vehicle == id; });
+        return;
+    }
+    auto* ship = RE::TESForm::GetFormByID<RE::TESObjectREFR>(m->ship);
+    const auto* spot = DockOf(*m);
+    if (spot && !RoomUnder(*ship, *spot, *d.config->dock)) return Notify(i18n::Format("{} is too low to leave the dock.", garage::DisplayName(*ship)).c_str());
+    m->way = -1;
+    // Its loops follow once it flies (UpdateAudio).
+    if (const auto* sound = SoundOf(d, "engine_start"); sound && !d.starting) d.starting.emplace(StartSound(sound->start, vehicle.Get3D()), 0.0F);
+}
+
+void PoseParts(Mooring& m, RE::NiAVObject& root, const Config& config)
+{
+    if (m.root.get() != &root) {
+        m.parts.clear();
+        m.root.reset(&root);
+    }
+    static const Rotorcraft kNoRotors;
+    const auto& r = config.rotor ? *config.rotor : kNoRotors;
+    const auto part = [&](const std::string& name) -> std::pair<RE::NiPointer<RE::NiAVObject>, RE::NiTransform>* {
+        if (const auto found = m.parts.find(name); found != m.parts.end()) return &found->second;
+        auto* node = root.GetObjectByName(RE::BSFixedString(name));
+        return node ? &m.parts.emplace(name, std::pair{RE::NiPointer<RE::NiAVObject>(node), node->local}).first->second : nullptr;
+    };
+    for (const auto& name : r.nacelles)
+        if (auto* p = part(name)) p->first->local.rotate = ToNi(Compose(AxisRotation(Unit(r.nacelleAxis), r.hoverDeg * kDegToRad), FromNi(p->second.rotate)));
+    for (const auto& fold : config.dock->folds) {
+        // A jet converted before its wings were cut has only their ailerons.
+        if (fold.nodes.empty() || !part(fold.nodes.front())) continue;
+        const Basis turn = AxisRotation(Unit(fold.axis), fold.deg * kDegToRad * dock::Folded(m.time));
+        for (const auto& name : fold.nodes) {
+            auto* p = part(name);
+            if (!p) continue;
+            const bool tilted = std::ranges::find(r.nacelles, name) != r.nacelles.end();
+            p->first->local.rotate = ToNi(Compose(turn, FromNi(tilted ? p->first->local.rotate : p->second.rotate)));
+            p->first->local.translate = ToNi(fold.pivot + turn.Apply(ToVec(p->second.translate) - fold.pivot));
+        }
+    }
+    for (const auto& move : config.dock->moves)
+        if (auto* p = part(move.node)) {
+            const auto key = dock::MoveAt(move, m.time);
+            p->first->local.rotate = ToNi(Compose(AxisRotation({1, 0, 0}, key.deg * kDegToRad), FromNi(p->second.rotate)));
+            p->first->local.translate = {p->second.translate.x, key.y, key.z};
+        }
+    const float rate = r.rpm / 60.0F * 2.0F * kPi;
+    const float left = dock::SpinLeft(m.time, rate) + (m.approach ? rate * (m.approach->seconds - m.approach->gone) : 0.0F);
+    const float spin = config.dock->rotorDeg * kDegToRad + (m.way < 0 ? left : -left);
+    for (const auto& rotor : r.rotors)
+        if (auto* p = part(rotor.node)) p->first->local.rotate = ToNi(Compose(AxisRotation(Unit(rotor.axis), spin), FromNi(p->second.rotate)));
+    UpdateNode(&root);
+}
+
+void DockSounds(const Mooring& m, RE::TESObjectREFR& vehicle, const Docking& docking, float from)
+{
+    auto* root = vehicle.Get3D();
+    const auto* spot = DockOf(m);
+    if (!root || !spot) return;
+    for (const auto& cue : dock::kCues) {
+        const bool has = cue.part == dock::Part::kArm ? !spot->arm.empty() : cue.part == dock::Part::kHook ? !docking.moves.empty() : !docking.folds.empty();
+        if (has && cue.way == m.way && dock::Passes(cue, from, m.time))
+            StartSound(fusionframework::forms::LookupForm<RE::BGSSoundDescriptorForm>(cue.sound, "Fallout4.esm"), root);
+    }
+}
+
+void MoveArms(float delta)
+{
+    for (const auto& m : moorings) {
+        const auto* spot = DockOf(m);
+        if (m.way == 0 || !spot || spot->arm.empty()) continue;
+        if (std::ranges::none_of(dockArms, [&](const DockArm& a) { return a.ship == m.ship && a.dock == m.dock; })) dockArms.push_back({m.ship, m.dock});
+    }
+    std::erase_if(dockArms, [delta](DockArm& a) {
+        auto* ship = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a.ship);
+        const auto* config = ship ? ConfigOf(ship) : nullptr;
+        auto* root = ship ? ship->Get3D() : nullptr;
+        if (!config || !config->airship || a.dock >= config->airship->docks.size() || !root) return true;
+        const auto& joints = config->airship->docks[a.dock].arm;
+        if (a.root.get() != root) {
+            a.root.reset(root);
+            a.joints.clear();
+            for (const auto& joint : joints) {
+                RE::NiPointer<RE::NiAVObject> node{root->GetObjectByName(RE::BSFixedString(joint.node))};
+                if (!node) spdlog::warn("vehicles: {} has no arm node {}", config->editorId, joint.node);
+                const auto rest = node ? node->local : RE::NiTransform{};
+                a.joints.emplace_back(std::move(node), rest);
+            }
+        }
+        const auto m = std::ranges::find_if(moorings, [&](const Mooring& one) { return one.ship == a.ship && one.dock == a.dock; });
+        const auto* vehicle = m != moorings.end() ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(m->vehicle) : nullptr;
+        const auto* moored = vehicle ? ConfigOf(vehicle) : nullptr;
+        const float way = moored && moored->dock && moored->dock->level ? dock::kLevelLift : 1.0F;
+        a.down = Approach(a.down, m != moorings.end() ? way * dock::ArmDown(m->time) : 0.0F, delta / dock::kArmDown * dock::kLeaveRate);
+        for (std::size_t i = 0; i < a.joints.size(); ++i) {
+            auto& [node, rest] = a.joints[i];
+            if (node) node->local.rotate = ToNi(Compose(AxisRotation(Unit(joints[i].axis), joints[i].deg * kDegToRad * a.down), FromNi(rest.rotate)));
+        }
+        if (!a.joints.empty() && a.joints.front().first) UpdateNode(a.joints.front().first.get());
+        return a.down == 0.0F && (m == moorings.end() || m->way == 0);
+    });
+}
+
+// One frame of one mooring; true once it has ended.
+bool StepMooring(Mooring& m, float delta)
+{
+    auto* ship = RE::TESForm::GetFormByID<RE::TESObjectREFR>(m.ship);
+    auto* vehicle = RE::TESForm::GetFormByID<RE::TESObjectREFR>(m.vehicle);
+    const auto* spot = DockOf(m);
+    const auto* config = vehicle ? ConfigOf(vehicle) : nullptr;
+    const auto gone = [](RE::TESObjectREFR& ref) { return ref.IsDeleted() || ref.IsDisabled() || Destroyed(ref); };
+    if (!spot || !config || !config->dock || gone(*ship) || gone(*vehicle)) {
+        PutPartsBack(m);
+        return true;
+    }
+    const bool driven = drive && !drive->standing && drive->handle == vehicle->GetHandle();
+    if (m.way < 0 && !driven) m.way = 1;
+    if (m.approach) {
+        if ((m.approach->gone += delta) >= m.approach->seconds) m.approach.reset();
+    } else if (m.way != 0) {
+        const float from = m.time;
+        m.time += m.way > 0 ? delta : -dock::kLeaveRate * delta;
+        DockSounds(m, *vehicle, *config->dock, from);
+        if (m.way < 0 && m.time <= dock::kFree) {
+            drive->throttle = 1.0F;
+            drive->launch = config->plane;
+            PutPartsBack(m);
+            spdlog::info("vehicles: {:08X} left its dock", m.vehicle);
+            return true;
+        }
+    }
+    auto* cell = ship->GetParentCell();
+    auto* world = cell && !cell->IsInterior() ? cell->worldSpace : nullptr;
+    if (!world) return false;
+    Vec3 place = dock::Place(*spot, *config->dock, m.time);
+    float turn = dock::HeadingOf(*spot, *config->dock);
+    if (m.approach) {
+        const float share = dock::Ease(m.approach->gone / m.approach->seconds);
+        place = m.approach->from.at + (place - m.approach->from.at) * share;
+        turn = m.approach->from.heading + std::remainder(turn - m.approach->from.heading, 2.0F * kPi) * share;
+    }
+    const float heading = ship->data.angle.z + turn;
+    const Vec3 at = ToVec(ship->data.location) + RotateZ(-ship->data.angle.z).Apply(place);
+    const auto* held = vehicle->GetParentCell();
+    if (!held || held->IsInterior() || held->worldSpace != world) {
+        vehicle->SetAngleOnReference({0, 0, heading});
+        MoveTo(*vehicle, *world, at, {0, 0, heading});
+        return false;
+    }
+    auto* root = vehicle->Get3D();
+    if (!root) {
+        const bool recell = ExteriorCell(ToVec(vehicle->data.location)) != ExteriorCell(at);
+        vehicle->SetLocationOnReference(ToNi(at));
+        vehicle->SetAngleOnReference({0, 0, heading});
+        if (recell) UpdateParentCell(vehicle);
+        return false;
+    }
+    const bool reloaded = m.root.get() != root;
+    if (m.way != 0 || reloaded) PoseParts(m, *root, *config);
+    const bool turned = std::abs(std::remainder(vehicle->data.angle.z - heading, 2.0F * kPi)) > 1e-4F;
+    if (m.way != 0 || reloaded || turned || (ToVec(vehicle->data.location) - at).Length() > 0.05F) PlaceAirship(m.grid, *vehicle, *root, at, heading);
+    if (m.way > 0 && !m.approach && m.time >= dock::kDocked) {
+        m.time = dock::kDocked;
+        m.way = 0;
+        if (driven) {
+            StopStart(*drive);
+            StopLoops(*drive);
+            drive->throttle = 0.0F;
+            Notify(i18n::Text("Docked. Hold E to get out, or climb to leave the dock.").c_str());
+        }
+    }
+    return false;
+}
+
+void Moorings(float delta)
+{
+    std::erase_if(moorings, [delta](Mooring& m) { return StepMooring(m, delta); });
+    MoveArms(delta);
+}
+
+constexpr float kDockHintSeconds = 1.0F;
+
+void DockHint(Drive& d, RE::TESObjectREFR& vehicle, float delta)
+{
+    if ((d.dockTimer -= delta) > 0) return;
+    d.dockTimer = kDockHintSeconds;
+    const bool offered = !std::exchange(d.dockPrompt, {}).empty();
+    if (d.config->dock && d.built && !OnWheels(*d.built))
+        if (const auto found = FindDock(vehicle, *d.config);
+            found && RoomUnder(*found->ship, ConfigOf(found->ship)->airship->docks[found->index], *d.config->dock)) {
+            d.dockPrompt = i18n::Format("Dock with {}", garage::DisplayName(*found->ship));
+            if (!offered) spdlog::info("vehicles: {:08X} can dock with {:08X}", vehicle.GetFormID(), found->ship->GetFormID());
+            return;
+        }
+    if (const auto found = NearBay(vehicle, *d.config)) {
+        d.dockPrompt = i18n::Format("Park at {}", RE::TESFullName::GetFullName(*found->bay->GetObjectReference()));
+        if (!offered) spdlog::info("vehicles: {:08X} can park at {:08X}", vehicle.GetFormID(), found->bay->GetFormID());
+    }
+}
+
+// Out of a docked vehicle: everyone aboard onto the deck beside it.
+void GetOutDocked(Drive& d, RE::PlayerCharacter& player, RE::TESObjectREFR& vehicle, const Mooring& m)
+{
+    const auto* ship = RE::TESForm::GetFormByID<RE::TESObjectREFR>(m.ship);
+    const auto* spot = DockOf(m);
+    if (!ship || !spot) return;
+    const Vec3 exit = ToVec(ship->data.location) + RotateZ(-ship->data.angle.z).Apply(spot->exit);
+    GetOut(d, player, vehicle, exit, true);
+}
+
+constexpr std::uint32_t kMooringsRecord = 'MOOR';
+
+void SaveMoorings(const F4SE::SerializationInterface* serial)
+{
+    if (!serial->OpenRecord(kMooringsRecord, 1)) return;
+    for (const auto& m : moorings) {
+        const std::uint32_t index = m.dock;
+        serial->WriteRecordData(m.ship);
+        serial->WriteRecordData(m.vehicle);
+        serial->WriteRecordData(index);
+    }
+}
+
+bool LoadMoorings(const F4SE::SerializationInterface* serial, std::uint32_t type, std::uint32_t version, std::uint32_t length)
+{
+    if (type != kMooringsRecord) return false;
+    if (version != 1) return true;
+    std::uint32_t ship = 0, vehicle = 0, index = 0;
+    for (std::uint32_t read = 0; read + 12 <= length; read += 12) {
+        if (serial->ReadRecordData(ship) != 4 || serial->ReadRecordData(vehicle) != 4 || serial->ReadRecordData(index) != 4) break;
+        const auto shipNow = serial->ResolveFormID(ship), vehicleNow = serial->ResolveFormID(vehicle);
+        if (shipNow && vehicleNow && index <= 0xFF) moorings.push_back({.ship = *shipNow, .vehicle = *vehicleNow, .dock = static_cast<std::uint8_t>(index)});
+    }
+    return true;
+}
+
+void RevertMoorings()
+{
+    moorings.clear();
+    dockArms.clear();
+}
+
+// --- The home aboard ------------------------------------------------------------------------------------------
+//
+// An airship with a `home` (VehicleRules.h) carries the player's: B21_Vehicles.esp's Prydwen Quarters (a copy of the
+// vanilla cell), its deck door, its map marker (FO4's Prydwen symbol, travelable) and that marker's fast-travel
+// arrival. The three are persistent references authored in the Quarters and set on the first owned airship with a
+// home wherever it goes; the Quarters' door out lands the player on the deck in front of the deck door. While the
+// player is inside, the ship is not loaded, so it does not fly (Voyaging): it is where its door says.
+
+constexpr std::uint32_t kHomeDoor = 0xA04, kHomeMarker = 0xA05, kHomeArrival = 0xA06, kHomeExit = 0xA10;
+// The shipyard terminal's ACTI; its reference is one of the home's fixtures.
+constexpr std::uint32_t kShipyard = 0xA88;
+// B21_VehiclesPrydwen.esp: with it, the deck door leads to the command deck, whose own
+// doors lead out, and whose wheel takes the helm.
+constexpr std::uint32_t kWheel = 0x807, kForeDoor = 0x80D, kCommandExit = 0x80E, kForeExit = 0x80F, kCastleExit = 0x810;
+// The map marker and arrival follow the ship at most this often (seconds): fast travel needs them only once it stops.
+constexpr float kHomeMarkerSeconds = 1.0F;
+// A move of more than this in one frame (game units) is a loading screen's, not the ship's.
+constexpr float kTeleportUnits = 4000.0F;
+
+struct HomePlace {
+    std::uint32_t ship = 0, world = 0;
+    Vec3 origin;
+    float heading = 0;
+    bool operator==(const HomePlace& o) const
+    {
+        return ship == o.ship && world == o.world && origin.x == o.origin.x && origin.y == o.origin.y && origin.z == o.origin.z && heading == o.heading;
+    }
+};
+// Where the door, and the markers, were last set; reset by a load.
+std::optional<HomePlace> homeDoorAt, homeMarkersAt;
+float homeMarkerTimer = 0;
+struct PlayerSeen {
+    Vec3 at;
+    bool inside = false;
+};
+std::optional<PlayerSeen> homeLastPlayer;
+
+RE::TESObjectREFR* HomeRef(std::uint32_t local) { return fusionframework::forms::LookupForm<RE::TESObjectREFR>(local, "B21_Vehicles.esp"); }
+
+template <class T = RE::TESObjectREFR>
+T* InteriorForm(std::uint32_t local)
+{
+    return fusionframework::forms::LookupForm<T>(local, "B21_VehiclesPrydwen.esp");
+}
+
+// At the wheel inside, the ship is not loaded to be flown: the player goes out on deck and takes the helm there, and is
+// back inside once they leave it.
+enum class Wheel { kNone, kAsked, kOut, kSteering };
+Wheel wheel = Wheel::kNone;
+float wheelTimer = 0;
+
+RE::TESObjectREFR* HomeShip()
+{
+    for (const auto id : owned::Ids()) {
+        auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+        const auto* config = ref && !ref->IsDeleted() && !ref->IsDisabled() ? ConfigOf(ref) : nullptr;
+        if (config && config->airship && config->airship->home && !Destroyed(*ref)) return ref;
+    }
+    return nullptr;
+}
+
+// The player's airships are kept in the worldspace's sky cell, which stays loaded: in a cell of the grid, the ship left
+// sight with it a few cells off.
+void KeepShipsInSight()
+{
+    auto* tes = RE::TES::GetSingleton();
+    auto* world = tes && !tes->interiorCell ? tes->worldSpace : nullptr;
+    auto* sky = world ? world->GetSkyCell() : nullptr;
+    // A worldspace may share its parent's sky cell, which is another world's to everything that asks the ship.
+    if (!sky || !sky->IsAttached() || sky->worldSpace != world || (voyage && voyage->riding)) return;
+    for (const auto id : owned::Ids()) {
+        const RE::NiPointer<RE::TESObjectREFR> ship{RE::TESForm::GetFormByID<RE::TESObjectREFR>(id)};
+        const auto* config = ship && !ship->IsDeleted() && !ship->IsDisabled() ? ConfigOf(ship.get()) : nullptr;
+        if (!config || !config->airship || Destroyed(*ship)) continue;
+        const auto* cell = ship->GetParentCell();
+        if (!cell || cell == sky || cell->IsInterior() || cell->worldSpace != world || (!ship->Get3D() && cell->IsAttached())) continue;
+        spdlog::info("vehicles: {:08X} stays in sight", id);
+        static REL::Relocation<void (*)(RE::TESObjectCELL*, RE::TESObjectREFR*, bool)> add{ids::CellAddReference};
+        add(sky, ship.get(), false);
+    }
+}
+
+// An unloaded temporary reference is out of memory, not gone.
+bool AirshipLost(std::uint32_t id)
+{
+    auto* ship = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+    if (!ship) return false;
+    const auto* config = ConfigOf(ship);
+    return !config || !config->airship || ship->IsDeleted() || ship->IsDisabled() || Destroyed(*ship);
+}
+
+// Where a called airship comes from: high over loaded ground on the far side of `smoke` as the player looks, else as
+// near that way round as there is any, else right over it.
+Vec3 ComesFrom(const RE::PlayerCharacter& player, RE::TESObjectCELL& cell, Vec3 smoke)
+{
+    constexpr float kOff = 7000.0F;
+    constexpr int kWays = 8;
+    Vec3 from = smoke;
+    for (int i = 0; i < kWays; ++i) {
+        const float way = player.data.angle.z + (i % 2 ? 1.0F : -1.0F) * static_cast<float>((i + 1) / 2) * 2.0F * kPi / kWays;
+        const Vec3 at = smoke + Vec3{std::sin(way), std::cos(way), 0} * kOff;
+        if (!OverLoadedGround(cell, at)) continue;
+        from = at;
+        break;
+    }
+    float top = smoke.z;
+    for (const float share : {0.0F, 0.5F, 1.0F})
+        if (const auto ground = GroundTop(cell, smoke + (from - smoke) * share)) top = std::max(top, *ground);
+    from.z = top + airship::kCruiseHeight * kHavokToGame;
+    return from;
+}
+
+void PlaceOnShip(RE::TESObjectREFR& ref, RE::TESWorldSpace& world, const HomePlace& p, const Spot& spot);
+
+// Hovers the player's airship over the smoke without flying there, as it may have no fuel.
+void Recall(RE::TESObjectREFR& ship, RE::TESObjectREFR& smoke, RE::TESWorldSpace& world)
+{
+    if (voyage && voyage->ship == ship.GetFormID()) EndVoyage({});
+    if (drifter && drifter->ship == ship.GetFormID()) EndDrift();
+    EndBerth(ship);
+    const Vec3 at = ToVec(smoke.data.location) + kUp * (airship::kSignalHeight * kHavokToGame);
+    spdlog::info("vehicles: the signal brings {:08X} from {:.0f} {:.0f} {:.0f} to {:.0f} {:.0f} {:.0f}", ship.GetFormID(), ship.data.location.x, ship.data.location.y,
+        ship.data.location.z, at.x, at.y, at.z);
+    PlaceOnShip(ship, world, {ship.GetFormID(), world.GetFormID(), at, ship.data.angle.z}, {});
+    owned::Drive(ship);
+    Remove(smoke.GetHandle());
+    Notify(i18n::Format("{} is overhead. Look up at it to go aboard.", garage::DisplayName(ship)).c_str());
+}
+
+// The smoke of an airship signal grenade: the player's airship is brought to it, a first one flies in, or the grenade is
+// given back.
+void Signalled(RE::PlayerCharacter& player, RE::TESObjectREFR& smoke)
+{
+    static auto* const grenade = fusionframework::forms::LookupForm<RE::TESObjectWEAP>(0x000A90, "B21_Vehicles.esp");
+    static auto* const airship = fusionframework::forms::LookupForm<RE::TESFurniture>(0x000970, "B21_Vehicles.esp");
+    const auto refuse = [&](const std::string& why) {
+        Remove(smoke.GetHandle());
+        if (grenade) player.AddObjectToContainer(grenade, {}, 1, nullptr, RE::ITEM_REMOVE_REASON::kNone);
+        Notify(why.c_str());
+    };
+    auto* cell = smoke.GetParentCell();
+    auto* data = RE::TESDataHandler::GetSingleton();
+    if (!cell || cell->IsInterior() || !cell->worldSpace) return refuse(i18n::Text("No airship can reach you here."));
+    if (theAirship) {
+        auto* ship = RE::TESForm::GetFormByID<RE::TESObjectREFR>(theAirship);
+        const bool jumping = voyage && voyage->riding;
+        const auto* config = ship ? ConfigOf(ship) : nullptr;
+        // Moved from under the player, it would drop them.
+        if (!config || jumping || (drive && drive->handle == ship->GetHandle()) ||
+            AboardShip(player, *ship, *config->airship))
+            return refuse(i18n::Text("You already have an airship."));
+        return Recall(*ship, smoke, *cell->worldSpace);
+    }
+    if (!airship || !data || !VehicleConfig(*airship)) return refuse(i18n::Text("No airship answers the signal."));
+    const Vec3 at = ToVec(smoke.data.location), from = ComesFrom(player, *cell, at);
+    RE::NEW_REFR_DATA create;
+    create.location = ToNi(from);
+    create.direction = {0.0F, 0.0F, std::atan2(at.x - from.x, at.y - from.y)};
+    create.object = airship;
+    create.world = cell->worldSpace;
+    create.forcePersist = true;
+    const auto ship = data->CreateReferenceAtLocation(create).get();
+    if (!ship) return refuse(i18n::Text("No airship answers the signal."));
+    theAirship = ship->GetFormID();
+    spdlog::info("vehicles: the signal at {:.0f} {:.0f} at height {:.0f} calls {:08X} in from {:.0f} {:.0f} {:.0f}", at.x, at.y, at.z, theAirship, from.x, from.y, from.z);
+    fuel::FillNew(*ship);
+    StartVoyage(*ship, {.world = cell->worldSpace->GetFormID(), .x = at.x, .y = at.y, .z = at.z, .name = i18n::Text("your signal")});
+    voyage->signal = smoke.GetFormID();
+}
+
+// Once a second: there is one airship at most, and a signal grenade calls it. Another one placed is taken away again; the
+// player's own, if there are several, stay.
+void SeeAirships(RE::PlayerCharacter& player, float delta)
+{
+    constexpr float kScanSeconds = 1.0F, kReach = 12288.0F;
+    static auto* const smokeBase = fusionframework::forms::LookupForm<RE::TESBoundObject>(0x000A93, "B21_Vehicles.esp");
+    static float timer = 0;
+    auto* tes = RE::TES::GetSingleton();
+    if ((timer -= delta) > 0 || !tes) return;
+    timer = kScanSeconds;
+    if (theAirship && AirshipLost(theAirship)) theAirship = 0;
+    for (const auto id : owned::Ids()) {
+        if (theAirship) break;
+        auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+        if (ref && !AirshipLost(id)) theAirship = id;
+    }
+    std::vector<RE::NiPointer<RE::TESObjectREFR>> smokes, ships;
+    tes->ForEachReferenceInRange(player.data.location, kReach, [&](RE::TESObjectREFR* ref) {
+        if (!ref || ref->IsDeleted() || ref->IsDisabled()) return RE::BSContainer::ForEachResult::kContinue;
+        if (smokeBase && ref->GetObjectReference() == smokeBase) smokes.emplace_back(ref);
+        else if (ref->IsCreated() && !owned::Owns(*ref) && !AirshipLost(ref->GetFormID())) {
+            // A placement preview (FusionTools) has its Havok detached: no body.
+            auto* collision = Chassis(ref->Get3D());
+            if (collision && collision->GetBody()) ships.emplace_back(ref);
+        }
+        return RE::BSContainer::ForEachResult::kContinue;
+    });
+    for (const auto& ship : ships) {
+        if (!theAirship) theAirship = ship->GetFormID();
+        if (ship->GetFormID() == theAirship || (drive && drive->handle == ship->GetHandle())) continue;
+        spdlog::info("vehicles: {:08X} is taken away: {:08X} is the one airship", ship->GetFormID(), theAirship);
+        Remove(ship->GetHandle());
+        Notify(i18n::Text("You already have an airship.").c_str());
+    }
+    for (const auto& smoke : smokes)
+        if (!voyage || voyage->signal != smoke->GetFormID()) Signalled(player, *smoke);
+}
+
+constexpr std::uint32_t kAirshipRecord = 'ASHP';
+
+void SaveAirship(const F4SE::SerializationInterface* serial)
+{
+    if (theAirship && serial->OpenRecord(kAirshipRecord, 1)) serial->WriteRecordData(theAirship);
+}
+
+bool LoadAirship(const F4SE::SerializationInterface* serial, std::uint32_t type, std::uint32_t version, std::uint32_t)
+{
+    if (type != kAirshipRecord) return false;
+    std::uint32_t id = 0;
+    if (version == 1 && serial->ReadRecordData(id) == 4) theAirship = serial->ResolveFormID(id).value_or(0);
+    return true;
+}
+
+void RevertAirship() { theAirship = 0; }
+
+Vec3 OnShip(const HomePlace& p, const Spot& spot) { return p.origin + RotateZ(-p.heading).Apply(spot.at); }
+
+// Sets `ref` at `spot` on the ship. One in another cell or worldspace, or not loaded, is moved by the engine (MoveTo);
+// a loaded one has its 3D and bodies moved there (Update3DPosition, as ResetFlooded does).
+void PlaceOnShip(RE::TESObjectREFR& ref, RE::TESWorldSpace& world, const HomePlace& p, const Spot& spot)
+{
+    const Vec3 at = OnShip(p, spot);
+    const RE::NiPoint3 angle{0, 0, p.heading + spot.heading};
+    auto* cell = ref.GetParentCell();
+    if (!cell || cell->IsInterior() || cell->worldSpace != &world || !ref.Get3D()) {
+        // MoveObjectTo sets no angle without a cell: set first, for the 3D it loads.
+        ref.SetAngleOnReference(angle);
+        MoveTo(ref, world, at, angle);
+        return;
+    }
+    const bool recell = ExteriorCell(ToVec(ref.data.location)) != ExteriorCell(at);
+    ref.SetLocationOnReference(ToNi(at));
+    ref.SetAngleOnReference(angle);
+    ref.Update3DPosition(true);
+    if (recell) UpdateParentCell(&ref);
+}
+
+// Whether a loose fixture is still where the ship carries it: at its spot, or never set on the ship (authored far under
+// the Quarters). One the player walked off with is left where they leave it.
+bool Stowed(const RE::TESObjectREFR& ref, const HomePlace& p, const Spot& spot)
+{
+    constexpr float kUnplacedZ = -1900.0F, kAway = 200.0F;
+    const auto* cell = ref.GetParentCell();
+    if (!cell || cell->IsInterior()) return ref.data.location.z < kUnplacedZ;
+    return cell->worldSpace && cell->worldSpace->GetFormID() == p.world && (ToVec(ref.data.location) - OnShip(p, spot)).Length() < kAway;
+}
+
+// Near enough its place on the ship to have stayed there.
+constexpr float kArmorSlack = 50.0F;
+
+// Carries the power armor on the decks as the ship moves. One the player moved is let go; FindDeckArmor takes it up again
+// where it now stands, if that is aboard.
+void CarryDeckArmor(RE::TESWorldSpace& world, const HomePlace& before, const HomePlace& now)
+{
+    std::erase_if(deckArmor, [&](const DeckArmor& one) {
+        auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(one.id);
+        // Out of memory while its cell loads.
+        if (!ref) return false;
+        if (ref->IsDeleted() || ref->IsDisabled()) return true;
+        if (before.world == now.world && ref->Get3D() && (ToVec(ref->data.location) - OnShip(before, one.spot)).Length() > kArmorSlack) return true;
+        PlaceOnShip(*ref, world, now, one.spot);
+        return false;
+    });
+}
+
+void FindDeckArmor(RE::TESObjectREFR& ship, const Airship& a, const HomePlace& now, float delta)
+{
+    // Under the boarding platforms is the ground it may hover low over.
+    constexpr float kLowestDeck = -100.0F, kScanSeconds = 0.5F;
+    static const auto* const keyword = fusionframework::forms::LookupForm<RE::BGSKeyword>(0x03430B, "Fallout4.esm");
+    auto* tes = RE::TES::GetSingleton();
+    if (!keyword || !tes || !ship.Get3D() || (deckArmorTimer -= delta) > 0) return;
+    deckArmorTimer = kScanSeconds;
+    const Basis frame = RotateZ(-now.heading);
+    tes->ForEachReferenceInRange(ship.data.location, std::max(a.hullMax.Length(), a.hullMin.Length()), [&](RE::TESObjectREFR* ref) {
+        const auto* base = ref && ref->Get3D() && !ref->IsDisabled() && !ref->IsDeleted() ? ref->GetObjectReference() : nullptr;
+        const auto* furniture = base ? base->As<RE::TESFurniture>() : nullptr;
+        if (!furniture || !furniture->HasKeyword(keyword)) return RE::BSContainer::ForEachResult::kContinue;
+        const Spot spot{frame.ApplyInverse(ToVec(ref->data.location) - now.origin), ref->data.angle.z - now.heading};
+        const bool aboard = spot.at.x >= a.hullMin.x && spot.at.x <= a.hullMax.x && spot.at.y >= a.hullMin.y && spot.at.y <= a.hullMax.y &&
+            spot.at.z >= kLowestDeck && spot.at.z <= a.hullMax.z;
+        const auto known = std::ranges::find(deckArmor, ref->GetFormID(), &DeckArmor::id);
+        if (known == deckArmor.end()) {
+            if (aboard) {
+                deckArmor.push_back({ref->GetFormID(), spot});
+                spdlog::info("vehicles: power armor {:08X} rides on {:08X}", ref->GetFormID(), ship.GetFormID());
+            }
+        } else if (!aboard) {
+            deckArmor.erase(known);
+        } else if ((known->spot.at - spot.at).Length() > kArmorSlack) {
+            known->spot = spot;
+        }
+        return RE::BSContainer::ForEachResult::kContinue;
+    });
+}
+
+// The player at a bench aboard, in the ship's frame: nothing else carries them while they use it.
+std::optional<Vec3> benchSeat;
+
+void CarryFixtures(RE::PlayerCharacter& player, RE::TESWorldSpace& world, const std::vector<ShipFixture>& fixtures, const HomePlace& before, const HomePlace& now)
+{
+    const auto used = player.DoGetSitSleepState() == RE::SIT_SLEEP_STATE::kIsSitting && player.currentProcess
+        ? player.currentProcess->GetOccupiedFurniture().get()
+        : RE::NiPointer<RE::TESObjectREFR>{};
+    const bool moved = homeDoorAt != now;
+    bool seated = false;
+    for (const auto& fixture : fixtures) {
+        auto* ref = HomeRef(fixture.local);
+        if (!ref || ref->IsDeleted() || ref->IsDisabled()) continue;
+        seated |= !fixture.loose && used.get() == ref;
+        if (fixture.loose && std::ranges::find(deckArmor, ref->GetFormID(), &DeckArmor::id) != deckArmor.end()) continue;
+        if (moved && (!fixture.loose || Stowed(*ref, before, fixture.at))) PlaceOnShip(*ref, world, now, fixture.at);
+    }
+    if (!seated) return benchSeat.reset();
+    if (!benchSeat) benchSeat = RotateZ(-now.heading).ApplyInverse(ToVec(player.data.location) - now.origin);
+    if (!moved) return;
+    player.SetPosition(ToNi(now.origin + RotateZ(-now.heading).Apply(*benchSeat)), true);
+    if (auto* body = player.Get3D(false)) UpdateNode(body);
+}
+
+// The Quarters' door out lands the player on the deck in front of the deck door, wherever that door stands now. Set
+// every frame: the save keeps the door's place but not this teleport, and the player may go in while the ship flies.
+void AimExit(RE::TESObjectREFR& exit, const RE::TESObjectREFR& door, const Spot& at, const Spot& deck)
+{
+    const auto* cell = door.GetParentCell();
+    auto* teleport = exit.extraList ? exit.extraList->GetByType<RE::ExtraTeleport>() : nullptr;
+    if (!cell || cell->IsInterior() || !teleport || !teleport->teleportData) return;
+    const float heading = door.data.angle.z - at.heading;
+    teleport->teleportData->position = ToNi(ToVec(door.data.location) + RotateZ(-heading).Apply(deck.at - at.at));
+    teleport->teleportData->rotation = {0, 0, heading + deck.heading};
+}
+
+// Papyrus ObjectReference.AddToMap(true): the Pip-Boy's map lists a marker moved into a world once it is added, as
+// scripts do after MoveTo. Its native is called directly: a dispatch needs a script already bound to the marker.
+void AddToMap(RE::TESObjectREFR& marker)
+{
+    using Fn = void (*)(RE::BSScript::IVirtualMachine*, std::uint32_t, RE::TESObjectREFR*, bool);
+    static REL::Relocation<Fn> addToMap{ids::ObjectReferenceAddToMap};
+    auto* game = RE::GameVM::GetSingleton();
+    if (const auto vm = game ? game->GetVM() : nullptr) addToMap(vm.get(), 0, &marker, true);
+}
+
+// Whether a loading screen moved the player since last frame: into or out of an interior, or farther than a frame of
+// any flight goes.
+bool Teleported(RE::PlayerCharacter& player)
+{
+    const auto* cell = player.GetParentCell();
+    const PlayerSeen seen{ToVec(player.data.location), cell && cell->IsInterior()};
+    const bool moved = homeLastPlayer && (homeLastPlayer->inside != seen.inside || (seen.at - homeLastPlayer->at).Length() > kTeleportUnits);
+    homeLastPlayer = seen;
+    return moved;
+}
+
+// A player set on the deck by a loading screen (the Quarters' door out, fast travel) is held where they are until the
+// ship's hull is loaded and has settled, as after a jump.
+void HoldOnDeck(RE::PlayerCharacter& player, RE::TESObjectREFR& ship, const Airship& a, bool teleported, float delta)
+{
+    const auto* cell = player.GetParentCell();
+    if (teleported && cell && !cell->IsInterior() && Aboard(player, a, ToVec(ship.data.location), RotateZ(-ship.data.angle.z))) homeHeld = 0.0F;
+    if (!homeHeld) return;
+    HoldRider(player);
+    *homeHeld += delta;
+    const bool settled = ship.Get3D() && cell && cell->GetbhkWorld() && *homeHeld >= kSettleSeconds;
+    if (!settled && *homeHeld < kJumpWaitSeconds) return;
+    if (auto* controller = ControllerOf(player)) controller->fakeSupport = false;
+    homeHeld.reset();
+}
+
+// The engine put the player somewhere (a door, fast travel), however near.
+std::atomic<bool> playerPlaced{};
+struct PlacedSink : RE::BSTEventSink<RE::PositionPlayerEvent> {
+    RE::BSEventNotifyControl ProcessEvent(const RE::PositionPlayerEvent& event, RE::BSTEventSource<RE::PositionPlayerEvent>*) override
+    {
+        if (event.type == RE::PositionPlayerEvent::kFinishPositionPlayer) playerPlaced = true;
+        return RE::BSEventNotifyControl::kContinue;
+    }
+};
+// Seconds since, while the team may be due aboard.
+std::optional<float> teamDue;
+
+// The player set down aboard, on deck or in the Quarters, has the team brought to them. On deck the engine's own
+// followers fall past the hull before it loads, and B21_Teams leaves members of the same worldspace where they are.
+void TeamAboard(RE::PlayerCharacter& player, RE::TESObjectREFR& ship, const Airship& a, const RE::TESObjectREFR& quartersExit, float delta)
+{
+    // The engine brings whom it will first.
+    constexpr float kEngineSeconds = 2.0F, kOnDeck = 400.0F;
+    static PlacedSink sink;
+    static RE::PlayerCharacter* watched = nullptr;
+    if (std::exchange(watched, &player) != &player) static_cast<RE::BSTEventSource<RE::PositionPlayerEvent>&>(player).RegisterSink(&sink);
+    if (playerPlaced.exchange(false)) teamDue = 0.0F;
+    if (!teamDue || (*teamDue += delta) < kEngineSeconds) return;
+    const auto* cell = player.GetParentCell();
+    const bool waiting = !cell || homeHeld || (!cell->IsInterior() && !ship.Get3D());
+    if (waiting && *teamDue < kJumpWaitSeconds) return;
+    teamDue.reset();
+    if (waiting || (voyage && voyage->riding)) return;
+    const bool aboard = cell->IsInterior() ? cell == quartersExit.GetParentCell()
+                                           : ship.GetParentCell() && ship.GetParentCell()->worldSpace == cell->worldSpace &&
+            Aboard(player, a, ToVec(ship.data.location), RotateZ(-ship.data.angle.z));
+    if (!aboard) return;
+    static const Drive nobody;
+    std::vector<std::uint32_t> crew;
+    for (const auto* companion : FindCompanions(nobody, player)) crew.push_back(companion->GetFormID());
+    BringTeam(player, std::move(crew), kOnDeck);
+}
+
+void StepWheel(RE::PlayerCharacter& player, RE::TESObjectREFR& ship, RE::TESObjectREFR& door, RE::TESObjectREFR& exit, float delta)
+{
+    constexpr float kRetrySeconds = 1.0F;
+    const auto* cell = player.GetParentCell();
+    const bool outside = cell && !cell->IsInterior();
+    const auto use = [&](RE::TESObjectREFR& ref) { ref.ActivateRef(&player, nullptr, 1, false, false, false); };
+    const auto tries = static_cast<int>(wheelTimer / kRetrySeconds);
+    wheelTimer += delta;
+    switch (wheel) {
+    case Wheel::kNone: return;
+    case Wheel::kAsked:
+        wheel = Wheel::kOut;
+        wheelTimer = 0;
+        return use(exit);
+    case Wheel::kOut:
+        if (drive) wheel = drive->handle == ship.GetHandle() ? Wheel::kSteering : Wheel::kNone;
+        else if (wheelTimer > kJumpWaitSeconds) wheel = Wheel::kNone;
+        else if (outside && !homeHeld && ship.Get3D() && static_cast<int>(wheelTimer / kRetrySeconds) != tries) use(ship);
+        return;
+    case Wheel::kSteering:
+        if (drive) return;
+        wheel = Wheel::kNone;
+        // Inside, the ship on its route would wait.
+        if (outside && !voyage && Aboard(player, *ConfigOf(&ship)->airship, ToVec(ship.data.location), RotateZ(-ship.data.angle.z))) use(door);
+    }
+}
+
+void HomeAboard(RE::PlayerCharacter& player, float delta)
+{
+    const bool teleported = Teleported(player);
+    auto* ship = HomeShip();
+    auto* door = HomeRef(kHomeDoor);
+    auto* exit = HomeRef(kHomeExit);
+    auto* marker = HomeRef(kHomeMarker);
+    auto* arrival = HomeRef(kHomeArrival);
+    if (!ship || !door || !exit || !marker || !arrival) {
+        wheel = Wheel::kNone;
+        return;
+    }
+    auto* command = InteriorForm(kCommandExit);
+    auto* foreDoor = InteriorForm(kForeDoor);
+    auto* foreExit = InteriorForm(kForeExit);
+    auto* castleExit = InteriorForm(kCastleExit);
+    const auto& a = *ConfigOf(ship)->airship;
+    const auto* cell = ship->GetParentCell();
+    if (auto* world = cell && !cell->IsInterior() ? cell->worldSpace : nullptr) {
+        HoldOnDeck(player, *ship, a, teleported, delta);
+        const HomePlace now{ship->GetFormID(), world->GetFormID(), ToVec(ship->data.location), ship->data.angle.z};
+        const HomePlace before = homeDoorAt.value_or(now);
+        CarryFixtures(player, *world, a.home->fixtures, before, now);
+        // Mid-jump the armor is sent ahead of the ship: it is not to be carried back.
+        const bool jumping = voyage && voyage->riding;
+        if (before != now && (!jumping || now.world == voyage->to.world)) CarryDeckArmor(*world, before, now);
+        if (!jumping) FindDeckArmor(*ship, a, now, delta);
+        if (homeDoorAt != now) {
+            PlaceOnShip(*door, *world, now, a.home->door);
+            if (foreDoor && a.home->foreDoor) PlaceOnShip(*foreDoor, *world, now, *a.home->foreDoor);
+            homeDoorAt = now;
+        }
+        if (homeMarkersAt != now && (homeMarkerTimer -= delta) <= 0) {
+            homeMarkerTimer = kHomeMarkerSeconds;
+            const bool newWorld = !homeMarkersAt || homeMarkersAt->world != now.world;
+            PlaceOnShip(*marker, *world, now, {});
+            PlaceOnShip(*arrival, *world, now, a.home->arrival);
+            if (newWorld) AddToMap(*marker);
+            homeMarkersAt = now;
+        }
+    }
+    // Renamed or repainted, a ship at rest is called otherwise.
+    if (auto* data = marker->GetMapMarkerData()) {
+        const auto name = garage::DisplayName(*ship);
+        if (const char* old = data->fullName.c_str(); !old || name != old) data->fullName = std::string_view(name);
+    }
+    for (auto* out : {command ? command : exit, castleExit})
+        if (out) AimExit(*out, *door, a.home->door, a.home->deck);
+    if (foreDoor && foreExit && a.home->foreDoor && a.home->foreDeck) AimExit(*foreExit, *foreDoor, *a.home->foreDoor, *a.home->foreDeck);
+    TeamAboard(player, *ship, a, *exit, delta);
+    if (command) StepWheel(player, *ship, *door, *command, delta);
+}
+
+void RevertVoyage()
+{
+    voyage.reset();
+    drifter.reset();
+    homeDoorAt.reset();
+    homeMarkersAt.reset();
+    homeLastPlayer.reset();
+    homeHeld.reset();
+    teamDue.reset();
+    playerPlaced = false;
+    benchSeat.reset();
+    deckArmor.clear();
+    wheel = Wheel::kNone;
+}
+
+// Crossing into another cell can leave the drawn vehicle, and the riders seated on it, where it was while its body goes
+// on, until a later crossing puts the body back there. The engine does not draw it at its body again by itself, and the
+// next crossing can be any distance off: from then on it is drawn there every frame.
+void RejoinBody(Built& b, const Config& config, RE::NiAVObject& root, const Basis& chassis, Vec3 origin)
+{
+    // The drawn vehicle is normally up to a few frames off its body.
+    constexpr float kApart = 60.0F, kApartSeconds = 0.1F;
+    const auto& body = BodyOf(b);
+    const float apart = (ToVec(root.world.translate) - origin).Length();
+    if (!b.adrift && apart < kApart + Length(MotionOf(b.np, body)->linearVelocity) * kHavokToGame * kApartSeconds) return;
+    const auto& motion = *MotionOf(b.np, body);
+    const auto linear = motion.linearVelocity;
+    const auto& q = motion.orientation;
+    const Vec3 spin = QuatRotate({q.x, q.y, q.z}, q.w, {motion.angularVelocity.x, motion.angularVelocity.y, motion.angularVelocity.z});
+    if (!std::exchange(b.adrift, true)) {
+        const auto cell = ExteriorCell(origin);
+        std::string parents;
+        for (const auto* up = root.parent; up; up = up->parent) parents += std::format(" <- '{}'", up->name.c_str());
+        spdlog::warn("vehicles: {} is drawn {:.0f} from its body, now in cell {} {} (inverse mass {}, collision flags {:X}, parents{})", config.editorId, apart,
+            cell[0], cell[1], havok::FromHalf(motion.inverseInertia[3]), b.collision->flags.flags, parents);
+    }
+    root.local.translate = ToNi(origin);
+    root.local.rotate = ToNi(chassis);
+    UpdateNode(&root);
+    b.collision->SetMotionType(Preset::kDynamic);
+    if (havok::FromHalf(MotionOf(b.np, BodyOf(b))->inverseInertia[3]) <= 0.0F) SetBodyMass(b.np, b.body, config.physics.mass);
+    // Moving the node can stop the body.
+    b.np->SetBodyVelocity(BodyId(b.body), RE::hkVector4f{linear.x, linear.y, linear.z, 0}, RE::hkVector4f{spin.x, spin.y, spin.z, 0});
+}
+
+void Driving(RE::PlayerCharacter& player, RE::TESObjectREFR& ref, float delta)
+{
+    auto& d = *drive;
+    // At 0 health the engine has set off the explosion: the riders get out of the wreck at once, beside it where
+    // there is room, and take the blast there.
+    if (Destroyed(ref)) {
+        auto* root = ref.Get3D();
+        const auto place = !root          ? ExitPlace{}
+            : d.config->boat ? BoatExit(ref, FromNi(root->world.rotate), ToVec(ref.data.location))
+                             : ExitSpot(ref, FromNi(root->world.rotate), ToVec(ref.data.location));
+        spdlog::info("vehicles: {} destroyed", d.config->editorId);
+        return GetOut(d, player, ref, place.way == ExitWay::kNone ? std::nullopt : std::optional{place.spot}, true);
+    }
+    auto* cell = ref.GetParentCell();
+    if (d.built && (!cell || cell->GetbhkWorld() != d.built->world.get() || ref.Get3D() != d.built->collision->sceneObject)) Unbuild(d);
+    if (!d.built && !d.unbuildable && !d.config->airship && !MooringOf(ref)) Build(d, ref);
+    auto* root = ref.Get3D();
+    if (!root) return;
+
+    float speedKmh = 0;
+    Basis chassis = FromNi(root->world.rotate);
+    Vec3 origin = ToVec(ref.data.location);
+    if (d.built && d.unstuck.Step(delta, kUnstuckHoldSeconds)) Unstuck(d, ref);
+    if (d.built) {
+        auto& b = *d.built;
+        const auto& body = BodyOf(b);
+        const auto frame = FrameOf(body);
+        chassis = frame.rotation;
+        origin = b.refOrigin + (frame.translation - b.bodyOrigin) * kHavokToGame;
+        RejoinBody(b, *d.config, *root, chassis, origin);
+        const auto& moving = MotionOf(b.np, body)->linearVelocity;
+        d.felt = chassis.ApplyInverse(d.seatAcceleration.Sample({moving.x, moving.y, moving.z}, FrameStepTime()));
+        speedKmh = Length(moving) * 3.6F;
+        d.fastLoading = FastLoading(d.fastLoading, speedKmh);
+        const bool inFlight = InFlight(d.config->plane || (d.config->rotor && !d.afloat), OnWheels(b), speedKmh / 3.6F, d.config->rotor && d.powered && d.throttle >= 1.0F);
+        if (InWater(d, b, player, ref, chassis, origin, speedKmh, inFlight, delta)) return;
+        Crash(d, ref, {moving.x, moving.y, moving.z}, delta);
+        Sinking(d, b, delta);
+
+        auto input = Analog(d.keys);
+        const float alongKmh = Dot(Vec3{moving.x, moving.y, moving.z}, chassis.Apply(kForward)) * 3.6F;
+        const float load = d.config->plane || d.config->rotor ? d.throttle
+            : d.config->boat || d.config->hover ? std::abs(input.positionY)
+                                           : fuel::PedalLoad(input.positionY, b.objects->instance.isReversing);
+        // A rocket ship's sails burn nothing: its fuel is for the rockets.
+        const float burning = RocketShip(*d.config) && d.throttle <= 0.0F ? 0.0F : delta;
+        d.powered = !d.config->fuel || fuel::Burn(ref, d.config->fuelRate, load, burning, *d.config) > 0.0F;
+        const auto& pedalled = d.config->pedalFallback;
+        d.pedalling = pedalled && !d.powered;
+        if (pedalled) b.objects->engine.maxTorque = d.pedalling ? pedalled->maxTorque : d.config->physics.maxTorque;
+        const float topSpeedKmh = d.pedalling ? pedalled->topSpeedKmh : d.config->physics.topSpeedKmh;
+        // A dead engine: the pedal only brakes, so the vehicle coasts to a stop (an aircraft's throttle closes and it
+        // glides); no boost, no lights. A gas bicycle's rider pedals it on instead.
+        if (!d.powered) {
+            if (PedalNeedsPower(*d.config) && !d.pedalling) input.positionY = fuel::UnpoweredPedal(input.positionY, alongKmh);
+            d.boost = d.verticalBoost = false;
+            SetHeadlights(d, false, root);
+        }
+        // The share of full lock: a stick sets it at once, a key eases it. shortcut: a stick that leaves the dead zone's
+        // edge in one event eases the rest of the way to centre as a key does; track the stick if that is ever felt.
+        d.steer = std::abs(d.keys.stickX) > kStickDeadZone ? SteeringCurve(input.positionX, d.config->physics)
+                                                           : EasedSteer(d.steer, input.positionX, delta, d.config->physics.steerSeconds);
+        if ((d.logTimer += delta) >= 1.0F) {
+            d.logTimer = 0;
+            // The most the drawn rider and the first-person view were off the drawn seat at a draw this last second.
+            const auto [riderOff, viewOff] = TakeMisses();
+            const auto& gearbox = b.objects->instance;
+            spdlog::debug("vehicles: {:.0f} km/h, gear {} {:.0f} rpm, steer {:.2f}, pedal {:.2f}, keys {}{}{}{}, stick {:.2f} {:.2f}, at {:.0f} {:.0f} {:.0f}, lean {:.1f} {:.1f} body {:.1f}, aim {:.0f} {:.0f}, fire {} charge {:.2f}, rider miss {:.2f}, view miss {:.2f}, step {:.1f} ms",
+                speedKmh, gearbox.isReversing ? 'R' : char('1' + gearbox.currentGear), gearbox.rpm, d.steer, input.positionY, d.keys.forward ? 'W' : '-', d.keys.left ? 'A' : '-', d.keys.back ? 'S' : '-',
+                d.keys.right ? 'D' : '-', d.keys.stickX, d.keys.stickY, origin.x, origin.y, origin.z, d.sway.lean.roll / kDegToRad, d.sway.lean.pitch / kDegToRad,
+                d.bodyLean / kDegToRad, d.aim.at.yaw / kDegToRad, d.aim.at.pitch / kDegToRad, d.fireDown, d.power.empty() ? 0.0F : d.power[d.weaponIndex].charge,
+                riderOff, viewOff, StepTime() * 1000.0F);
+            if (const auto view = TakeViewTurn(); view.most >= view.least) {
+                const auto* look = LookOfSeat();
+                spdlog::debug("vehicles: first-person view {:.1f}..{:.1f} degrees off the nose, {:.1f} off its tilt, look {:.1f} {:.1f}, player turned {:.1f}, camera {}, smooth {}, head sway {}",
+                    view.least, view.most, view.tilt, look ? look->yaw / kDegToRad : 0.0F, look ? look->pitch / kDegToRad : 0.0F,
+                    d.headingOffset / kDegToRad, static_cast<int>(cameraMode), smoothCameraOn, headSwayOn);
+            }
+        }
+        b.objects->status.positionX = SteeringInputFor(d.steer, d.config->physics);
+        b.objects->status.positionY = LimitedPedal(input.positionY, alongKmh, topSpeedKmh);
+        b.objects->status.handbrakeButtonPressed = Handbrake(d.keys.handbrake, input.positionY, speedKmh);
+        // Like the headlights, the tail lamps need a live core.
+        ShowBrakeLamps(d, ref, BrakeLampsLit(d.keys.handbrake, input.positionY, alongKmh) && d.powered);
+        const auto layout = garage::Drive(ref);
+        for (std::size_t i = 0; i < d.config->wheels.size() && i < havok::kMaxWheels; ++i) b.objects->torqueRatios[i] = DriveShare(*d.config, i, speedKmh, layout);
+        // Turning on the spot: the wheels let go of the ground and the chassis is turned where it stands (Havok's
+        // vehicle has no skid steering; its friction solver holds every wheel against sliding sideways). Not while
+        // the handbrake key holds it.
+        const bool pivot = d.powered && !d.keys.handbrake && Pivoting(d.config->pivotDegPerS, input.positionY, d.steer, speedKmh);
+        if (pivot != std::exchange(d.pivoting, pivot)) havok::SetGrip(*b.objects, *d.config, pivot ? kPivotGrip : 1.0F);
+        if (pivot) {
+            b.objects->status.positionX = 0;
+            b.objects->status.handbrakeButtonPressed = false;
+            const Vec3 turn = chassis.c2 * (-d.steer * d.config->pivotDegPerS * kDegToRad);
+            b.np->SetBodyAngularVelocity(BodyId(b.body), RE::hkVector4f{turn.x, turn.y, turn.z, 0});
+            b.np->SetBodyLinearVelocity(BodyId(b.body), RE::hkVector4f{0, 0, moving.z, 0});
+        }
+        // Skid steering: the wheels stay straight and the hull is turned at the tracks' rate, its pitch and roll left to
+        // the suspension. The friction solver still holds the wheels against sliding sideways, so the tracks skid round
+        // as a tank's do.
+        if (d.config->skidSteer && !pivot) {
+            b.objects->status.positionX = 0;
+            b.objects->status.positionY = LimitedPedal(input.positionY, alongKmh, SkidTopSpeed(topSpeedKmh, d.steer));
+            if (d.steer != 0.0F && d.powered && !d.keys.handbrake && OnWheels(b)) {
+                const auto& motion = *MotionOf(b.np, body);
+                const auto& q = motion.orientation;
+                const Vec3 spin = QuatRotate({q.x, q.y, q.z}, q.w, {motion.angularVelocity.x, motion.angularVelocity.y, motion.angularVelocity.z});
+                const Vec3 turn = spin - chassis.c2 * (Dot(spin, chassis.c2) + SkidYawRate(d.steer, d.config->pivotDegPerS, alongKmh / 3.6F));
+                b.np->SetBodyAngularVelocity(BodyId(b.body), RE::hkVector4f{turn.x, turn.y, turn.z, 0});
+            }
+        }
+        b.objects->wheelCollide.wheelCollisionFilterInfo = WheelFilter(body.m_collisionFilterInfo);
+        b.objects->aerodynamics.extraGravityws = havok::V(ExtraGravity(d.config->physics.extraGravity, chassis, OnWheels(b)));
+        Boost(b, d, chassis, origin, delta);
+        Hop(b, d, chassis, delta);
+        Shift(d, b, chassis, b.objects->status.positionY, speedKmh, delta, root);
+        RollAssist(b, d, chassis, delta);
+        // A ground vehicle's flames, and its jet sound's throttle, follow the accelerator (positionY under 0).
+        if (!d.config->plane && !d.config->rotor && !b.flames.empty()) {
+            d.flameAsked = d.powered ? std::clamp(-input.positionY, 0.0F, 1.0F) : 0.0F;
+            d.throttle = Approach(d.throttle, d.flameAsked, delta / plane::kFlameSeconds);
+        }
+        if (d.config->plane) Fly(d, b, ref, chassis, origin, input, delta);
+        const bool flew = d.config->rotor && FlyRotor(d, b, ref, chassis, origin, input, delta);
+        if (d.config->boat && !flew) Sail(d, b, ref, chassis, origin, input, delta);
+        if (d.config->hover) Hover(d, b, ref, chassis, origin, input);
+        const std::size_t down = WheelsDown(b);
+        const bool wheels = !b.wheels.empty() && down == b.wheels.size() && !d.config->hover && !d.config->boat;
+        const bool flying = (d.config->plane || d.config->rotor) && down == 0;
+        d.trail.Step({origin, Heading(chassis.c1), wheels}, d.config->hover ? d.cushioned : d.config->boat ? d.wet : wheels || flying, chassis.c2.z);
+        const auto& motion = *MotionOf(b.np, body);
+        const Vec3 v{motion.linearVelocity.x, motion.linearVelocity.y, motion.linearVelocity.z};
+        const auto& q = motion.orientation;
+        const Vec3 spin = QuatRotate({q.x, q.y, q.z}, q.w, {motion.angularVelocity.x, motion.angularVelocity.y, motion.angularVelocity.z});
+        RamActors(d, b, player, chassis, origin, v, delta);
+        Impacts(d, ref, origin, v);
+        UpdateAudio(d, ref, b, speedKmh, alongKmh, delta);
+        WheelDust(d, ref, b, speedKmh, delta);
+        Skid(d, ref, b, delta);
+        if (d.boosting != d.boostShown || d.verticalBoosting != d.verticalShown) {
+            if ((d.boosting && !d.boostShown) || (d.verticalBoosting && !d.verticalShown)) Bark(d, "engage_boost");
+            EndBoostEffects(d);
+            if (d.boosting) ThrusterEffects(d, ref, false, -1.0F);
+            if (d.verticalBoosting) ThrusterEffects(d, ref, true, -1.0F);
+            d.boostShown = d.boosting;
+            d.verticalShown = d.verticalBoosting;
+        }
+
+        b.np->ActivateBody(BodyId(b.body));
+        Tow(d, b, ref, chassis, origin);
+
+        // The reference setters only record the position (saves, cell, AI); the 3D follows the body.
+        ref.SetLocationOnReference(ToNi(origin));
+        ref.SetAngleOnReference({0, 0, Heading(chassis.c1)});
+        if (cell && cell->IsExterior()) {
+            if (const auto grid = ExteriorCell(origin); grid != d.grid) {
+                d.grid = grid;
+                UpdateParentCell(&ref);
+            }
+        }
+        UpdateWheels(b, chassis, *d.config);
+        UpdateTracks(d, b, chassis, v, spin, delta);
+        UpdateLift(d, b, delta);
+        UpdateHook(d, b, ref, delta);
+        UpdateGear(d, b, delta);
+        UpdateSurfaces(d, b, delta);
+        UpdateFlames(d, b, delta);
+        UpdatePropeller(d, b, delta);
+        UpdateRotors(d, b, chassis, v, delta);
+    }
+    if (d.config->airship) FlyAirship(d, ref, *root, chassis, origin, speedKmh, delta);
+    DockHint(d, ref, delta);
+    // The mount, muzzle and camera are in the current scene pose, which can be between Havok steps.
+    UpdateTurret(d, player, ref, FromNi(root->world.rotate), delta);
+    UpdateHeadlight(d, ref, chassis, origin);
+    // The seats are on the chassis as this frame draws it (Place).
+    const Basis drawn = FromNi(root->world.rotate);
+    // The engine warps a companion left behind to the player, here into the air.
+    constexpr float kBoardSeconds = 0.25F;
+    const bool aloft = (d.config->plane || d.config->rotor) && (d.built ? Airborne(d) : MooringOf(ref) != nullptr);
+    if (aloft && (d.boardIn -= delta) <= 0) {
+        d.boardIn = kBoardSeconds;
+        BoardGunners(d, player);
+        BoardPassengers(d, player, true);
+    }
+    CarryPassengers(d, ref, drawn, ToVec(root->world.translate), delta);
+    CarryGunners(d, player, ref, drawn, ToVec(root->world.translate), delta);
+    d.survey = std::max(0.0F, d.survey - delta);
+
+    IdleBark(d, speedKmh, delta);
+    ShowHud(d, ref, speedKmh);
+    d.unstuckCooldown = std::max(0.0F, d.unstuckCooldown - delta);
+
+    const float heading = RiderHeading(d, drawn);
+    if (!d.config->firstPerson && FirstPerson()) {
+        d.forcedThird = true;
+        SetCamera(RE::CameraState::k3rdPerson);
+    }
+    // A driver whose seat is inside the hull is out of sight, so nothing of them shows through it.
+    if (d.config->hideDriver) HideDriver(d, player, true);
+    // However the view got to third person (entering in it, the POV key), it starts as the chase view, with the
+    // driver facing the seat's way again after looking around in first person.
+    if (const bool third = !FirstPerson(); third != std::exchange(d.chase, third) && third) {
+        d.headingOffset = d.seatHeading;
+        player.SetHeading(heading + d.headingOffset);
+        ChaseCamera(d, player, heading);
+        d.chaseBlock = {};
+    }
+    if (d.chase) EaseChase(d, delta);
+    d.frameDelta = delta;
+
+    // First person, keep any turn of the player relative to the rover (the mouse / stick look is LookOfSeat's, apart from
+    // it). Third person keeps the seated heading (Seat turns the chase view with the chassis).
+    if (FirstPerson() && d.lastChassisHeading) d.headingOffset = player.GetHeading() - *d.lastChassisHeading;
+    d.lastChassisHeading = heading;
+    // With the fixed camera the view faces the seat's way and looks level in the seat. Fire or aim held (left
+    // or right click, RT or LT) frees the look (Input lets it through); let go, it swings back.
+    if (FirstPerson() && cameraMode == CameraMode::kFixedCam && !d.fireDown && !d.aiming) {
+        const float back = 1.0F - std::exp(-kViewReturnRate * delta);
+        d.headingOffset += std::remainder(d.seatHeading - d.headingOffset, 2.0F * kPi) * back;
+        player.data.angle.x -= player.data.angle.x * back;
+        if (auto* look = LookOfSeat()) {
+            look->yaw -= look->yaw * back;
+            look->pitch += (d.config->firstPersonPitch * kDegToRad - look->pitch) * back;
+        }
+    }
+    // But for the free cam, the engine's level first-person view is tilted by FirstUpdate with the seat, a two-wheeler's
+    // lean too.
+    const Basis steady = Steadied(drawn, d.steady.up);
+    const Basis seated = Compose(steady, AxisRotation(kForward, d.bodyLean));
+    const Basis tilt = Compose(seated, Transposed(RotateZ(-heading)));
+    // bHeadSway: the first-person head rides its springs in the cab's axes; the seat moves by its shift (Place, so the
+    // arms are posed from there) and FirstUpdate turns the view by its nod and roll as well.
+    if (headSwayOn && FirstPerson()) {
+        const Vec3 felt = HeadFelt(RotateZ(-d.cabYaw).ApplyInverse(d.felt), d.built && d.built->lean);
+        d.headSway = StepSway(d.headSway, felt, kHeadDegPerG, d.config->rider.looseness * looseness, delta);
+        if (cameraMode == CameraMode::kFreeCam) {
+            d.head = HeadOf(d.headSway, d.bodyLean);
+            const Basis cab = Compose(steady, RotateZ(-d.cabYaw));
+            d.headTurn = Compose(Compose(cab, HeadTurn(d.head)), Transposed(cab));
+        } else {
+            // The view leans fully with the bike already (tilt).
+            d.head = HeadOf(d.headSway, 0.0F);
+            const Basis cab = Compose(seated, RotateZ(-d.cabYaw));
+            d.headTurn = Compose(Compose(Compose(cab, HeadTurn(d.head)), Transposed(cab)), tilt);
+        }
+    } else {
+        d.headSway = {};
+        d.head = {};
+        d.headTurn = FirstPerson() && cameraMode != CameraMode::kFreeCam ? tilt : Basis{};
+    }
+    // Seat placed the player before the engine's update, except on the first frame. A cab that turns
+    // (turret.carries_driver) takes its driver round its pivot, facing its way, so after this frame's turn of it the
+    // driver goes again; in first person the look turns them and the cab follows it.
+    // An airship, or what is docked to one, moved on since Seat placed its pilot.
+    if (!std::exchange(d.placed, false) || (d.turret && d.config->turret.carriesDriver) || d.config->airship || MooringOf(ref)) Place(d, player, *root);
+    PoseRider(d, player, Compose(drawn, AxisRotation(kForward, d.bodyLean)), delta);
+    // The pose applies at the skeleton's next pass. Passed now, the skeleton the frame draws has this frame's pose on
+    // this frame's seat whichever of the engine's own passes comes last: each starts from the same seat and pose.
+    if (auto* body = player.Get3D(false)) UpdateNode(body);
+    if (auto* arms = FirstPerson() ? player.Get3D(true) : nullptr) UpdateNode(arms);
+
+    if (d.routeTo) {
+        auto to = std::move(*d.routeTo);
+        GetOut(d, player, ref, origin + chassis.Apply(d.config->airship->exit), true);
+        return StartVoyage(ref, std::move(to));
+    }
+    if (!d.exitDown) return;
+    d.exitHeld += delta;
+    // An airship's pilot leaves the helm at any speed and height, onto its deck (`airship.exit`); it flies on (Adrift).
+    if (d.config->airship) {
+        if (d.exitHeld >= kExitHoldSeconds) GetOut(d, player, ref, origin + chassis.Apply(d.config->airship->exit), true);
+        return;
+    }
+    if (const auto* m = MooringOf(ref)) {
+        if (d.exitHeld >= kExitHoldSeconds && m->way == 0) GetOutDocked(d, player, ref, *m);
+        return;
+    }
+    // A rotorcraft stands still in a hover: its driver gets out only once it is down on its wheels.
+    if (d.config->rotor && Airborne(d)) {
+        if (d.exitHeld >= kExitHoldSeconds && !std::exchange(d.exitWarned, true)) Notify(i18n::Text("Land to exit the vehicle.").c_str());
+        return;
+    }
+    const bool heldAndSlow = d.exitHeld >= kExitHoldSeconds && speedKmh <= kExitMaxSpeedKmh;
+    const auto place = !heldAndSlow ? ExitPlace{} : d.config->boat ? BoatExit(ref, chassis, origin) : ExitSpot(ref, chassis, origin);
+    switch (Exit(d.exitHeld, speedKmh, place.way != ExitWay::kNone)) {
+    case ExitVerdict::kHold: break;
+    case ExitVerdict::kTooFast:
+        if (!std::exchange(d.exitWarned, true)) Notify(i18n::Text("Slow down to exit the vehicle.").c_str());
+        break;
+    case ExitVerdict::kBlocked:
+        if (!std::exchange(d.exitWarned, true)) Notify(i18n::Text("The vehicle is obstructed. Cannot exit.").c_str());
+        break;
+    case ExitVerdict::kExit:
+        // A vehicle with no interior has its driver inside the hull, where standing up ends on its roof: they get
+        // out beside it. With no room beside the seat the driver is teleported out. Only a two-wheeler is stepped
+        // off with the get-up (StepsOff); out of the rest the player is on the exit spot at once.
+        if (place.way != ExitWay::kBeside) spdlog::info("vehicles: no room beside the seat, out by way {}", std::to_underlying(place.way));
+        const bool stepOff = StepsOff(*d.config);
+        GetOut(d, player, ref, place.way == ExitWay::kBeside && d.config->firstPerson && stepOff ? std::nullopt : std::optional{place.spot}, !stepOff);
+        break;
+    }
+}
+
+// --- High-speed loading (VehicleRules.h FastLoading) ---
+// Set by us since the last update, and the cells that kept their grass meanwhile. Atomic: DesiredDegradeLevel reads it
+// on the loader threads.
+std::atomic<bool> fastLoading = false;
+std::vector<RE::TESObjectCELL*> grassKept;
+using HighSpeedLoadingFn = void (*)(RE::PlayerCharacter*);
+HighSpeedLoadingFn originalHighSpeedLoading = nullptr;
+
+// The attached cells of the exterior grid and the worldspace's sky cell, the ones UpdateHighSpeedLoadingFlag walks.
+std::vector<RE::TESObjectCELL*> AttachedCells()
+{
+    std::vector<RE::TESObjectCELL*> cells;
+    auto* tes = RE::TES::GetSingleton();
+    auto* grid = tes && !tes->interiorCell ? tes->gridCells : nullptr;
+    if (!grid) return cells;
+    for (std::uint32_t x = 0; x < grid->dimension; ++x)
+        for (std::uint32_t y = 0; y < grid->dimension; ++y)
+            if (auto* cell = grid->Get(x, y)->cell; cell && cell->IsAttached()) cells.push_back(cell);
+    if (auto* sky = tes->worldSpace ? tes->worldSpace->GetSkyCell() : nullptr; sky && sky->IsAttached()) cells.push_back(sky);
+    return cells;
+}
+
+// The end of a vertibird ride's high-speed loading without its weather release: the clutter it left out is queued
+// again, and so is the grass of the cells attached meanwhile (queued twice, a cell's grass would be drawn twice).
+void EndFastLoading()
+{
+    static REL::Relocation<void (*)(RE::TESObjectCELL*, bool)> queueReferences{ids::CellQueueReferences};
+    static REL::Relocation<void (*)(RE::TESObjectCELL*)> queueGrass{ids::CellQueueGrassData};
+    for (auto* cell : AttachedCells()) {
+        queueReferences(cell, false);
+        if (std::ranges::find(grassKept, cell) == grassKept.end()) queueGrass(cell);
+    }
+    grassKept.clear();
+}
+
+// PlayerCharacter::UpdateHighSpeedLoadingFlag, at the start of each player update: held set while a vehicle drives
+// fast. The engine's own clears it, and finding it set with no flying mount would also release the weather override.
+void UpdateHighSpeedLoading(RE::PlayerCharacter* player)
+{
+    const auto* cell = player->GetParentCell();
+    if (drive && !drive->standing && drive->fastLoading && cell && cell->IsExterior()) {
+        const auto attached = AttachedCells();
+        if (fastLoading.exchange(true)) KeepAttached(grassKept, attached);
+        else grassKept = attached;
+        player->useHighSpeedLoading = true;
+        return;
+    }
+    if (fastLoading.exchange(false)) {
+        player->useHighSpeedLoading = false;
+        EndFastLoading();
+    }
+    originalHighSpeedLoading(player);
+}
+
+using DegradeLevelFn = std::uint32_t (*)(const RE::NiPoint3&, float);
+DegradeLevelFn originalDegradeLevel = nullptr;
+
+// GetDesiredDegradeLevel (VehicleRules.h DegradeLevel): by distance while a vehicle holds high-speed loading, the
+// engine's own otherwise (a vertibird ride stays as it was).
+std::uint32_t DesiredDegradeLevel(const RE::NiPoint3& centre, float radius)
+{
+    if (!fastLoading.load(std::memory_order_relaxed)) return originalDegradeLevel(centre, radius);
+    static REL::Relocation<RE::NiPoint3*> from{ids::TextureDegradeFrom};
+    static REL::Relocation<std::array<float, 2>*> distances{ids::TextureDegradeDistances};
+    return DegradeLevel(ToVec(centre), radius, ToVec(*from.get()), *distances.get());
+}
+
+// --- Aiming at a vehicle the activate pick misses ---
+
+// The parked vehicles near the player (main thread), gathered twice a second.
+struct Parked {
+    RE::ObjectRefHandle handle;
+    bool aloft;
+};
+std::vector<Parked> parkedNear;
+float parkedScan = 0;
+// How far off a plane up in the air is got into, and how near its origin the player must be to count as inside a vehicle.
+constexpr float kAloftReach = 6000.0F, kInsideReach = 150.0F;
+
+void ScanParked(RE::PlayerCharacter& player, float delta)
+{
+    if ((parkedScan -= delta) > 0) return;
+    parkedScan = 0.5F;
+    parkedNear.clear();
+    auto* tes = RE::TES::GetSingleton();
+    if (drive || !tes) return;
+    tes->ForEachReferenceInRange(player.data.location, kAloftReach, [&](RE::TESObjectREFR* ref) {
+        const auto* config = ref && !ref->IsDisabled() && !ref->IsDeleted() && !Destroyed(*ref) ? ConfigOf(ref) : nullptr;
+        // A placement preview (FusionTools) has its Havok detached: no body.
+        auto* collision = config ? Chassis(ref->Get3D()) : nullptr;
+        if (!collision || !collision->GetBody()) return RE::BSContainer::ForEachResult::kContinue;
+        const bool aloft = MooringOf(*ref) || ((config->plane || config->airship) && HeightAboveGround(*ref, ToVec(ref->data.location)) > plane::kAloft);
+        if (aloft || ref->data.location.GetDistance(player.data.location) < 4.0F * kInsideReach) parkedNear.push_back({ref->GetHandle(), aloft});
+        return RE::BSContainer::ForEachResult::kContinue;
+    });
+}
+
+void Frame(RE::PlayerCharacter& player, float delta)
+{
+    if (drive && drive->standing) return Standing(player, delta);
+    const auto seated = SeatedVehicle(player);
+    if (drive && (!seated || seated->GetHandle() != drive->handle)) End();
+    if (!seated) return;
+    if (!drive) Begin(player, *seated);
+    if (drive) Driving(player, *seated, delta);
+}
+
+void ParkWaiting(float delta);
+
+// Ahead of the engine's update, which moves the camera to the player and passes the skeleton (Seat).
+void PreUpdate(RE::PlayerCharacter* player, float delta)
+{
+    if (player && delta > 0.0F && player->GetParentCell()) Seat(*player, delta);
+}
+
+void Update(RE::PlayerCharacter* player, float delta)
+{
+    // A cell-less player (moved off the edge of the world) has nothing our picks, casts and moves can trust.
+    if (!player || delta <= 0.0F || !player->GetParentCell()) return;
+    // In a docked vehicle the ship moves first, then the driver with it; at the helm the driver moves the ship.
+    const auto vehicle = drive && !drive->standing ? drive->handle.get() : nullptr;
+    const bool docked = vehicle && MooringOf(*vehicle);
+    if (!docked) Frame(*player, delta);
+    Voyaging(*player, delta);
+    ShowCountdown();
+    Adrift(delta);
+    Berth(delta);
+    Moorings(delta);
+    if (docked) Frame(*player, delta);
+    ScanParked(*player, delta);
+    HomeAboard(*player, delta);
+    KeepShipsInSight();
+    SeeAirships(*player, delta);
+    marks::Tick(delta);
+    fire::Frame(*player, delta);
+    Shield(*player);
+    playerDrives.store(drive && !drive->standing, std::memory_order_relaxed);
+    SeeThrough(*player);
+    PublishHull(*player);
+    PublishDrawn(*player);
+    KeepLights();
+    ScanTrailers(*player, delta);
+    ScanWrecks(*player, delta);
+    ParkWaiting(delta);
+    owned::Update(*player, SeatedVehicle(*player).get(), delta);
+    fuel::Prune();
+    ammo::Prune();
+    garage::Update();
+    repair::UpdateBayModel();
+}
+
+// The trigger on a gun with an empty magazine and none of its rounds left to load: it clicks dry.
+void DryFire(const Drive& d)
+{
+    const auto& gun = d.assets->guns[d.weaponIndex];
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    const auto ref = d.handle.get();
+    if (auto* rounds = RoundsOf(gun); rounds && player && ref && GunUp(d)) ammo::Trigger(*ref, *rounds, gun.config, d.power[d.weaponIndex], player->data.location);
+}
+
+void Press(Control control, bool down, bool pressed)
+{
+    auto& d = *drive;
+    switch (control) {
+    case Control::kForward: d.keys.forward = down; break;
+    case Control::kBack: d.keys.back = down; break;
+    case Control::kLeft: d.keys.left = down; break;
+    case Control::kRight: d.keys.right = down; break;
+    case Control::kBoost:
+        d.boost = down && d.config->boost && d.powered;
+        d.boostHeld = down;
+        break;
+    case Control::kExit:
+        d.exitDown = ExitDown(d.exitDown, down, pressed);
+        if (!down) {
+            d.exitHeld = 0;
+            d.exitWarned = false;
+        }
+        break;
+    case Control::kVerticalBoost:
+        if (auto ref = d.handle.get(); ref && pressed) CastOff(d, *ref);
+        if (pressed && std::exchange(d.landing, false)) Notify(i18n::Text("Landing called off").c_str());
+        d.climb = down;
+        d.verticalBoost = down && d.config->boost && d.powered;
+        d.keys.handbrake = down && HasHandbrakeKey(*d.config);
+        break;
+    case Control::kTogglePov:
+        if (pressed) d.pov.Press();
+        else if (!down && d.pov.Release()) {
+            if (FirstPerson() || d.config->firstPerson) SetCamera(FirstPerson() ? RE::CameraState::k3rdPerson : RE::CameraState::kFirstPerson);
+            else Notify(i18n::Text("This vehicle has no first-person view.").c_str());
+        }
+        break;
+    case Control::kZoomIn:
+    case Control::kZoomOut:
+        if (pressed && !FirstPerson() && d.pov.Wheel()) ZoomChase(d, control == Control::kZoomIn);
+        break;
+    case Control::kSurvey:
+        if (pressed && d.config->survey) Survey(d, *RE::PlayerCharacter::GetSingleton());
+        break;
+    case Control::kFire: {
+        const bool released = std::exchange(d.fireDown, down) && !down;
+        // A broadside fires on the press, but on the release in first person with the fixed camera, where fire held looks round.
+        if (FirstPerson() && cameraMode == CameraMode::kFixedCam ? released : pressed) d.broadsideAsked = true;
+        if (pressed && !d.assets->guns.empty()) DryFire(d);
+        if (pressed && !d.config->hook.node.empty()) d.hookAsked = true;
+        break;
+    }
+    case Control::kAimDownSights:
+        SetAiming(d, down);
+        if (pressed) Bark(d, "aim_mounted_weapon");
+        break;
+    case Control::kChangeWeapon:
+        if (const auto next = pressed ? NextGun(d.assets->guns, d.weaponIndex) : std::nullopt) {
+            d.weaponIndex = *next;
+            // The last weapon's burst loop is not this one's sound.
+            StopFireLoop(d);
+            const std::string name(GunName(d.assets->guns[d.weaponIndex]));
+            Notify(name.empty() ? i18n::Text("Mounted weapon").c_str() : name.c_str());
+        }
+        break;
+    case Control::kHeadlights:
+        if (pressed) {
+            auto ref = d.handle.get();
+            if (ref) SetHeadlights(d, !Lit(*ref) && d.powered, ref->Get3D());
+        }
+        break;
+    case Control::kHorn:
+        // One honk a press: the horns are one-shots. Customize may have picked another. The AI hears it.
+        if (auto ref = d.handle.get(); ref && pressed) {
+            auto* horn = garage::Horn(*ref);
+            if (horn) StartSound(horn, ref->Get3D());
+            else PlayOnce(d, "horn", ref->Get3D());
+            if (horn || SoundOf(d, "horn")) HornAlert(*ref);
+        }
+        break;
+    case Control::kLift:
+        // The gamepad's park key (MapButton).
+        if (auto ref = d.handle.get(); ref && pressed && !d.dockPrompt.empty() && ParkNear(d, *ref)) break;
+        d.lift.Press(down);
+        break;
+    case Control::kHop:
+        if (pressed) d.hopAsked = true;
+        break;
+    case Control::kUnstuck: d.unstuck.Press(down); break;
+    case Control::kDescend: d.descend = down; break;
+    case Control::kRudderLeft: d.rudderLeft = down; break;
+    case Control::kRudderRight: d.rudderRight = down; break;
+    case Control::kStop:
+        if (pressed) {
+            d.landing = false;
+            d.stopping = true;
+            Notify(i18n::Text("Emergency stop").c_str());
+        }
+        break;
+    case Control::kThrottle:
+    case Control::kBrake: break;  // analog: Consume reads them
+    case Control::kRoute:
+        if (auto ref = d.handle.get(); ref && pressed) {
+            if (maplink::Installed()) PlanRoute(*ref);
+            else Notify(i18n::Text("Planning a route needs Fusion Map.").c_str());
+        }
+        break;
+    case Control::kLand:
+        if (auto ref = d.handle.get(); ref && pressed && d.config->airship && !d.landing && StartBerth(*ref)) break;
+        if (auto ref = d.handle.get(); ref && pressed && d.config->dock && d.built && !d.landing && !OnWheels(*d.built) && DockNear(d, *ref)) break;
+        if (auto ref = d.handle.get(); ref && pressed && ParkNear(d, *ref)) break;
+        // A rocket ship comes down only onto water.
+        if (pressed && Airborne(d) && !d.landing && !rotor::MayLand(RocketShip(*d.config), d.overWater)) {
+            Notify(i18n::Text("Land on water.").c_str());
+            break;
+        }
+        // In the air only: on its wheels it has landed. An airship lands from wherever it is.
+        if (pressed && (d.config->airship || (d.config->rotor && Airborne(d)))) {
+            d.landing = !d.landing;
+            Notify(d.landing ? i18n::Text("Landing").c_str() : i18n::Text("Landing called off").c_str());
+        }
+        break;
+    case Control::kNone: break;
+    }
+}
+
+void Consume(const RE::InputEvent& event)
+{
+    if (const auto* stick = event.As<RE::ThumbstickEvent>()) {
+        drive->gamepad = true;
+        if (stick->QIDCode() == RE::ThumbstickEvent::kLeft) {
+            drive->keys.stickX = stick->xValue;
+            drive->keys.stickY = stick->yValue;
+        }
+        return;
+    }
+    const auto* button = event.As<RE::ButtonEvent>();
+    if (!button) return;
+    Device device;
+    switch (event.device.get()) {
+    case RE::INPUT_DEVICE::kKeyboard: device = Device::kKeyboard; break;
+    case RE::INPUT_DEVICE::kMouse: device = Device::kMouse; break;
+    case RE::INPUT_DEVICE::kGamepad: device = Device::kGamepad; break;
+    default: return;
+    }
+    drive->gamepad = device == Device::kGamepad;
+    const auto code = static_cast<std::uint32_t>(button->GetBSButtonCode());
+    const bool flown = drive->config->plane || drive->config->rotor || drive->config->airship;
+    auto control = flown ? plane::MapPlaneButton(device, code, drive->config->plane) : Hops(*drive->config) ? hop::MapHopButton(device, code) : MapButton(device, code);
+    if (drive->config->airship) control = airship::MapAirshipButton(device, code, control);
+    if (HasHandbrakeKey(*drive->config)) control = MapHandbrakeButton(device, code, control);
+    drive->keys.pedals = padLayout == PadLayout::kTriggers && TriggerPedals(*drive->config);
+    if (padLayout == PadLayout::kTriggers) control = MapTriggerButton(device, code, control, TriggerBinds(*drive->config));
+    if (control == Control::kThrottle) drive->keys.gas = button->QAnalogValue();
+    if (control == Control::kBrake) drive->keys.brake = button->QAnalogValue();
+    Press(control, button->QPressed(), button->QJustPressed());
+}
+
+// While driving the player's own handlers see no events: the queue is consumed here and the original runs on an
+// empty one (it still zeroes movement and look and runs PlayerCamera's input). Menus read MenuControls, not this.
+bool LookEvent(const RE::InputEvent& event)
+{
+    if (event.As<RE::MouseMoveEvent>()) return true;
+    const auto* stick = event.As<RE::ThumbstickEvent>();
+    return stick && stick->QIDCode() == RE::ThumbstickEvent::kRight;
+}
+
+// `handle` sees only the events `keep` lets through: they are relinked into their own chain for the call and the
+// queue's links restored after.
+template <class Handle>
+void Through(const RE::InputEvent* head, bool (*keep)(const RE::InputEvent&), Handle&& handle)
+{
+    std::vector<std::pair<RE::InputEvent*, RE::InputEvent*>> links;
+    for (auto* event = const_cast<RE::InputEvent*>(head); event; event = event->next) {
+        if (keep(*event)) links.emplace_back(event, event->next);
+    }
+    for (std::size_t i = 0; i < links.size(); ++i) links[i].first->next = i + 1 < links.size() ? links[i + 1].first : nullptr;
+    handle(links.empty() ? nullptr : links.front().first);
+    for (auto& [event, next] : links) event->next = next;
+}
+
+void InputThrough(RE::PlayerControls* controls, const RE::InputEvent* head, bool (*keep)(const RE::InputEvent&))
+{
+    Through(head, keep, [controls](const RE::InputEvent* kept) { originalInput(controls, kept); });
+}
+
+// FO4's own view switch and zoom: the camera states' TogglePOV, ZoomIn and ZoomOut (ThirdPersonState::HandleEvent).
+bool CameraKey(const RE::InputEvent& event)
+{
+    const auto* button = event.As<RE::ButtonEvent>();
+    if (!button) return false;
+    const std::string_view name{button->QUserEvent().c_str()};
+    return name == "TogglePOV" || name == "ZoomIn" || name == "ZoomOut";
+}
+
+// PlayerCamera takes its input from the event queue itself (PlayerControls::PerformInputProcessing calls
+// BSInputEventQueue::StartInputProcessing for it), not from the chain the player's handlers get. While driving, the
+// POV key and the wheel are the drive's (Press), so the camera's own view switch and zoom are taken out here: with
+// both, a tap goes to first person and straight back, and the wheel's zoom is clamped to FO4's on-foot range.
+void CameraInput(RE::BSInputEventReceiver* camera, const RE::InputEvent* head)
+{
+    if (!drive || drive->standing) return originalCameraInput(camera, head);
+    Through(head, [](const RE::InputEvent& event) { return !CameraKey(event); },
+        [camera](const RE::InputEvent* kept) { originalCameraInput(camera, kept); });
+}
+
+// The third-person camera's pivot as ThirdPersonState::UpdateTranslation takes it: the target's 3D raised by
+// Actor::GetEyeLevel, which for the player is PlayerCamera::Get3rdPersonCameraEyeHeight, the third-person camera node's
+// local height times the scale.
+std::optional<Vec3> ChaseEye(RE::PlayerCharacter& player, const RE::ThirdPersonState& third)
+{
+    auto* body = player.Get3D(false);
+    if (!body || !third.thirdPersonCameraObj) return std::nullopt;
+    return ToVec(body->world.translate) + kUp * (third.thirdPersonCameraObj->local.translate.z * body->world.scale);
+}
+
+// Whether a base object is a tree or bush (IsTreeModel of its STAT's model), asked once per base.
+bool TreeBase(RE::TESBoundObject& base)
+{
+    static std::unordered_map<const RE::TESBoundObject*, bool> known;
+    const auto [place, fresh] = known.try_emplace(&base, false);
+    if (fresh)
+        if (const auto* stat = base.As<RE::TESObjectSTAT>(); stat && stat->GetModel()) place->second = IsTreeModel(stat->GetModel());
+    return place->second;
+}
+
+// Every tree and bush the chase camera's line of `reach` from `eye` may meet, from the loaded cells' references:
+// precombined ones are there too, only their 3D is not. Gathered again when the eye has gone far enough that the line
+// could leave what was gathered.
+void RefreshTrees(Drive& d, Vec3 eye, float reach)
+{
+    constexpr float kSlack = 800.0F;
+    auto* tes = RE::TES::GetSingleton();
+    if (!tes || (d.treesRadius >= 0 && (eye - d.treesFrom).Length() + reach <= d.treesRadius)) return;
+    d.trees.clear();
+    d.treesFrom = eye;
+    d.treesRadius = reach + kSlack;
+    tes->ForEachReferenceInRange(ToNi(eye), d.treesRadius, [&](RE::TESObjectREFR* ref) {
+        auto* base = ref && !ref->IsDisabled() && !ref->IsDeleted() ? ref->GetObjectReference() : nullptr;
+        if (base && TreeBase(*base)) d.trees.push_back({ToVec(ref->data.location), ref->data.angle.z, ref->refScale ? ref->refScale / 100.0F : 1.0F, BoundsOf(*base)});
+        return RE::BSContainer::ForEachResult::kContinue;
+    });
+    spdlog::debug("vehicles: chase camera lets {} trees and bushes through within {:.0f}", d.trees.size(), d.treesRadius);
+}
+
+// Each third-person frame while driving, after the engine has turned the look (ThirdPersonState::Update calls
+// HandleLookInput before UpdateRotation and UpdateTranslation), the camera is put where ChaseCameraAt has it for the look
+// pitch, never below the driver's eye and all the way out. UpdateTranslation adds the shoulder offset along the camera's
+// axes, so that is where it is written, target and current both, leaving UpdateOffsets nothing to ease; what comes
+// of it is StateUpdate's to pull in. The player's fOverShoulder offsets are replaced meanwhile (the vehicle is centred)
+// and come back on exit, as does kCameraNodeAnimations, off so the view looks along the look pitch from wherever the
+// camera is put (the crosshair in the middle and the guns on it at any pitch they reach, like Starfield's vehicle
+// camera).
+void PlaceChase(Drive& d, RE::ThirdPersonState& third)
+{
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    const auto* nearest = RE::GetINISetting("fVanityModeMinDist:Camera");
+    const auto* farthest = RE::GetINISetting("fVanityModeMaxDist:Camera");
+    const auto eye = player ? ChaseEye(*player, third) : std::nullopt;
+    if (!nearest || !farthest || !eye) return;
+    if (!d.savedShoulder) d.savedShoulder = {third.targetShoulderOffset, third.currentShoulderOffset};
+    if (auto* setting = RE::GetINISetting(kCameraNodeAnimations); setting && !d.savedNodeAnimations) {
+        d.savedNodeAnimations = setting->GetBinary();
+        setting->SetBinary(false);
+    }
+    const float distance = nearest->GetFloat() + (farthest->GetFloat() - nearest->GetFloat()) * third.currentZoomOffset;
+    const float pitch = player->data.angle.x, yaw = player->GetHeading() + third.freeRotation.x;
+    const auto at = ChaseCameraAt(pitch, distance, d.assets->guns.empty() ? 0.0F : distance * std::tan(kChaseRaise), 0.0F);
+    const Vec3 ahead{std::sin(yaw), std::cos(yaw), 0};
+    // The camera's axes for FO4's look pitch (positive down): UpdateTranslation goes (x, y - zoom distance - pitch zoom, z)
+    // along them from the eye.
+    const Vec3 offset = ahead * at.along + kUp * at.up, right{std::cos(yaw), -std::sin(yaw), 0};
+    const Vec3 forward = ahead * std::cos(pitch) - kUp * std::sin(pitch), up = ahead * std::sin(pitch) + kUp * std::cos(pitch);
+    third.currentShoulderOffset = third.targetShoulderOffset =
+        RE::NiPoint3{Dot(offset, right), Dot(offset, forward) + distance + third.pitchZoomOffset, Dot(offset, up)};
+}
+
+// Where the chase camera goes for `camera`, the point the engine put it at (all the way out, along its own axes of the
+// frame) seen from the driver's `eye`: pulled in short of terrain and statics behind (picks round the line from the eye,
+// as wide as the engine's own camera ball; props are left out, as FO4's camera layer leaves them, and so are trees and
+// bushes, see InTree), eased back out after a hold (ChaseReach) and kept out of the vehicle's bounds.
+Vec3 ChaseFinish(Drive& d, Vec3 eye, Vec3 camera)
+{
+    constexpr float kHullMargin = 30.0F;
+    const auto ref = d.handle.get();
+    auto* root = ref ? ref->Get3D() : nullptr;
+    const auto* base = ref ? ref->GetObjectReference() : nullptr;
+    if (!root || !base) return camera;
+    if (const float reach = (camera - eye).Length(); reach > 0) {
+        // The engine's ball (FO4's default 15), and the camera 5 short of that from what blocks it.
+        const auto* caster = RE::GetINISetting("fCameraCasterSize:Camera");
+        const float ball = caster ? caster->GetFloat() : 15.0F, pullIn = ball + 5.0F;
+        auto* cell = ref->GetParentCell();
+        // An airship's view is too far out to gather every tree round it.
+        if (!d.config->airship) RefreshTrees(d, eye, reach);
+        // A hit inside a tree is passed unless it is the ground's own (terrain and ground are picked apart: a canopy's
+        // bounds reach down to the ground under it).
+        const auto hit = LineBlock(eye, camera, ball, pullIn, [cell, &d](Vec3 a, Vec3 b) -> std::optional<CameraHit> {
+            const auto first = gunfire::Pick(cell, a, b, false, false, false);
+            if (!first) return std::nullopt;
+            const bool inTree = InTrees(d.trees, a + (b - a) * *first);
+            return CameraHit{*first, ThroughHit(inTree, inTree ? gunfire::PickGround(cell, a, b) : std::nullopt, *first, (b - a).Length())};
+        });
+        const auto blocked = hit ? std::optional{std::max(0.0F, *hit - pullIn)} : std::nullopt;
+        camera = eye + (camera - eye) * (ChaseReach(d.chaseBlock, reach, blocked, d.frameDelta) / reach);
+    }
+    const Basis chassis = FromNi(root->world.rotate);
+    const Vec3 origin = ToVec(root->world.translate);
+    return origin + chassis.Apply(OutOfBox(BoundsOf(*base), chassis.ApplyInverse(eye - origin), chassis.ApplyInverse(camera - origin), kHullMargin));
+}
+
+// ThirdPersonState::Update (vfunc 0x0B on OG and AE). Its UpdateTranslation builds `translation` from the shoulder offset
+// PlaceChase wrote and copies it to `preCollisionTranslation`; HandleCameraCollision (the engine's own ball cast from
+// the player to the camera on L_CAMERA, which meets trees as it meets walls) then pulls `translation` in, and the end
+// of Update writes it to the camera node. The view's turn comes from the pre-collision point, not from `translation`,
+// so the camera goes to ChaseFinish of that point instead: the translation and the node, updated as the engine's own
+// write did. Not PlaceChase's point, which is only the look at the frame's start and would lag the engine's turn and zoom.
+// shortcut: whatever else L_CAMERA meets and the chase picks do not (their layers: static, terrain, ground) does not
+// pull the view in; add its layer to the picks if the camera shows inside something.
+using StateUpdateFn = void (*)(RE::ThirdPersonState*, RE::BSTSmartPointer<RE::TESCameraState>&);
+StateUpdateFn originalStateUpdate{};
+
+void StateUpdate(RE::ThirdPersonState* third, RE::BSTSmartPointer<RE::TESCameraState>& next)
+{
+    originalStateUpdate(third, next);
+    if (!third || !drive || drive->standing || !drive->chase) return;
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    auto* playerCamera = RE::PlayerCamera::GetSingleton();
+    auto* node = playerCamera ? playerCamera->cameraRoot.get() : nullptr;
+    const auto eye = player ? ChaseEye(*player, *third) : std::nullopt;
+    const Vec3 point = ToVec(third->preCollisionTranslation);
+    // UpdateTranslation stops before it sets the point when it has no camera target (it is then zero, far from the eye).
+    if (!node || !eye || (point - *eye).Length() > 1.5F * kAirshipChaseMax) return;
+    third->translation = ToNi(ChaseFinish(*drive, *eye, point));
+    node->local.translate = third->translation;
+    RE::NiUpdateData update;
+    node->Update(update);
+}
+
+// HandleCameraCollision's ball stops on whatever L_CAMERA meets (a fence, a tree trunk the chase picks pass through), and
+// a stop near the head fades the player out while ChaseFinish keeps the view back where it was. The chase view never
+// comes into the rider (OutOfBox), so while driving nobody is faded for it.
+using CollideAndFadeOutFn = void (*)(RE::PlayerCamera*, RE::NiPoint3*, RE::Actor**, bool);
+CollideAndFadeOutFn originalCollideAndFadeOut{};
+
+void CollideAndFadeOut(RE::PlayerCamera* camera, RE::NiPoint3* at, RE::Actor** collided, bool fadeOutCloseActors)
+{
+    originalCollideAndFadeOut(camera, at, collided, fadeOutCloseActors && !(drive && !drive->standing));
+}
+
+// FirstPersonState::Update (vfunc 0x0B on OG and AE) ends by writing the camera node from the first-person skeleton's
+// camera bone, turned with the look. This turns the node about the eye by the seat's tilt (the engine's view is level)
+// and, with bHeadSway, the head's nod and roll. The arms take the node's turn too (DrawWorld::Move1stPersonToOrigin
+// copies the world camera's rotation) but the camera bone's place, so the head's shift moves the seat instead (Place).
+using FirstUpdateFn = void (*)(RE::TESCameraState*, RE::BSTSmartPointer<RE::TESCameraState>&);
+FirstUpdateFn originalFirstUpdate{};
+
+void FirstUpdate(RE::TESCameraState* first, RE::BSTSmartPointer<RE::TESCameraState>& next)
+{
+    originalFirstUpdate(first, next);
+    auto* camera = RE::PlayerCamera::GetSingleton();
+    auto* node = camera ? camera->cameraRoot.get() : nullptr;
+    if (!node || !drive || drive->standing) return;
+    // An update that returned early left the node as this hook last turned it: turned again, the turns would add up.
+    static Basis turned;
+    const Basis view = FromNi(node->local.rotate);
+    if (std::memcmp(&view, &turned, sizeof(Basis)) == 0) return;
+    turned = Compose(drive->headTurn, view);
+    node->local.rotate = ToNi(turned);
+    RE::NiUpdateData update;
+    node->Update(update);
+}
+
+// ThirdPersonState::HandleLookInput (vfunc 0x15 on OG and AE).
+void LookInput(RE::ThirdPersonState* third, const RE::NiPoint2& input)
+{
+    originalLookInput(third, input);
+    if (third && drive && !drive->standing && drive->chase) PlaceChase(*drive, *third);
+}
+
+// The engine's own gate (PlayerControls::ShouldProcessPlayerInput: UI menu mode, which the console and the Pip-Boy
+// hold), and text being typed.
+bool MenuHasInput()
+{
+    const auto* ui = RE::UI::GetSingleton();
+    const auto* map = RE::ControlMap::GetSingleton();
+    return (ui && ui->menuMode) || (map && map->byTextEntryCount > 0);
+}
+
+// A key let go or a stick back at rest: still taken in a menu, or what was held when it opened would stay held.
+bool LetGo(const RE::InputEvent& event)
+{
+    if (const auto* button = event.As<RE::ButtonEvent>()) return !button->QPressed();
+    const auto* stick = event.As<RE::ThumbstickEvent>();
+    return stick && stick->xValue == 0 && stick->yValue == 0;
+}
+
+// While driving the player's own handlers see only look events (mouse / right stick turn the camera the turret
+// follows).
+void Input(RE::PlayerControls* controls, const RE::InputEvent* head)
+{
+    if (!drive || drive->standing) return originalInput(controls, head);
+    InputThrough(controls, head, [](const RE::InputEvent& event) {
+        if (!MenuHasInput() || LetGo(event)) Consume(event);
+        // With the fixed camera the first-person look is the seat's unless fire or aim is held (Driving).
+        return LookEvent(event) && (!FirstPerson() || cameraMode != CameraMode::kFixedCam || drive->fireDown || drive->aiming);
+    });
+}
+
+// --- Furniture ------------------------------------------------------------------------------------------
+
+using ActivateFn = bool (*)(RE::TESFurniture*, RE::TESObjectREFR*, RE::TESObjectREFR*, RE::TESBoundObject*, std::int32_t);
+using ActivateTextFn = bool (*)(RE::TESFurniture*, RE::TESObjectREFR*, RE::BSString&);
+ActivateFn originalActivate{};
+ActivateTextFn originalActivateText{};
+
+// shortcut: diagnostics for phantom water at Sanctuary; remove once it is explained.
+// The water hit at `at`: its body, layer, owner, the cell's water and the ground straight under it.
+void LogWater(const std::string& what, RE::TESObjectCELL& cell, Vec3 at, float water, std::uint32_t body)
+{
+    auto* world = cell.GetbhkWorld();
+    auto* np = world ? world->m_worldNP.get() : nullptr;
+    std::uint32_t filter = 0xFFFF'FFFF;
+    if (np && body < static_cast<std::uint32_t>(np->m_bodyManager.m_bodies.size())) filter = np->m_bodyManager.m_bodies[body].m_collisionFilterInfo;
+    const auto* owner = np && body != 0xFFFF'FFFF ? FindBodyIdRef(np, body) : nullptr;
+    const auto ground = gunfire::Pick(&cell, at + kUp * 1000.0F, at - kUp * 2000.0F, false);
+    spdlog::info("vehicles: {}: at {:.1f} {:.1f} {:.1f}, water {:.1f} ({:+.1f}); body {} filter {:08X} layer {} ref {}; cell {:08X} '{}' hasWater {} "
+                 "waterHeight {} exterior {}; ground {}",
+        what, at.x, at.y, at.z, water, water - at.z, body, filter, filter & 0x7F,
+        owner ? std::format("{:08X} isWater {}", owner->GetFormID(), owner->IsWater()) : "none", cell.GetFormID(), cell.GetFormEditorID(),
+        cell.HasWater(), cell.waterHeight, cell.IsExterior(), ground ? std::format("{:.1f}", at.z + 1000.0F - 3000.0F * *ground) : "none");
+}
+
+// A parked vehicle standing in water over its flood depth (FloodedOut put its riders out): the surface's height.
+std::optional<float> FloodWater(RE::TESObjectREFR& ref, const Config& config, const RE::TESFurniture& furniture)
+{
+    auto* cell = ref.GetParentCell();
+    if (config.boat || !cell || !cell->GetbhkWorld()) return std::nullopt;
+    const Vec3 origin = ToVec(ref.data.location);
+    const float height = BoundsOf(furniture).max.z;
+    std::uint32_t body = 0xFFFF'FFFF;
+    const auto water = WaterSurface(*cell, origin, height + 1000.0F, 50.0F, &body);
+    const bool flooded = Flooded(water, origin.z, FloodDepth(config, height));
+    // shortcut: diagnostics for a false flood at Sanctuary, once a reference; remove once it is explained.
+    static std::set<std::uint32_t> logged;
+    if (flooded && logged.insert(ref.GetFormID()).second) {
+        const auto* root = ref.Get3D();
+        LogWater(std::format("flood check {} {:08X} (3D z {}, depth {:.1f})", config.editorId, ref.GetFormID(),
+                     root ? std::format("{:.1f}", root->world.translate.z) : "none", FloodDepth(config, height)),
+            *cell, origin, *water, body);
+    }
+    return flooded ? water : std::nullopt;
+}
+
+// A parked vehicle moved to `at` with its reference's `angles` (Papyrus MoveTo's way: the reference setters record the
+// place, Update3DPosition moves the 3D there and warps its bodies), with its headlight if lit and its trailer straight
+// behind. Its health, fuel and lights are kept on the reference and go with it.
+void MoveParked(RE::TESObjectREFR& ref, const Config& config, Vec3 at, Vec3 angles)
+{
+    const float heading = angles.z;
+    ref.SetLocationOnReference(ToNi(at));
+    ref.SetAngleOnReference(ToNi(angles));
+    ref.Update3DPosition(true);
+    if (ref.GetParentCell()->IsExterior()) UpdateParentCell(&ref);
+    {
+        const std::scoped_lock guard(lightsLock);
+        const auto found = lit.find(ref.GetFormID());
+        if (auto* light = found != lit.end() && found->second ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(found->second) : nullptr) {
+            light->SetLocationOnReference(ToNi(at + RotateZ(-heading).Apply(LampsCentre(config.fx.lamps))));
+            light->SetAngleOnReference({0, 0, heading - kPi / 2.0F});
+            light->Update3DPosition(true);
+            if (const auto* cell = light->GetParentCell(); cell && cell->IsExterior()) UpdateParentCell(light);
+        }
+    }
+    if (auto* trailer = config.trailer ? TrailerOf(ref) : nullptr) {
+        const auto parked = ParkedPose(at, heading, *config.trailer);
+        trailer->SetLocationOnReference(ToNi(parked.origin));
+        trailer->SetAngleOnReference(ToNi(RefAngles(parked.rotation)));
+        trailer->Update3DPosition(true);
+        if (trailer->GetParentCell() && trailer->GetParentCell()->IsExterior()) UpdateParentCell(trailer);
+    }
+}
+
+// A flooded vehicle's reset: set down level on the nearest dry, level ground (ChooseDryLand), facing as it was.
+void ResetFlooded(RE::TESObjectREFR& ref, const Config& config, const RE::TESFurniture& furniture, float water)
+{
+    const Vec3 origin = ToVec(ref.data.location);
+    const float heading = ref.data.angle.z;
+    const auto spot = DryLand(*ref.GetParentCell(), BoundsOf(furniture), origin, heading, water);
+    if (!spot) spdlog::info("vehicles: {} {:08X} found no dry ground: origin {:.1f} {:.1f} {:.1f}, water {:.1f}", config.editorId, ref.GetFormID(), origin.x,
+        origin.y, origin.z, water);
+    if (!spot) return Notify(i18n::Format("No dry ground nearby to move {} to.", Called(ref, i18n::Text("the vehicle"))).c_str());
+    MoveParked(ref, config, *spot, {0, 0, heading});
+    spdlog::info("vehicles: {} reset from {:.0f} {:.0f} {:.0f} to dry land at {:.0f} {:.0f} {:.0f}", config.editorId, origin.x, origin.y, origin.z,
+        spot->x, spot->y, spot->z);
+    Notify(i18n::Format("{} was moved to dry ground.", Called(ref, i18n::Text("The vehicle"))).c_str());
+}
+
+// A parked boat over water deep enough floats level at its draft (boat::FloatingZ): a spawn on a dock comes down onto
+// the water, a load puts it back on it, and it is driven away from rest. False in the shallows or ashore (Settle grounds
+// it there).
+bool SettleBoat(RE::TESObjectREFR& ref, const Boat& b)
+{
+    auto* cell = ref.GetParentCell();
+    const auto* base = ref.GetObjectReference();
+    if (!cell || !cell->GetbhkWorld() || !base) return false;
+    const Vec3 origin = ToVec(ref.data.location);
+    const auto water = WaterSurface(*cell, origin, BoundsOf(*base).max.z + 1000.0F, kUnstuckDepth);
+    if (!water) return false;
+    const auto hit = gunfire::Pick(cell, {origin.x, origin.y, *water}, {origin.x, origin.y, *water - kUnstuckDepth}, false);
+    const auto z = boat::FloatingZ(b, water, hit ? std::optional(*water - kUnstuckDepth * *hit) : std::nullopt);
+    if (!z) return false;
+    if (std::abs(*z - origin.z) < 1.0F && ref.data.angle.x == 0.0F && ref.data.angle.y == 0.0F) return true;
+    ref.SetLocationOnReference(ToNi(Vec3{origin.x, origin.y, *z}));
+    ref.SetAngleOnReference({0, 0, ref.data.angle.z});
+    ref.Update3DPosition(true);
+    spdlog::info("vehicles: boat {:08X} floated at {:.0f} (was {:.0f}, surface {:.0f})", ref.GetFormID(), *z, origin.z, *water);
+    return true;
+}
+
+// The vehicles are chairs to the engine, whose prompt (TESFurniture::GetActivateText, no ATTX override) is "Sit".
+bool ActivateText(RE::TESFurniture* furniture, RE::TESObjectREFR* item, RE::BSString& text)
+{
+    const auto found = item ? configs.find(furniture) : configs.end();
+    if (found == configs.end()) return originalActivateText(furniture, item, text);
+    // A wreck is searched if it has a trunk, else inspected if its menu has something (Repair); else it offers nothing.
+    const char* prompt = kDrivePrompt;
+    if (Destroyed(*item)) {
+        if (found->second.trunk > 0.0F) prompt = kSearchPrompt;
+        else if (garage::HasMenu(*item)) prompt = kInspectPrompt;
+        else return false;
+    } else if (FloodWater(*item, found->second, *furniture)) {
+        prompt = kResetPrompt;
+    }
+    text.Set(std::format("{}\n{}", garage::DisplayName(*item), i18n::Text(prompt)).c_str(), 0);
+    return true;
+}
+
+// Every vehicle but a two-wheeler (StepsOff: it is got on as it is got off) seats its driver at once, as Papyrus
+// SnapIntoInteraction does (ActorUtils::SnapIntoInteraction -> PutActorInChairBedQuick): the walk to the seat and the
+// chair's sit animation played out against the hull and doors. A player in power armor goes the engine's way.
+bool Activate(RE::TESFurniture* furniture, RE::TESObjectREFR* item, RE::TESObjectREFR* actor, RE::TESBoundObject* toGet, std::int32_t count)
+{
+    const auto found = configs.find(furniture);
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (found != configs.end() && item && Destroyed(*item)) {
+        if (actor != player) return false;
+        if (found->second.trunk > 0.0F) garage::OpenTrunk(*item);
+        else if (garage::HasMenu(*item)) garage::ShowMenu(*item);
+        else return false;
+        return true;
+    }
+    // A flooded vehicle is not driven, only reset (by the player, out of any other vehicle).
+    if (const auto water = found != configs.end() && item ? FloodWater(*item, found->second, *furniture) : std::nullopt) {
+        if (actor == player && !drive) ResetFlooded(*item, found->second, *furniture, *water);
+        return true;
+    }
+    if (found != configs.end() && !StepsOff(found->second) && item && actor == player && !drive &&
+        !RE::PowerArmor::PlayerInPowerArmor() &&
+        player->DoGetSitSleepState() == RE::SIT_SLEEP_STATE::kNormal && player->PutActorInChairBedQuick(item, 0))
+        return true;
+    const bool taken = originalActivate(furniture, item, actor, toGet, count);
+    if (found != configs.end() && item && actor == player)
+        spdlog::info("vehicles: {} {:08X} got in the engine's way: {} (sit state {}, driving {})", found->second.editorId, item->GetFormID(), taken,
+            std::to_underlying(player->DoGetSitSleepState()), drive.has_value());
+    return taken;
+}
+
+void Ground(RE::TESObjectREFR& ref, const Config& config);
+
+// The vehicle menu's Reset vehicle (ParkedResetOf): a parked vehicle the player is not in, moved upright off where it
+// stands as the unstuck key moves a driven one (FindUnstuck's ring search, a boat FindOpenWater), a flooded one to dry
+// land (ResetFlooded). Ground then rests it as a load does (a hover car at its height). The menu is only offered on
+// foot, so nobody rides it; a parked vehicle is keyframed, so it is not moving.
+ParkedReset ResetWay(RE::TESObjectREFR& ref)
+{
+    const auto* config = ConfigOf(&ref);
+    auto* furniture = ref.GetObjectReference() ? ref.GetObjectReference()->As<RE::TESFurniture>() : nullptr;
+    if (!config || !furniture || ref.IsDisabled() || ref.IsDeleted() || MooringOf(ref)) return ParkedReset::kNone;
+    return ParkedResetOf(*config, Destroyed(ref), FloodWater(ref, *config, *furniture).has_value());
+}
+
+void ResetParked(RE::TESObjectREFR& ref)
+{
+    const auto way = ResetWay(ref);
+    if (way == ParkedReset::kNone) return;
+    if (drive && drive->handle == ref.GetHandle()) return Notify(i18n::Text("Get out to reset the vehicle.").c_str());
+    const auto& config = *ConfigOf(&ref);
+    if (way == ParkedReset::kDryLand) {
+        auto* furniture = ref.GetObjectReference()->As<RE::TESFurniture>();
+        return ResetFlooded(ref, config, *furniture, *FloodWater(ref, config, *furniture));
+    }
+    const Vec3 origin = ToVec(ref.data.location);
+    const float heading = ref.data.angle.z;
+    const auto place = way == ParkedReset::kWater ? FindOpenWater(ref, *config.boat, origin, heading) : FindUnstuck(ref, origin, heading);
+    if (!place)
+        return Notify(way == ParkedReset::kWater ? i18n::Text("No open water nearby to move the boat to.").c_str()
+                                                 : i18n::Text("No clear ground nearby to set the vehicle on.").c_str());
+    MoveParked(ref, config, place->origin, RefAngles(place->axes));
+    if (way == ParkedReset::kGround) Ground(ref, config);
+    spdlog::info("vehicles: {} reset from the menu from {:.0f} {:.0f} {:.0f} to {:.0f} {:.0f} {:.0f}", config.editorId, origin.x, origin.y, origin.z,
+        place->origin.x, place->origin.y, place->origin.z);
+    Notify(i18n::Format("{} was reset.", Called(ref, i18n::Text("The vehicle"))).c_str());
+}
+
+// The vehicle menu's Scrap vehicle: an owned vehicle the player is not in, not a wreck, an airship or
+// a moored aircraft (Reset vehicle's exclusions, plus ownership), taken apart after a confirm for half its build's scrap
+// (repair::ScrapRefundOf; its build items, caps and cores, are not given back).
+bool MayScrap(RE::TESObjectREFR& ref)
+{
+    const auto* config = ConfigOf(&ref);
+    return config && !config->airship && !ref.IsDisabled() && !ref.IsDeleted() && !Destroyed(ref) && !MooringOf(ref) && owned::Owns(ref) &&
+           !(drive && drive->handle == ref.GetHandle());
+}
+
+// Every stack of `from`'s inventory into `to`'s, instance data and all.
+void MoveInventory(RE::TESObjectREFR& from, RE::TESObjectREFR& to)
+{
+    for (;;) {
+        RE::TESBoundObject* object = nullptr;
+        std::uint32_t count = 0;
+        if (from.inventoryList) {
+            RE::BSAutoReadLock read{from.inventoryList->rwLock};
+            for (auto& item : from.inventoryList->data)
+                if (item.stackData && item.stackData->count) {
+                    object = item.object;
+                    count = item.stackData->count;
+                    break;
+                }
+        }
+        if (!object) return;
+        RE::TESObjectREFR::RemoveItemData removal{object, static_cast<std::int32_t>(count)};
+        removal.stackData.push_back(0);
+        removal.otherContainer = &to;
+        const auto before = from.GetInventoryObjectCount(object);
+        from.RemoveItem(removal);
+        if (from.GetInventoryObjectCount(object) >= before) {
+            spdlog::error("vehicles: {:08X}'s trunk would not give up {:08X}; the rest stays in it", from.GetFormID(), object->GetFormID());
+            return;
+        }
+    }
+}
+
+// UIWorkshopModeItemScrapGeneric (Fallout4.esm): the workshop's own scrap sound.
+constexpr std::uint32_t kScrapSound = 0x1926A1;
+
+void ScrapVehicle(RE::ObjectRefHandle handle)
+{
+    auto ref = handle.get();
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!ref || !player || !MayScrap(*ref)) return;
+    const auto* config = ConfigOf(ref.get());
+    const auto refund = repair::ScrapRefundOf(*ref->GetObjectReference()->As<RE::TESFurniture>());
+    const auto name = garage::DisplayName(*ref);
+    MoveInventory(*ref, *player);
+    if (auto* trailer = config->trailer ? TrailerOf(*ref) : nullptr) {
+        MoveInventory(*trailer, *player);
+        Remove(trailer->GetHandle());
+        trailers.erase(ref->GetFormID());
+    }
+    owned::Forget(*ref);
+    const auto at = ref->data.location;
+    spdlog::info("vehicles: {} {:08X} scrapped from the menu for {}", config->editorId, ref->GetFormID(), repair::BillText(refund));
+    Remove(handle);
+    repair::GiveToPlayer(refund);
+    PlaySoundAt(fusionframework::forms::LookupForm<RE::BGSSoundDescriptorForm>(kScrapSound, "Fallout4.esm"), at);
+    const auto got = repair::BillText(refund);
+    Notify((got.empty() ? i18n::Format("{} scrapped.", name) : i18n::Format("{} scrapped: {}.", name, got)).c_str());
+}
+
+class ScrapAnswer final : public RE::IMessageBoxCallback {
+public:
+    explicit ScrapAnswer(RE::ObjectRefHandle vehicle) : vehicle_(vehicle) {}
+    void operator()(std::uint8_t button) override
+    {
+        // Button 0 is No, the one the box starts on.
+        if (button == 1) F4SE::GetTaskInterface()->AddTask([vehicle = vehicle_] { ScrapVehicle(vehicle); });
+    }
+
+private:
+    RE::ObjectRefHandle vehicle_;
+};
+
+void AskScrap(RE::TESObjectREFR& ref)
+{
+    auto* manager = RE::MessageMenuManager::GetSingleton();
+    if (!manager || !MayScrap(ref)) return;
+    const auto refund = repair::BillText(repair::ScrapRefundOf(*ref.GetObjectReference()->As<RE::TESFurniture>()));
+    // MessageMenuManager::Create keeps the pointers until the box closes; one box at a time.
+    static std::string title, body, no, yes;
+    title = i18n::Text("Scrap vehicle");
+    body = i18n::Format("Scrap {}? It is gone for good.", garage::DisplayName(ref)) + "\n\n" +
+           (refund.empty() ? i18n::Text("It gives back nothing.") : i18n::Format("It gives back {}.", refund)) + "\n" +
+           i18n::Text("Anything in its trunk goes to you.");
+    no = i18n::Text("No");
+    yes = i18n::Text("Yes");
+    manager->Create(title.c_str(), body.c_str(), new ScrapAnswer(ref.GetHandle()), RE::WARNING_TYPES::kInGameMessage, no.c_str(), yes.c_str(),
+        nullptr, nullptr, true);
+}
+
+using ActivatorFn = bool (*)(RE::TESObjectACTI*, RE::TESObjectREFR*, RE::TESObjectREFR*, RE::TESBoundObject*, std::int32_t);
+using ActivatorTextFn = bool (*)(RE::TESObjectACTI*, RE::TESObjectREFR*, RE::BSString&);
+ActivatorFn originalActivator{};
+ActivatorTextFn originalActivatorText{};
+
+// The shipyard terminal and the wheel are activators: PlayerCharacter::ActivateReference blocks E on furniture with no marker.
+bool ActivatorText(RE::TESObjectACTI* base, RE::TESObjectREFR* item, RE::BSString& text)
+{
+    if (item && base == InteriorForm<RE::TESObjectACTI>(kWheel)) {
+        auto* ship = HomeShip();
+        if (ship) text.Set(std::format("{}\n{}", garage::DisplayName(*ship), i18n::Text("Take the helm")).c_str(), 0);
+        return ship != nullptr;
+    }
+    if (item && (IsBay(*item) || IsMooringTerminal(*item))) {
+        const char* name = base ? base->GetFullName() : nullptr;
+        text.Set(std::format("{}\n{}", name ? name : "", i18n::Text("Use")).c_str(), 0);
+        return true;
+    }
+    if (!item || !IsShipyard(*item)) return originalActivatorText(base, item, text);
+    text.Set(std::format("{}\n{}", i18n::Text("Vertibird Terminal"), i18n::Text("Use")).c_str(), 0);
+    return true;
+}
+
+bool Activator(RE::TESObjectACTI* base, RE::TESObjectREFR* item, RE::TESObjectREFR* actor, RE::TESBoundObject* toGet, std::int32_t count)
+{
+    if (item && base == InteriorForm<RE::TESObjectACTI>(kWheel)) {
+        if (actor == RE::PlayerCharacter::GetSingleton() && HomeShip()) wheel = Wheel::kAsked;
+        return true;
+    }
+    if (!item || (!IsShipyard(*item) && !IsBay(*item) && !IsMooringTerminal(*item))) return originalActivator(base, item, actor, toGet, count);
+    if (actor == RE::PlayerCharacter::GetSingleton()) {
+        spdlog::info("vehicles: the build terminal of {:08X} is used", item->GetFormID());
+        if (IsBay(*item)) repair::OpenBayTerminal(*item);
+        else garage::ShowMenu(*item);
+    }
+    return true;
+}
+
+// --- Walk-in interiors (catalog `interior`) ---
+
+// Parked: nobody drives it, no route, drift or berthing moves it.
+bool MayGoInside(RE::TESObjectREFR& vehicle)
+{
+    const auto* config = ConfigOf(&vehicle);
+    const auto id = vehicle.GetFormID();
+    return config && config->interior && !Destroyed(vehicle) && !(drive && drive->handle == vehicle.GetHandle()) && !(voyage && voyage->ship == id) &&
+        !(drifter && drifter->ship == id) && !(berthing && berthing->ship == id);
+}
+
+void MoveInto(RE::TESObjectREFR& ref, RE::TESObjectCELL& cell, Vec3 at, const RE::NiPoint3& angle)
+{
+    MoveObjectTo(ref, cell.IsInterior() ? &cell : nullptr, cell.IsInterior() ? nullptr : cell.worldSpace, at, angle);
+}
+
+// Papyrus MoveTo's way (MoveObjectTo): the engine brings the followers, B21_Teams its members.
+void GoInside(RE::TESObjectREFR& vehicle)
+{
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    const auto& entry = ConfigOf(&vehicle)->interior->entry;
+    auto* to = fusionframework::forms::LookupForm<RE::TESObjectREFR>(entry.local, entry.plugin);
+    auto* cell = to ? to->GetParentCell() : nullptr;
+    if (!player || !cell) {
+        spdlog::warn("vehicles: {:08X}'s interior entry {}|{:06X} is not a loaded reference", vehicle.GetFormID(), entry.plugin, entry.local);
+        return;
+    }
+    lastInside = vehicle.GetFormID();
+    insideExit = 0;
+    for (const auto& [exit, stop] : ConfigOf(&vehicle)->interior->stops)
+        if (auto* door = fusionframework::forms::LookupForm<RE::TESObjectREFR>(exit.local, exit.plugin); door && !door->IsDisabled()) {
+            insideExit = door->GetFormID();
+            break;
+        }
+    spdlog::info("vehicles: the player goes inside {:08X} (stop exit {:08X})", lastInside, insideExit);
+    MoveInto(*player, *cell, ToVec(to->data.location), to->data.angle);
+}
+
+bool StillThere(RE::TESObjectREFR& ref) { return !ref.IsDeleted() && !ref.IsDisabled() && !Destroyed(ref) && ref.GetParentCell(); }
+
+// The vehicle exit `door` leads to: the one the player last went inside if it is of that base, else the nearest of
+// that base whose 3D is loaded, else any standing one in memory.
+RE::TESObjectREFR* VehicleOfExit(const RE::TESObjectREFR& door, const RE::PlayerCharacter& player)
+{
+    const auto found = interiorExits.find(door.GetFormID());
+    if (found == interiorExits.end()) return nullptr;
+    const auto* base = found->second;
+    if (auto* last = RE::TESForm::GetFormByID<RE::TESObjectREFR>(lastInside); last && last->GetObjectReference() == base && StillThere(*last)) return last;
+    const auto* here = player.GetParentCell();
+    RE::TESObjectREFR* best = nullptr;
+    float bestScore = std::numeric_limits<float>::infinity();
+    const auto& [forms, lock] = RE::TESForm::GetAllForms();
+    RE::BSAutoReadLock locked{lock.get()};
+    for (const auto& [id, form] : *forms) {
+        auto* ref = form ? form->As<RE::TESObjectREFR>() : nullptr;
+        if (!ref || ref->GetObjectReference() != base || !StillThere(*ref)) continue;
+        // shortcut: unloaded ones rank by nothing but being unloaded; several parked in memory, the first found wins.
+        const bool near = ref->Get3D() && here && here->worldSpace && ref->GetParentCell()->worldSpace == here->worldSpace;
+        const float score = near ? ref->data.location.GetDistance(player.data.location) : std::numeric_limits<float>::max();
+        if (score < bestScore) best = ref, bestScore = score;
+    }
+    return best;
+}
+
+// The door's own teleport never runs: the player comes out at the vehicle's `door`, facing away from it. Left by a stop
+// exit other than the one enabled at Go inside (a trip, `interior.stops`), the vehicle is moved to that stop first.
+void ComeOut(RE::PlayerCharacter& player, RE::TESObjectREFR& vehicle, const RE::TESObjectREFR& exit)
+{
+    const auto& interior = *ConfigOf(&vehicle)->interior;
+    Vec3 origin = ToVec(vehicle.data.location);
+    float heading = vehicle.data.angle.z;
+    RE::TESWorldSpace* world = nullptr;
+    if (exit.GetFormID() != insideExit)
+        for (const auto& [door, to] : interior.stops) {
+            auto* stop = fusionframework::forms::LookupForm<RE::TESObjectREFR>(to.local, to.plugin);
+            auto* stopWorld = stop && stop->GetParentCell() ? stop->GetParentCell()->worldSpace : nullptr;
+            if (fusionframework::forms::LookupFormID(door.local, door.plugin) != exit.GetFormID() || !stopWorld) continue;
+            origin = ToVec(stop->data.location) + RotateZ(-stop->data.angle.z).Apply(interior.stopAt);
+            heading = stop->data.angle.z + interior.stopYawDeg * std::numbers::pi_v<float> / 180.0F;
+            world = stopWorld;
+            spdlog::info("vehicles: {:08X} travelled to {:08X}", vehicle.GetFormID(), stop->GetFormID());
+            vehicle.SetAngleOnReference({0, 0, heading});
+            MoveTo(vehicle, *world, origin, {0, 0, heading});
+            break;
+        }
+    insideExit = exit.GetFormID();
+    const Vec3 at = origin + RotateZ(-heading).Apply(interior.door);
+    const float away = std::atan2(at.x - origin.x, at.y - origin.y);
+    lastInside = vehicle.GetFormID();
+    spdlog::info("vehicles: the player comes out of {:08X}", lastInside);
+    if (world) MoveTo(player, *world, at, {0, 0, away});
+    else MoveInto(player, *vehicle.GetParentCell(), at, {0, 0, away});
+}
+
+using DoorFn = bool (*)(RE::TESObjectDOOR*, RE::TESObjectREFR*, RE::TESObjectREFR*, RE::TESBoundObject*, std::int32_t);
+DoorFn originalDoor{};
+
+bool ExitDoor(RE::TESObjectDOOR* base, RE::TESObjectREFR* item, RE::TESObjectREFR* actor, RE::TESBoundObject* toGet, std::int32_t count)
+{
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    // With its vehicle gone, the door's own teleport.
+    if (auto* vehicle = item && actor == player && interiorExits.contains(item->GetFormID()) ? VehicleOfExit(*item, *player) : nullptr) {
+        ComeOut(*player, *vehicle, *item);
+        return true;
+    }
+    return originalDoor(base, item, actor, toGet, count);
+}
+
+constexpr std::uint32_t kInsideRecord = 'VINS';
+
+void SaveInside(const F4SE::SerializationInterface* serial)
+{
+    if (lastInside && serial->OpenRecord(kInsideRecord, 2)) {
+        serial->WriteRecordData(lastInside);
+        serial->WriteRecordData(insideExit);
+    }
+}
+
+bool LoadInside(const F4SE::SerializationInterface* serial, std::uint32_t type, std::uint32_t version, std::uint32_t)
+{
+    if (type != kInsideRecord) return false;
+    std::uint32_t id = 0;
+    if ((version == 1 || version == 2) && serial->ReadRecordData(id) == 4) lastInside = serial->ResolveFormID(id).value_or(0);
+    if (version == 2 && serial->ReadRecordData(id) == 4) insideExit = serial->ResolveFormID(id).value_or(0);
+    return true;
+}
+
+void RevertInside() { lastInside = insideExit = 0; }
+
+// A parked vehicle in the air or sunk (ChooseRest: a console placeatme, a restored wreck's spot) is set on the ground
+// under it, its slope's pitch and roll, before it is keyframed there; one resting already is left as it is. A hover car
+// rests at its `height` over the higher of that ground and the water under it, as it rides.
+void Ground(RE::TESObjectREFR& ref, const Config& config)
+{
+    auto* cell = ref.GetParentCell();
+    const auto* base = ref.GetObjectReference();
+    if (!cell || !cell->GetbhkWorld() || !base) return;
+    const Vec3 origin = ToVec(ref.data.location);
+    const Basis yaw = RotateZ(-ref.data.angle.z);
+    const Box box = BoundsOf(*base);
+    const auto ground = GroundUnder(cell, origin, yaw);
+    // shortcut: the water's height at the origin stands for the whole footprint (a surface is flat).
+    const auto water = config.hover ? WaterSurface(*cell, origin, box.max.z + kUnstuckHeadroom, kUnstuckDepth) : std::nullopt;
+    const auto floor = [&](float x, float y, float top) {
+        const auto under = ground(x, y, top);
+        return water ? std::optional(std::max(under.value_or(*water - origin.z), *water - origin.z)) : under;
+    };
+    const Vec3 up = yaw.ApplyInverse(RefRotation(ToVec(ref.data.angle)).c2);
+    const auto rest = ChooseRest(box, floor, config.hover ? config.hover->height : 0.0F, up);
+    if (!rest) return;
+    const Vec3 at = origin + yaw.Apply(rest->origin);
+    ref.SetLocationOnReference(ToNi(at));
+    ref.SetAngleOnReference(ToNi(RefAngles(Compose(yaw, rest->axes))));
+    ref.Update3DPosition(true);
+    spdlog::info("vehicles: {:08X} set {} from {:.0f} {:.0f} {:.0f} to {:.0f}", ref.GetFormID(), config.hover ? "at its hover height" : "on the ground", origin.x,
+        origin.y, origin.z, at.z);
+}
+
+// A vehicle's freshly loaded 3D (a load, or a repaired wreck's own model back): its lamps, and unless the player drives
+// it, parked: on the ground (Ground) and keyframed. Runs as a task, once the 3D is in place.
+void Settle(std::uint32_t formID)
+{
+    F4SE::GetTaskInterface()->AddTask([formID] {
+        auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(formID);
+        if (ConfigOf(ref)) EnsureLamps(*ref, *ConfigOf(ref));
+        if (!ConfigOf(ref) || (drive && drive->handle == ref->GetHandle())) return;
+        // A rover nobody drives is parked: keyframed, so it neither rolls nor is pushed. Its turret is mounted
+        // now so a parked rover (a fresh placeatme too) shows it. A boat floats instead (SettleBoat) where the water is
+        // deep enough; ashore it rests on the ground too (a restored hulk's origin need not be its keel: the canoe's is
+        // its middle).
+        const auto& boat = ConfigOf(ref)->boat;
+        // An airship stays where it was left, in the air too; spawned, its deck (the origin) is at the player's feet.
+        // So does a plane put up in the air (Fusion Tools) or saved in flight.
+        const bool aloft = ConfigOf(ref)->plane && HeightAboveGround(*ref, ToVec(ref->data.location)) > plane::kAloft;
+        if (!boat && !aloft && !ConfigOf(ref)->airship && !MooringOf(*ref)) Ground(*ref, *ConfigOf(ref));
+        if (auto* collision = Chassis(ref->Get3D())) collision->SetMotionType(Preset::kKeyframed);
+        if (boat && !SettleBoat(*ref, *boat)) Ground(*ref, *ConfigOf(ref));
+        EnsureTurret(*ref, *ConfigOf(ref), assets[ref->GetObjectReference()]);
+        // A dog cart is only kept: its dog may not be loaded yet (ScanTrailers removes it once it is known none follows).
+        if (const auto& t = ConfigOf(ref)->trailer) EnsureTrailer(*ref, *ConfigOf(ref), "load", FateOf(*t, false, true));
+    });
+}
+
+// Restored wrecks' vehicles waiting for their disabled hulk's collision to leave the world before they are grounded
+// (Park): picked while it stood, the hulk (often tipped on its side) was the uneven "ground" ChooseRest leaves a
+// vehicle on, in the air. Main thread only.
+struct Parking {
+    std::uint32_t vehicle, hulk;
+    float waited = 0;
+};
+std::vector<Parking> parking;
+constexpr float kParkWaitSeconds = 3.0F;
+
+void ParkWaiting(float delta)
+{
+    std::erase_if(parking, [delta](Parking& p) {
+        const auto* hulk = RE::TESForm::GetFormByID<RE::TESObjectREFR>(p.hulk);
+        const bool gone = !hulk || !hulk->Get3D();
+        if (!gone && (p.waited += delta) < kParkWaitSeconds) return false;
+        spdlog::info("vehicles: {:08X} parked {}", p.vehicle, gone ? std::format("once its hulk's 3D was gone ({:.2f} s)", p.waited) : std::string("with its hulk's 3D still loaded"));
+        Settle(p.vehicle);
+        return true;
+    });
+}
+
+struct LoadSink : RE::BSTEventSink<RE::TESObjectLoadedEvent> {
+    RE::BSEventNotifyControl ProcessEvent(const RE::TESObjectLoadedEvent& event, RE::BSTEventSource<RE::TESObjectLoadedEvent>*) override
+    {
+        if (event.loaded && ConfigOf(RE::TESForm::GetFormByID<RE::TESObjectREFR>(event.formID))) Settle(event.formID);
+        return RE::BSEventNotifyControl::kContinue;
+    }
+};
+
+void ReadMaterialNames()
+{
+    auto* data = RE::TESDataHandler::GetSingleton();
+    if (!data) return;
+    for (auto* material : data->GetFormArray<RE::BGSMaterialType>())
+        if (material && material->materialName.c_str()) materialNames[material->materialID] = material->materialName.c_str();
+}
+
+// Every catalog in Data/F4SE/Plugins/B21_Vehicles/ (this mod's and any other mod's), merged.
+VehicleData ReadCatalogs()
+{
+    VehicleData all;
+    const auto folder = fusionframework::paths::GameRoot() / L"Data" / L"F4SE" / L"Plugins" / L"B21_Vehicles";
+    std::error_code error;
+    // The error_code overloads throughout: a third-party file's name need not fit the ANSI code page.
+    for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+        const auto& entry = *it;
+        if (entry.path().extension() != L".json") continue;
+        const auto text = fusionframework::config::ReadFile(entry.path());
+        const auto document = text ? nlohmann::json::parse(*text, nullptr, false) : nlohmann::json();
+        if (!document.is_object()) {
+            spdlog::error("vehicles: {} is not a JSON object", fusionframework::config::Utf8(entry.path()));
+            continue;
+        }
+        auto data = ParseVehicleData(document);
+        spdlog::info("vehicles: {}: {} vehicles, {} paint lists, {} malformed", fusionframework::config::Utf8(entry.path().filename()), data.vehicles.size(),
+            data.extraPaints.size(), data.skipped);
+        MergeCatalog(all, std::move(data));
+    }
+    AddExtraPaints(all);
+    return all;
+}
+
+bool ModelInstalled(const RE::TESFurniture& furniture)
+{
+    const auto path = std::string("Meshes\\") + furniture.GetModel();
+    RE::BSTSmartPointer<RE::BSResource::Stream> stream;
+    return RE::BSResource::GetOrCreateStream(path.c_str(), stream) == RE::BSResource::ErrorCode::kNone;
+}
+
+void ReadVehicleData()
+{
+    ReadMaterialNames();
+
+    auto data = ReadCatalogs();
+    const auto hulks = Hulks(data.vehicles);
+    std::size_t unresolved = 0;
+    for (auto& [key, config] : data.vehicles) {
+        auto* furniture = fusionframework::forms::LookupForm<RE::TESFurniture>(key.local, key.plugin);
+        if (!furniture) {
+            ++unresolved;
+            spdlog::warn("vehicles: {}|{:06X} ({}) is not a loaded FURN", key.plugin, key.local, config.editorId);
+            continue;
+        }
+        // The FO76 vehicles' models come from the FO76 conversion, not this mod: without it the FURN stays a chair.
+        if (!ModelInstalled(*furniture)) {
+            ++unresolved;
+            spdlog::warn("vehicles: {} ({}): its model {} is not installed", config.editorId, key.plugin, furniture->GetModel());
+            continue;
+        }
+        spdlog::info("vehicles: {} {:08X}: {} wheels, {} seats, {:.0f} kg", config.editorId, furniture->GetFormID(), config.wheels.size(),
+            config.seats.size(), config.physics.mass);
+        // FO4 reads a marker's keyword as "the actor must have it" (CalculateFirstFreeMarkerFunctor); Starfield's
+        // are seat roles (VehicleDriverSeat, ...) no FO4 actor has, so nobody could sit. The driver's marker (the
+        // first, as `seats`) opens to anyone; the others stay closed, so whoever sits lands in the driver's seat.
+        if (!furniture->markersArray.empty()) furniture->markersArray[0].actorMustHaveKeyword = nullptr;
+        // SitWaitMenu::OnEnterFurniture offers Wait in any chair without FurnitureCantWait (the keyword of the
+        // default object FurnitureCantWaitKeyword_DO): no passing time at the wheel.
+        static auto* cantWait = fusionframework::forms::LookupForm<RE::BGSKeyword>(0x0BA2F6, "Fallout4.esm");
+        if (auto* keywords = static_cast<RE::BGSKeywordForm*>(furniture); cantWait && !keywords->HasKeyword(cantWait)) keywords->AddKeyword(cantWait);
+        // TESFurniture::Activate refuses the player a chair while in combat ("sCombatCannotActivate") unless it has
+        // CanUseFurnitureForCombat (the keyword of the default object CanUseThisFurnitureForCombat_DO, the engine's
+        // switch for exactly this); the vehicles that skip it for a quick sit (no interior) were never refused.
+        static auto* inCombat = fusionframework::forms::LookupForm<RE::BGSKeyword>(0x09C06B, "Fallout4.esm");
+        if (auto* keywords = static_cast<RE::BGSKeywordForm*>(furniture); inCombat && !keywords->HasKeyword(inCombat)) keywords->AddKeyword(inCombat);
+        // The trunk (garage::OpenTrunk): a FURN without a container drops what goes into its inventory (GameIDs.h).
+        if (config.trunk > 0.0F) {
+            static REL::Relocation<RE::TESContainer* (*)(RE::TESFurniture*)> addContainer{ids::FurnitureGetOrAddContainer};
+            addContainer(furniture);
+        }
+        if (healthOn) {
+            auto* explosion = fusionframework::forms::LookupForm<RE::BGSExplosion>(config.explosion.local, config.explosion.plugin);
+            if (!explosion) spdlog::warn("vehicles: {}: explosion {}|{:06X} is not a loaded EXPL; it is wrecked without one", config.editorId, config.explosion.plugin, config.explosion.local);
+            auto* wreckForm = config.wreck ? fusionframework::forms::LookupForm<RE::TESForm>(config.wreck->local, config.wreck->plugin) : nullptr;
+            auto* wreck = wreckForm ? wreckForm->As<RE::BGSModelMaterialSwap>() : nullptr;
+            if (config.wreck && !wreck) spdlog::warn("vehicles: {}: wreck {}|{:06X} is not a loaded model form; its wreck is charred instead", config.editorId, config.wreck->plugin, config.wreck->local);
+            if (wreck) hulked.insert(furniture);
+            MakeDestructible(*furniture, config, explosion, wreck);
+            spdlog::info("vehicles: {}: {} health, wreck {}", config.editorId, config.health, wreck ? wreck->GetModel() : "charred");
+        }
+        auto& forms = assets[furniture];
+        const auto lookup = [](const std::optional<FormKey>& key) {
+            return key ? fusionframework::forms::LookupForm<RE::TESForm>(key->local, key->plugin) : nullptr;
+        };
+        for (const auto& [name, sound] : config.sounds) {
+            forms.sounds[name] = {lookup(sound.start) ? lookup(sound.start)->As<RE::BGSSoundDescriptorForm>() : nullptr,
+                lookup(sound.stop) ? lookup(sound.stop)->As<RE::BGSSoundDescriptorForm>() : nullptr};
+        }
+        if (auto* light = lookup(config.fx.headlight)) forms.headlight = light->As<RE::TESBoundObject>();
+        forms.boost = lookup(config.fx.boost);
+        forms.verticalBoost = lookup(config.fx.verticalBoost);
+        for (const auto& row : config.dust)
+            if (auto* form = lookup(row.form)) forms.dust.emplace_back(row.pattern, form);
+        // Skids: FO4 has no tyre squeal, so a vehicle without its own `skid` sound gets the closest vanilla loop,
+        // OBJYangtzePeriscopeTurnLPM (a metal-on-metal squeak wavering 0.5-1.4 kHz); the dirt a molerat throws.
+        static auto* squeal = fusionframework::forms::LookupForm<RE::BGSSoundDescriptorForm>(0x22BC53, "Fallout4.esm");
+        static auto* dirt = fusionframework::forms::LookupForm<RE::TESForm>(0x034D49, "Fallout4.esm");
+        if (squeal) forms.sounds.try_emplace("skid", SoundForms{squeal, nullptr});
+        forms.skidDirt = dirt;
+        for (const auto& [event, topicKey] : config.barks)
+            if (auto* topic = lookup(topicKey) ? lookup(topicKey)->As<RE::TESTopic>() : nullptr) forms.barks[event] = topic;
+        const auto gunOf = [&](const Weapon& weapon) -> Gun {
+            auto* form = fusionframework::forms::LookupForm<RE::TESObjectWEAP>(weapon.form.local, weapon.form.plugin);
+            if (!form) {
+                spdlog::warn("vehicles: {}: weapon {}|{:06X} is not a loaded WEAP", config.editorId, weapon.form.plugin, weapon.form.local);
+                return {weapon};
+            }
+            auto* fire = lookup(weapon.fireSound);
+            auto* rounds = lookup(weapon.ammo) ? lookup(weapon.ammo)->As<RE::TESAmmo>() : nullptr;
+            if (weapon.ammo && !rounds)
+                spdlog::warn("vehicles: {}: ammo {}|{:06X} is not a loaded AMMO; that gun is unlimited", config.editorId, weapon.ammo->plugin, weapon.ammo->local);
+            auto* shell = lookup(weapon.projectile) ? lookup(weapon.projectile)->As<RE::BGSProjectile>() : nullptr;
+            if (weapon.projectile && !shell)
+                spdlog::warn("vehicles: {}: projectile {}|{:06X} is not a loaded PROJ; that gun fires its ammo's", config.editorId,
+                    weapon.projectile->plugin, weapon.projectile->local);
+            return {weapon, form, fire ? fire->As<RE::BGSSoundDescriptorForm>() : nullptr, rounds, shell};
+        };
+        for (std::size_t i = 0; i < config.weapons.size(); ++i)
+            if (auto gun = gunOf(config.weapons[i]); gun.form) {
+                gun.slot = ammo::Slot(config.weapons, i);
+                forms.guns.push_back(std::move(gun));
+            }
+        for (const auto& gun : config.gunners) forms.doorGuns.push_back(gunOf(gun.weapon));
+        spdlog::info("vehicles: {}: {} sounds, {} weapons, headlight {}, boost fx {}, {} dust surfaces, {} barks", config.editorId,
+            forms.sounds.size(), forms.guns.size(), forms.headlight != nullptr, forms.boost != nullptr, forms.dust.size(), forms.barks.size());
+
+        if (config.trailer) trailerTrucks = true;
+        if (config.interior)
+            for (const auto& exit : config.interior->exits) {
+                if (const auto id = fusionframework::forms::LookupFormID(exit.local, exit.plugin)) interiorExits.emplace(id, furniture);
+                else spdlog::warn("vehicles: {}: interior exit {}|{:06X} is not loaded", config.editorId, exit.plugin, exit.local);
+            }
+        configs.emplace(furniture, std::move(config));
+    }
+    spdlog::info("vehicles: {} vehicles ({} unresolved, {} malformed)", configs.size(), unresolved, data.skipped);
+    for (const auto& [hulk, vehicle] : hulks.vehicleOf) {
+        auto* furniture = fusionframework::forms::LookupForm<RE::TESFurniture>(vehicle.local, vehicle.plugin);
+        // A DLC's wrecks are missing without the DLC.
+        auto* base = fusionframework::forms::LookupForm<RE::TESForm>(hulk.local, hulk.plugin);
+        if (base && configs.contains(furniture)) hulkVehicles.emplace(base, furniture);
+    }
+    for (const auto& wreck : hulks.kept)
+        if (const auto id = fusionframework::forms::LookupFormID(wreck.local, wreck.plugin)) keptWrecks.insert(id);
+    if (hulks.shared) spdlog::warn("vehicles: {} wreck bases are named by two vehicles; the first catalog's wins", hulks.shared);
+    spdlog::info("vehicles: {} of {} vanilla wreck bases can be restored", hulkVehicles.size(), hulks.vehicleOf.size());
+}
+}
+
+std::optional<UnstuckPlace> FindUnstuck(RE::TESObjectREFR& ref, Vec3 origin, float heading)
+{
+    auto* cell = ref.GetParentCell();
+    const auto* base = ref.GetObjectReference();
+    return cell && base ? FindRoom(*cell, *base, origin, heading) : std::nullopt;
+}
+
+std::optional<UnstuckPlace> FindRoom(RE::TESObjectCELL& cell, const RE::TESBoundObject& base, Vec3 origin, float heading)
+{
+    const Box box = BoundsOf(base);
+    const Basis yaw = RotateZ(-heading);
+    const auto world = [&](const UnstuckPlace& p) { return UnstuckPlace{origin + yaw.Apply(p.origin), Compose(yaw, p.axes)}; };
+    auto place = ChooseUnstuck(box, GroundUnder(&cell, origin, yaw), [&](const UnstuckPlace& p) { return BoxClear(cell, box, world(p)); });
+    if (place) *place = world(*place);
+    return place;
+}
+
+std::optional<UnstuckPlace> FindRoomBeside(RE::TESObjectCELL& cell, const RE::TESFurniture& vehicle, Vec3 origin, float heading, Vec3 player, GroundSearch& stats)
+{
+    const auto* config = VehicleConfig(vehicle);
+    if (!config) return std::nullopt;
+    const Box box = BoundsOf(vehicle);
+    const Basis yaw = RotateZ(-heading);
+    const auto world = [&](const UnstuckPlace& p) { return UnstuckPlace{origin + yaw.Apply(p.origin), Compose(yaw, p.axes)}; };
+    auto place = ChooseRoomBeside(box, config->plane || config->rotor, yaw.ApplyInverse(player - origin), GroundUnder(&cell, origin, yaw),
+        [&](const UnstuckPlace& p) { return BoxClear(cell, box, world(p)); }, stats);
+    if (place) *place = world(*place);
+    return place;
+}
+
+bool HasCellAt(RE::TESObjectREFR& ref, Vec3 at)
+{
+    auto* cell = ref.GetParentCell();
+    if (!cell) return false;
+    if (cell->IsInterior()) return true;
+    auto* world = cell->worldSpace;
+    if (!world) return false;
+    const auto found = world->cellMap.find(ExteriorCellKey(at));
+    // TESWorldSpace::GetCellFromKey also passes over a cell without TESForm flag 0x8 (not yet initialised).
+    return found != world->cellMap.end() && found->second && (found->second->formFlags & 0x8) != 0;
+}
+
+std::optional<float> LandscapeTop(RE::TESObjectREFR& ref, Vec3 at)
+{
+    constexpr float kSky = 20000.0F, kDepth = 20000.0F;
+    auto* cell = ref.GetParentCell();
+    if (!cell || cell->IsInterior()) return std::nullopt;
+    const auto hit = PickOn(*cell, at + kUp * kSky, at - kUp * kDepth, 1ULL << std::to_underlying(RE::COL_LAYER::kTerrain));
+    return hit ? std::optional(hit->z) : std::nullopt;
+}
+
+RE::TESObjectREFR* TrailerFor(RE::TESObjectREFR& truck) { return TrailerOf(truck); }
+
+void SetDurability(float scale) { durability = std::isfinite(scale) ? std::clamp(scale, 0.25F, 10.0F) : 1.0F; }
+void SetGamepadLayout(std::string_view layout)
+{
+    padLayout = PadLayoutOf(layout);
+    // The pedals let go with the layout.
+    if (drive) drive->keys.gas = drive->keys.brake = 0;
+}
+void SetFirstPerson(bool headSway, std::string_view camera, bool smooth)
+{
+    headSwayOn = headSway;
+    cameraMode = CameraModeOf(camera);
+    smoothCameraOn = smooth;
+}
+
+void Load(const Settings& settings)
+{
+    passengers = settings.passengers;
+    healthOn = settings.health;
+    SetDurability(settings.durability);
+    rollAssist = settings.rollAssist;
+    hornAlert = settings.hornAlert;
+    looseness = settings.riderLooseness;
+    ramDamage = settings.ramDamage;
+    SetFirstPerson(settings.headSway, settings.camera, settings.smoothCamera);
+    SetGamepadLayout(settings.gamepadLayout);
+    fuel::SetEnabled(settings.fuel);
+    fuel::SetUse(settings.fuelUse);
+    ammo::SetEnabled(settings.ammo);
+    marks::SetEnabled(settings.tyreMarks);
+    fire::SetShare(settings.criticalFire);
+    repair::SetRestoreScale(settings.restoreCost);
+    repair::SetPrecombined(settings.precombinedWrecks);
+    repair::SetRestoreWrecks(settings.restoreWrecks);
+    loot::SetEnabled(settings.lootWrecks);
+    ReadVehicleData();
+    if (updateRegistered || configs.empty()) return;
+    auto* controls = RE::PlayerControls::GetSingleton();
+    auto* loaded = RE::TESObjectLoadedEvent::GetEventSource();
+    if (!controls || !loaded) {
+        spdlog::error("vehicles: no PlayerControls or object-loaded event source; vehicles are inactive");
+        return;
+    }
+    fusionframework::player::BeforeUpdate(600, &PreUpdate);
+    fusionframework::player::OnUpdate(600, &Update);
+    updateRegistered = true;
+    // The live object's vtable: CommonLib's PlayerControls vtable id names several classes on AE.
+    REL::Relocation<std::uintptr_t> controlsTable{*reinterpret_cast<std::uintptr_t*>(controls)};
+    originalInput = reinterpret_cast<InputFn>(controlsTable.write_vfunc(0, &Input));
+    // PlayerCamera's BSInputEventReceiver part has its own vtable; PerformInputProcessing is its slot 0, as PlayerControls'.
+    if (auto* camera = RE::PlayerCamera::GetSingleton()) {
+        REL::Relocation<std::uintptr_t> cameraTable{*reinterpret_cast<std::uintptr_t*>(static_cast<RE::BSInputEventReceiver*>(camera))};
+        originalCameraInput = reinterpret_cast<CameraInputFn>(cameraTable.write_vfunc(0, &CameraInput));
+        // ThirdPersonState's vtable (id 728085 in both id spaces; slot 0x15 HandleLookInput on OG and AE).
+        REL::Relocation<std::uintptr_t> thirdTable{RE::VTABLE::ThirdPersonState[0]};
+        originalLookInput = reinterpret_cast<LookInputFn>(thirdTable.write_vfunc(0x15, &LookInput));
+        originalStateUpdate = reinterpret_cast<StateUpdateFn>(thirdTable.write_vfunc(0x0B, &StateUpdate));
+        // FirstPersonState's vtable (id 246953 in both id spaces; slot 0x0B Update on OG and AE).
+        REL::Relocation<std::uintptr_t> firstTable{RE::VTABLE::FirstPersonState[0]};
+        originalFirstUpdate = reinterpret_cast<FirstUpdateFn>(firstTable.write_vfunc(0x0B, &FirstUpdate));
+    } else {
+        spdlog::error("vehicles: no PlayerCamera; FO4's own view switch, zoom and chase camera placement stay on while driving");
+    }
+    // TESForm::Activate (0x40) and TESBoundObject::GetActivateText (0x60), TESFurniture's on OG and AE.
+    REL::Relocation<std::uintptr_t> furnitureTable{RE::VTABLE::TESFurniture[0]};
+    originalActivate = reinterpret_cast<ActivateFn>(furnitureTable.write_vfunc(0x40, &Activate));
+    originalActivateText = reinterpret_cast<ActivateTextFn>(furnitureTable.write_vfunc(0x60, &ActivateText));
+    REL::Relocation<std::uintptr_t> activatorTable{RE::VTABLE::TESObjectACTI[0]};
+    // write_vfunc publishes the slot before it returns the original.
+    const auto* activatorSlots = reinterpret_cast<const std::uintptr_t*>(activatorTable.address());
+    originalActivator = reinterpret_cast<ActivatorFn>(activatorSlots[0x40]);
+    originalActivatorText = reinterpret_cast<ActivatorTextFn>(activatorSlots[0x60]);
+    activatorTable.write_vfunc(0x40, &Activator);
+    activatorTable.write_vfunc(0x60, &ActivatorText);
+    if (!interiorExits.empty()) {
+        REL::Relocation<std::uintptr_t> doorTable{RE::VTABLE::TESObjectDOOR[0]};
+        originalDoor = reinterpret_cast<DoorFn>(doorTable.write_vfunc(0x40, &ExitDoor));
+    }
+    // SpecificItemCollector's vtable (id 336946 in both id spaces): addHit is slot 3 on OG and AE
+    // (CommonLib's hknp collector headers leave out hkBaseObject's second slot).
+    REL::Relocation<std::uintptr_t> collectorTable{RE::VTABLE::SpecificItemCollector[0]};
+    originalAddHit = reinterpret_cast<AddHitFn>(collectorTable.write_vfunc(3, &AddHit));
+    REL::Relocation<std::uintptr_t> projectileTable{RE::VTABLE::ProjectileLOSCollector[0]};
+    originalProjectileAddHit = reinterpret_cast<AddHitFn>(projectileTable.write_vfunc(3, &ProjectileAddHit));
+    static LoadSink sink;
+    loaded->RegisterSink(&sink);
+    pose::Install();
+    if (healthOn && !fusionframework::hooks::Install(fusionframework::hooks::Hook{ids::StoreObjectDamageHelper, reinterpret_cast<void*>(&StoreObjectDamage),
+                                                         reinterpret_cast<void**>(&originalStoreObjectDamage)},
+                        "vehicles: engine collision damage"))
+        spdlog::error("vehicles: vehicles also take the engine's collision damage (about 100 a hard contact)");
+    if (healthOn && !fusionframework::hooks::Install(fusionframework::hooks::Hook{ids::DestructibleDamageObject, reinterpret_cast<void*>(&DestructibleDamage),
+                                                         reinterpret_cast<void**>(&originalDestructibleDamage)},
+                        "vehicles: god mode damage"))
+        spdlog::error("vehicles: vehicles take damage in god mode");
+    if (healthOn && settings.absorb &&
+        !fusionframework::hooks::Install(fusionframework::hooks::Hook{ids::DoDamage, reinterpret_cast<void*>(&DoDamage), reinterpret_cast<void**>(&originalDoDamage)},
+                                         "vehicles: riders' damage"))
+        spdlog::error("vehicles: riders take their own damage; vehicles do not shield them");
+    if (const std::array melee{fusionframework::hooks::Hook{ids::MeleeDistanceSquared, reinterpret_cast<void*>(&MeleeDistance), reinterpret_cast<void**>(&originalMeleeDistance)},
+            fusionframework::hooks::Hook{ids::MovementLOS, reinterpret_cast<void*>(&MovementLos), reinterpret_cast<void**>(&originalMovementLos)}};
+        !fusionframework::hooks::Install(melee, "vehicles: melee at the hull"))
+        spdlog::error("vehicles: melee enemies cannot reach riders inside a vehicle");
+    if (const std::array seated{fusionframework::hooks::Hook{ids::InCanUseForCombatFurniture, reinterpret_cast<void*>(&InCombatFurniture),
+                                    reinterpret_cast<void**>(&originalInCombatFurniture)},
+            fusionframework::hooks::Hook{ids::CanKnockDown, reinterpret_cast<void*>(&CanKnockDown), reinterpret_cast<void**>(&originalCanKnockDown)}};
+        !fusionframework::hooks::Install(seated, "vehicles: riders stay seated"))
+        spdlog::error("vehicles: hits and knockdowns can put riders out of a vehicle");
+    // Ahead of the framework's bow stagger scope, which only runs once every filter let the stagger through.
+    fusionframework::actors::AddStaggerFilter(100, &Stagger);
+    if (!fusionframework::actors::Install()) spdlog::error("vehicles: staggers can put riders out of a vehicle");
+    if (!fusionframework::hooks::Install(fusionframework::hooks::Hook{ids::CollideAndFadeOutActor, reinterpret_cast<void*>(&CollideAndFadeOut),
+                                             reinterpret_cast<void**>(&originalCollideAndFadeOut)},
+            "vehicles: rider not faded by the camera"))
+        spdlog::error("vehicles: the chase camera fades the rider out when something comes between them");
+    if (!fusionframework::hooks::Install(fusionframework::hooks::Hook{ids::UpdateHighSpeedLoadingFlag, reinterpret_cast<void*>(&UpdateHighSpeedLoading),
+                                             reinterpret_cast<void**>(&originalHighSpeedLoading)},
+            "vehicles: high-speed loading"))
+        spdlog::error("vehicles: no high-speed loading; fast drives leave the loaded cells behind");
+    if (!fusionframework::hooks::Install(fusionframework::hooks::Hook{ids::GetDesiredDegradeLevel, reinterpret_cast<void*>(&DesiredDegradeLevel),
+                                             reinterpret_cast<void**>(&originalDegradeLevel)},
+            "vehicles: textures while fast"))
+        spdlog::error("vehicles: textures go to their lowest level above 40 km/h");
+    if (!fusionframework::hooks::Install(fusionframework::hooks::Hook{ids::ProjectileSpawnMuzzleFlash, reinterpret_cast<void*>(&SpawnMuzzleFlash),
+                                             reinterpret_cast<void**>(&originalSpawnMuzzleFlash)},
+            "vehicles: muzzle flashes at the guns"))
+        spdlog::error("vehicles: a vehicle's shots also flash at the player");
+    if (!fusionframework::hooks::Install(fusionframework::hooks::Hook{RE::ID::Main::DrawWorld_And_UI, reinterpret_cast<void*>(&Draw),
+                                             reinterpret_cast<void**>(&originalDraw)},
+            "vehicles: motion vectors"))
+        spdlog::error("vehicles: TAA smears the moving vehicle's wheels, steering and turrets, and all of a two-wheeler");
+    ui::Register();
+    garage::Install();
+    garage::AddMenuEntry({.label = i18n::Text("Reset vehicle"),
+        .shown = [](RE::TESObjectREFR& vehicle) { return ResetWay(vehicle) != ParkedReset::kNone; },
+        .chosen = &ResetParked});
+    garage::AddMenuEntry({.label = i18n::Text("Scrap vehicle"), .shown = &MayScrap, .chosen = &AskScrap});
+    garage::AddMenuEntry({.label = i18n::Text("Go inside"), .shown = &MayGoInside, .chosen = &GoInside});
+    garage::AddMenuEntry({.label = i18n::Text("Plan route"),
+        .shown = [](RE::TESObjectREFR& vehicle) { return ConfigOf(&vehicle) && ConfigOf(&vehicle)->airship && !Destroyed(vehicle) && maplink::Installed(); },
+        .chosen = &PlanRoute});
+    garage::AddMenuEntry({.label = i18n::Text("Return to dock"),
+        .shown = [](RE::TESObjectREFR& vehicle) { return DockRamp(vehicle) != nullptr; },
+        .chosen = &ReturnToDock});
+    garage::AddMenuEntry({.label = i18n::Text("Cancel route"),
+        .shown = [](RE::TESObjectREFR& vehicle) { return voyage && voyage->ship == vehicle.GetFormID(); },
+        .chosen = [](RE::TESObjectREFR& vehicle) { EndVoyage(i18n::Format("{}'s route is cancelled.", garage::DisplayName(vehicle))); }});
+    static MenuSink menus;
+    if (auto* ui = RE::UI::GetSingleton()) ui->RegisterSink<RE::MenuOpenCloseEvent>(&menus);
+    static DeathSink deaths;
+
+    if (auto* source = RE::TESDeathEvent::GetEventSource()) source->RegisterSink(&deaths);
+    static HitSink hits;
+    if (auto* source = RE::TESHitEvent::GetEventSource(); healthOn && source) source->RegisterSink(&hits);
+
+
+}
+
+void Park()
+{
+    if (!drive) return;
+    Unbuild(*drive);
+    // A save must not keep the aim FOV, slowed time or the open-ended thruster effects, which nothing tracks after a load.
+    SetAiming(*drive, false);
+    SetSlowMotion(*drive, false);
+    EndBoostEffects(*drive);
+    drive->boostShown = drive->verticalShown = false;
+}
+
+void Reset()
+{
+    End();
+    restrictLayer.reset();
+    // The loaded game attaches its cells anew, with their grass.
+    if (fastLoading.exchange(false)) {
+        if (auto* player = RE::PlayerCharacter::GetSingleton()) player->useHighSpeedLoading = false;
+        grassKept.clear();
+    }
+    marks::Clear();
+    trailers.clear();
+    trailerFailed.clear();
+    trailerScan = 0;
+}
+
+fusionframework::cosave::Handler LightsCoSave() { return {.save = SaveLights, .load = LoadLights, .revert = RevertLights}; }
+
+fusionframework::cosave::Handler VoyageCoSave() { return {.save = SaveVoyage, .load = LoadVoyage, .revert = RevertVoyage}; }
+
+fusionframework::cosave::Handler AirshipCoSave() { return {.save = SaveAirship, .load = LoadAirship, .revert = RevertAirship}; }
+
+fusionframework::cosave::Handler InsideCoSave() { return {.save = SaveInside, .load = LoadInside, .revert = RevertInside}; }
+
+fusionframework::cosave::Handler MooringsCoSave() { return {.save = SaveMoorings, .load = LoadMoorings, .revert = RevertMoorings}; }
+
+bool CarriesHome(const RE::TESObjectREFR& vehicle) { return HomeShip() == &vehicle; }
+
+const Config* VehicleConfig(const RE::TESObjectREFR& ref) { return ConfigOf(&ref); }
+
+const Config* VehicleConfig(const RE::TESForm& base)
+{
+    const auto found = configs.find(&base);
+    return found == configs.end() ? nullptr : &found->second;
+}
+
+RE::TESObjectREFR* AimedVehicle(Vec3 eye, Vec3 look)
+{
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player || drive) return nullptr;
+    for (const auto& [handle, aloft] : parkedNear) {
+        const auto ref = handle.get();
+        const auto* base = ref ? ref->GetObjectReference() : nullptr;
+        if (!base) continue;
+        const Vec3 at = ToVec(ref->data.location), feet = ToVec(player->data.location);
+        const Basis rotation = RefRotation(ToVec(ref->data.angle));
+        const Box box = BoundsOf(*base);
+        const auto enters = RayEnters(box, rotation.ApplyInverse(eye - at), rotation.ApplyInverse(look));
+        if (!enters) continue;
+        if ((feet - at).Length() < kInsideReach && BoxDistance(box, rotation.ApplyInverse(feet - at)) <= 0.0F) return ref.get();
+        if (aloft && *enters > 0 && *enters < kAloftReach && !gunfire::Pick(ref->GetParentCell(), eye, eye + look * *enters, false)) return ref.get();
+    }
+    return nullptr;
+}
+
+bool IsShipyard(const RE::TESObjectREFR& ref)
+{
+    static const auto* const base = fusionframework::forms::LookupForm<RE::TESObjectACTI>(kShipyard, "B21_Vehicles.esp");
+    return base && ref.GetObjectReference() == base;
+}
+
+namespace {
+std::vector<std::uint8_t> FreeBays(const RE::TESObjectREFR& ship)
+{
+    std::vector<std::uint8_t> out;
+    for (std::size_t i = 0; i < ConfigOf(&ship)->airship->docks.size(); ++i)
+        if (std::ranges::none_of(moorings, [&](const Mooring& m) { return m.ship == ship.GetFormID() && m.dock == i; })) out.push_back(static_cast<std::uint8_t>(i));
+    return out;
+}
+}
+
+Bays DockBays()
+{
+    const auto* ship = HomeShip();
+    return ship ? Bays{FreeBays(*ship).size(), ConfigOf(ship)->airship->docks.size()} : Bays{};
+}
+
+std::vector<RE::TESFurniture*> DockBuilds()
+{
+    std::vector<RE::TESFurniture*> out;
+    for (const auto& [base, config] : configs)
+        if (!config.dockBuild.empty() && config.dock)
+            if (auto* furniture = RE::TESForm::GetFormByID<RE::TESFurniture>(base->GetFormID())) out.push_back(furniture);
+    // By the name the terminal lists (Repair.cpp BuildName), case aside; ties by form id.
+    const auto key = [](const RE::TESFurniture* f) {
+        const auto* config = VehicleConfig(*f);
+        const char* own = f->GetFullName();
+        auto name = i18n::Text(config && !config->dockBuildName.empty() ? config->dockBuildName : own ? own : "");
+        std::ranges::transform(name, name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return std::pair{name, f->GetFormID()};
+    };
+    std::ranges::sort(out, {}, key);
+    return out;
+}
+
+RE::TESObjectREFR* BuildDocked(RE::TESFurniture& vehicle)
+{
+    auto* ship = HomeShip();
+    auto* data = RE::TESDataHandler::GetSingleton();
+    auto* cell = ship ? ship->GetParentCell() : nullptr;
+    const auto* config = VehicleConfig(vehicle);
+    if (!data || !cell || cell->IsInterior() || !cell->worldSpace || !config || !config->dock) return nullptr;
+    const auto bays = FreeBays(*ship);
+    if (bays.empty()) return nullptr;
+    const auto& spot = ConfigOf(ship)->airship->docks[bays.front()];
+    const Vec3 at = ToVec(ship->data.location) + RotateZ(-ship->data.angle.z).Apply(dock::Place(spot, *config->dock, dock::kDocked));
+    RE::NEW_REFR_DATA create;
+    create.location = ToNi(at);
+    create.direction = {0.0F, 0.0F, ship->data.angle.z + dock::HeadingOf(spot, *config->dock)};
+    create.object = &vehicle;
+    create.world = cell->worldSpace;
+    create.forcePersist = true;
+    const auto placed = data->CreateReferenceAtLocation(create).get();
+    if (!placed) return nullptr;
+    moorings.push_back({.ship = ship->GetFormID(), .vehicle = placed->GetFormID(), .dock = bays.front(), .grid = ExteriorCell(at)});
+    owned::Drive(*placed);
+    spdlog::info("vehicles: built {} {:08X} in bay {} of {:08X}", config->editorId, placed->GetFormID(), bays.front(), ship->GetFormID());
+    return placed.get();
+}
+
+bool PlayerDrives() { return drive.has_value(); }
+
+// --- Workshop items ---------------------------------------------------------------------------------------------
+//
+// A settlement builds them (B21_Vehicles.esp C00-C04, recipes C10-C13 and C16; models tools/make_workshop.py). The
+// helipad's, carport's, pier's and motor pool's terminals build vehicles on them as the airship's shipyard does; an
+// airship moors at a mooring ramp (Berths, below).
+
+namespace {
+constexpr std::uint32_t kMooringRamp = 0xC00, kHelipad = 0xC01, kCarport = 0xC02, kPier = 0xC03, kMotorPool = 0xC04;
+// A terminal built on its own builds what its bay does, beside itself.
+constexpr std::uint32_t kCarTerminal = 0xC05, kHeavyTerminal = 0xC06, kAircraftTerminal = 0xC07, kBoatTerminal = 0xC08;
+
+bool BaseIs(const RE::TESObjectREFR& ref, std::uint32_t id)
+{
+    const auto* base = ref.GetObjectReference();
+    return base && base == fusionframework::forms::LookupForm<RE::TESForm>(id, "B21_Vehicles.esp");
+}
+
+// Asked of every reference within reach each second (NearBay): the bases are looked up once.
+std::uint32_t BayKind(const RE::TESObjectREFR& ref)
+{
+    static constexpr std::array kinds{kHelipad, kCarport, kPier, kMotorPool, kCarTerminal, kHeavyTerminal, kAircraftTerminal, kBoatTerminal};
+    static const auto bases = [] {
+        std::array<const RE::TESForm*, kinds.size()> found{};
+        for (std::size_t i = 0; i < kinds.size(); ++i) found[i] = fusionframework::forms::LookupForm<RE::TESForm>(kinds[i], "B21_Vehicles.esp");
+        return found;
+    }();
+    const auto* base = ref.GetObjectReference();
+    for (std::size_t i = 0; base && i < kinds.size(); ++i)
+        if (bases[i] == base) return kinds[i];
+    return 0;
+}
+
+// Whether a bay of `kind` takes the vehicle `box` bounds: the carport and the motor pool ground vehicles that fit their
+// bays (FitsBay), the carport only those under its roof.
+std::uint32_t BayOf(std::uint32_t kind)
+{
+    switch (kind) {
+    case kCarTerminal: return kCarport;
+    case kHeavyTerminal: return kMotorPool;
+    case kAircraftTerminal: return kHelipad;
+    case kBoatTerminal: return kPier;
+    default: return kind;
+    }
+}
+
+bool Builds(std::uint32_t kind, const Config& config, const Box& box)
+{
+    const bool ground = !config.plane && !config.rotor && !config.boat && !config.airship && !config.wheels.empty();
+    switch (BayOf(kind)) {
+    case kHelipad: return config.rotor && !config.airship && !config.boat;
+    case kPier: return config.boat.has_value();
+    case kCarport: return ground && FitsBay(box, kCarportRoom);
+    case kMotorPool: return ground && FitsBay(box, kMotorPoolRoom);
+    default: return false;
+    }
+}
+
+struct Spot {
+    Vec3 origin;
+    float heading = 0;
+};
+
+// A bay's places in its own frame, the vehicle's bounds centred on them: the helipad's middle (its deck at z 115), the middle of each
+// carport half between the middle and its slanted posts (x 0..243; its floor's top at z 20), of each half of the motor
+// pool between the middle and the side's barricades (x 0..487, y -718..768; its slabs' top at z 16), and the water each side of
+// the pier's floating dock (x 482..750, y -51..94, its posts out to y 142 and -60), a side 12 clear of the posts: past
+// the far side, bow towards the shore; past the near side, bow out, its stern clear of the jetty's end (x 379).
+std::vector<Spot> Spots(std::uint32_t kind, const RE::TESBoundObject& vehicle)
+{
+    const Box box = BoundsOf(vehicle);
+    const Vec3 centre{-0.5F * (box.min.x + box.max.x), -0.5F * (box.min.y + box.max.y), 0};
+    switch (kind) {
+    case kHelipad: return {{centre + Vec3{0, 0, 115}, 0}};
+    case kCarport: return {{centre + Vec3{-121, 0, 20}, 0}, {centre + Vec3{121, 0, 20}, 0}};
+    case kMotorPool: return {{centre + Vec3{-244, 25, 16}, 0}, {centre + Vec3{244, 25, 16}, 0}};
+    case kPier: return {{{620, 154 - box.min.x, 0}, kPi / 2}, {{std::max(620.0F, 400 - box.min.y), -72 + box.min.x, 0}, -kPi / 2}};
+    // A lone terminal's one place: beside it, past its right side (+X; its screen faces -Y), facing the way it does.
+    case kCarTerminal:
+    case kHeavyTerminal:
+    case kAircraftTerminal:
+    case kBoatTerminal: return {{{150 - box.min.x, centre.y, 0}, 0}};
+    default: return {};
+    }
+}
+
+// The first of `bay`'s places where no vehicle but `self` overlaps the new one's footprint (FootprintsOverlap, closer
+// than kBayGap), in the world. Not a circle round the place: the carport's two places are only 242 apart (play test
+// 2026-12-11: one Atomic V-8 in a carport bay, "No free docking bay" for the empty other).
+// kBayGap: the carport's places leave two vehicles of its full width (240) 2 apart, so under that.
+// kBayGatherReach: past every catalog vehicle's half-diagonal (the Prydwen's 9190), so every overlapping origin is in range.
+constexpr float kBayGap = 1.0F, kBayGatherReach = 9500.0F;
+
+std::optional<Spot> FreeSpot(const RE::TESObjectREFR& bay, const RE::TESBoundObject& vehicle, const RE::TESObjectREFR* self = nullptr)
+{
+    auto* tes = RE::TES::GetSingleton();
+    if (!tes) return std::nullopt;
+    const Box box = BoundsOf(vehicle);
+    for (const auto& spot : Spots(BayKind(bay), vehicle)) {
+        const Vec3 at = ToVec(bay.data.location) + RotateZ(-bay.data.angle.z).Apply(spot.origin);
+        const float heading = bay.data.angle.z + spot.heading;
+        bool taken = false;
+        // kStop ends only one cell's walk: TES goes on to the next cell, whose references must not clear it.
+        tes->ForEachReferenceInRange(ToNi(at), FootprintReach(box) + kBayGatherReach, [&](RE::TESObjectREFR* ref) {
+            const auto* base = ref ? ref->GetObjectReference() : nullptr;
+            taken = taken || (base && ref != self && !ref->IsDeleted() && !ref->IsDisabled() && ConfigOf(ref) &&
+                              FootprintsOverlap(box, at, heading, BoundsOf(*base), ToVec(ref->data.location), ref->data.angle.z, kBayGap));
+            return taken ? RE::BSContainer::ForEachResult::kStop : RE::BSContainer::ForEachResult::kContinue;
+        });
+        if (!taken) return Spot{at, heading};
+    }
+    return std::nullopt;
+}
+
+// A lone terminal builds near itself, not on a fixed spot that may be on land: a boat on the
+// nearest water deep and clear enough for it (boat::ChooseWaterNear, out to kLoneWaterReach), the rest on the nearest
+// clear, level, dry ground round the terminal (ChooseOpenGround, BoxClear), an aircraft level only where its gear
+// stands (LevelFootprint). Facing the way the terminal does.
+constexpr float kLoneWaterReach = 3000.0F;
+
+bool IsLoneTerminal(std::uint32_t kind) { return BayOf(kind) != kind; }
+
+std::optional<Spot> NearTerminal(const RE::TESObjectREFR& terminal, const RE::TESFurniture& vehicle)
+{
+    auto* cell = const_cast<RE::TESObjectREFR&>(terminal).GetParentCell();
+    const auto* config = VehicleConfig(vehicle);
+    if (!cell || !config) return std::nullopt;
+    Box box = BoundsOf(vehicle);
+    const Vec3 origin = ToVec(terminal.data.location);
+    const float heading = terminal.data.angle.z;
+    const Basis yaw = RotateZ(-heading);
+    const auto world = [&](Vec3 p) { return origin + yaw.Apply(p); };
+    if (config->boat) {
+        const auto water = [&](float x, float y) -> std::optional<float> {
+            const auto surface = WaterSurface(*cell, world({x, y, 0}), kUnstuckDepth, kUnstuckDepth);
+            return surface ? std::optional(*surface - origin.z) : std::nullopt;
+        };
+        const auto clear = [&](Vec3 p) { return BoxClear(*cell, box, {world(p), yaw}); };
+        const auto place = boat::ChooseWaterNear(box, *config->boat, water, GroundUnder(cell, origin, yaw), clear, DryLandOffsets(kLoneWaterReach));
+        static std::set<std::uint64_t> logged;  // the menu asks every frame: once a terminal and vehicle
+        if (place && logged.insert(std::uint64_t{terminal.GetFormID()} << 32 | vehicle.GetFormID()).second) {
+            std::uint32_t body = 0xFFFF'FFFF;
+            const Vec3 at = world(*place);
+            const auto surface = WaterSurface(*cell, at, kUnstuckDepth, kUnstuckDepth, &body);
+            LogWater(std::format("lone boat spot for {} by {:08X}", config->editorId, terminal.GetFormID()), *cell, at, surface.value_or(NAN), body);
+        }
+        return place ? std::optional(Spot{world(*place), heading}) : std::nullopt;
+    }
+    // Wet: water over the ground there (the world's water plane under a hill lies below it).
+    int blocked = 0, wet = 0;
+    const auto clear = [&](const UnstuckPlace& p) {
+        const UnstuckPlace at{world(p.origin), Compose(yaw, p.axes)};
+        if (!BoxClear(*cell, box, at)) return ++blocked, false;
+        if (WaterSurface(*cell, at.origin, box.max.z + 1000.0F, 0.0F)) return ++wet, false;
+        return true;
+    };
+    GroundSearch stats;
+    const auto place = ChooseOpenGround(LevelFootprint(box, config->plane || config->rotor), box, GroundUnder(cell, origin, yaw), clear, stats);
+    if (!place)
+        spdlog::info("vehicles: no ground near {:08X} for {}: {} spots tried, {} without ground, {} not level (steepest {:.2f}, "
+                     "roughest {:.0f}), {} level but blocked, {} under water",
+            terminal.GetFormID(), config->editorId, stats.tried, stats.noGround, stats.notLevel, stats.steepest, stats.roughest, blocked, wet);
+    return place ? std::optional(Spot{world(place->origin), heading}) : std::nullopt;
+}
+}
+
+bool IsBay(const RE::TESObjectREFR& ref) { return BayKind(ref) != 0; }
+
+std::vector<RE::TESFurniture*> BayBuilds(const RE::TESObjectREFR& bay)
+{
+    std::vector<RE::TESFurniture*> out;
+    const auto kind = BayKind(bay);
+    for (const auto& [base, config] : configs)
+        if (auto* furniture = RE::TESForm::GetFormByID<RE::TESFurniture>(base->GetFormID()); furniture && Builds(kind, config, BoundsOf(*furniture)))
+            out.push_back(furniture);
+    // By the name the terminal lists (Repair.cpp BuildName), case aside; ties by form id.
+    const auto key = [](const RE::TESFurniture* f) {
+        const auto* config = VehicleConfig(*f);
+        const char* own = f->GetFullName();
+        auto name = i18n::Text(config && !config->dockBuildName.empty() ? config->dockBuildName : own ? own : "");
+        std::ranges::transform(name, name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return std::pair{name, f->GetFormID()};
+    };
+    std::ranges::sort(out, {}, key);
+    return out;
+}
+
+bool BayFree(const RE::TESObjectREFR& bay, const RE::TESFurniture& vehicle)
+{
+    const auto kind = BayKind(bay);
+    // A boat's water is searched up front so the menu says so; ground is nearly always found, and searching it for
+    // every vehicle listed costs too many picks: the build says when there is none (BayFullNotice).
+    if (kind == kBoatTerminal) return NearTerminal(bay, vehicle).has_value();
+    return IsLoneTerminal(kind) || FreeSpot(bay, vehicle).has_value();
+}
+
+std::string BayFullNotice(const RE::TESObjectREFR& bay)
+{
+    const auto kind = BayKind(bay);
+    if (kind == kBoatTerminal) return i18n::Text("No water near enough for the boat.");
+    return i18n::Text(IsLoneTerminal(kind) ? "No clear ground nearby to set the vehicle on." : "No free docking bay");
+}
+
+std::optional<PerkNeed> BuildPerkNeed(const RE::TESFurniture& vehicle)
+{
+    const auto* config = VehicleConfig(vehicle);
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!config || !player) return std::nullopt;
+    // Each rank is a perk of its own: Blacksmith01-03, Science02-04, GunNut02, GunNut04, NuclearPhysicist01, Armorer01-03
+    // (BuildPerk's order).
+    static constexpr std::array<std::pair<std::uint32_t, int>, 12> kRanks{
+        {{0x04B253, 1}, {0x04B26A, 2}, {0x0264D8, 3}, {0x0264DA, 2}, {0x0264DB, 3}, {0x16578F, 4}, {0x04A0DB, 2}, {0x16578E, 4}, {0x1D246F, 1}, {0x04B254, 1}, {0x04B255, 2}, {0x04B256, 3}}};
+    PerkNeed out;
+    std::string all, missing;
+    for (const auto need : BuildPerksOf(*config)) {
+        const auto [id, rank] = kRanks[static_cast<std::size_t>(need)];
+        auto* perk = fusionframework::forms::LookupForm<RE::BGSPerk>(id, "Fallout4.esm");
+        if (!perk) continue;
+        const char* name = perk->GetFullName();
+        const auto label = i18n::Format("{} {}", name && *name ? name : "", rank);
+        all += (all.empty() ? "" : ", ") + label;
+        // shortcut: the player's own FO4 ranks, so a converted game's perk system that owns the chart (FusionFramework
+        // PerkSystem kOwn) is not asked; ask it once FusionFramework exports a HasPerk check.
+        if (GodMode() || player->GetPerkRank(perk) != 0) continue;  // god mode builds as if every rank were held
+        missing += (missing.empty() ? "" : ", ") + label;
+        if (!out.perk) out.perk = perk;
+    }
+    if (all.empty()) return std::nullopt;
+    out.missing = !missing.empty();
+    out.label = out.missing ? missing : all;
+    return out;
+}
+
+std::optional<std::size_t> BuiltPaint(const RE::TESObjectREFR& bay, const RE::TESFurniture& vehicle, std::size_t current)
+{
+    const auto* config = VehicleConfig(vehicle);
+    return config && BayOf(BayKind(bay)) == kCarport ? garage::CarportPaint(config->paints, current) : std::nullopt;
+}
+
+RE::TESObjectREFR* BuildAtBay(RE::TESObjectREFR& bay, RE::TESFurniture& vehicle)
+{
+    auto* data = RE::TESDataHandler::GetSingleton();
+    auto* cell = bay.GetParentCell();
+    const auto spot = IsLoneTerminal(BayKind(bay)) ? NearTerminal(bay, vehicle) : FreeSpot(bay, vehicle);
+    if (!data || !cell || !spot) return nullptr;
+    RE::NEW_REFR_DATA create;
+    create.location = ToNi(spot->origin);
+    create.direction = {0.0F, 0.0F, spot->heading};
+    create.object = &vehicle;
+    create.interior = cell->IsInterior() ? cell : nullptr;
+    create.world = cell->IsInterior() ? nullptr : cell->worldSpace;
+    create.forcePersist = true;
+    const auto placed = data->CreateReferenceAtLocation(create).get();
+    if (!placed) return nullptr;
+    owned::Drive(*placed);
+    if (const auto worn = BuiltPaint(bay, vehicle, garage::PaintIndex(*placed))) garage::SetPaint(*placed, *worn);
+    spdlog::info("vehicles: built {:08X} {:08X} at {:08X}", vehicle.GetFormID(), placed->GetFormID(), bay.GetFormID());
+    return placed.get();
+}
+
+// --- Berths: an airship moored at a mooring ramp ------------------------------------------------------------------
+//
+// The flyable Prydwen carries the moored ship's boarding ramp (node HullRamp01, make_prydwen.py), and the workshop ramp
+// is the same model: moored, the ship stands level with its own ramp on the built one, and its own is hidden there. L at
+// the helm near a ramp glides it in (Berth); Return to dock flies it back to the ramp it last moored at. Taking the helm
+// and flying off casts off.
+
+namespace {
+constexpr char kShipRamp[] = "HullRamp01";
+// The built ramp's foot in its own frame (make_workshop.py RAMP_FOOT): its model's middle stands on the item's origin.
+constexpr Vec3 kRampFoot{0.0F, 588.0F, 81.0F};
+// How near its berth (game units) a ship is moored by L, and how fast it glides in.
+constexpr float kBerthReach = 8000.0F, kBerthSpeed = 300.0F, kBerthTurnRate = 0.15F, kBerthMinSeconds = 4.0F;
+
+bool IsMooringRamp(const RE::TESObjectREFR& ref) { return BaseIs(ref, kMooringRamp); }
+
+// A ship the ramp's terminal summoned from out of reach: set over the ramp, it moors once its 3D has loaded.
+struct Summons {
+    std::uint32_t ship = 0, ramp = 0;
+};
+std::optional<Summons> summoned;
+// How far over the ramp such a ship is set, so it glides down onto its berth.
+constexpr float kSummonHeight = 2000.0F;
+
+// CommonLib declares IsDeleted and IsDisabled non-const; they only read flags.
+bool Usable(const RE::TESObjectREFR* ref) { auto* r = const_cast<RE::TESObjectREFR*>(ref); return r && !r->IsDeleted() && !r->IsDisabled(); }
+
+// Where `ship` stands moored at `ramp`; none without its 3D. Its own ramp's place is read from the local transforms
+// between it and the root, as a hidden node's world pose need not be kept up.
+std::optional<Spot> BerthPose(const RE::TESObjectREFR& ship, const RE::TESObjectREFR& ramp)
+{
+    auto* root = ship.Get3D();
+    auto* own = root ? root->GetObjectByName(RE::BSFixedString(kShipRamp)) : nullptr;
+    if (!own) return std::nullopt;
+    Vec3 at = ToVec(own->local.translate);
+    Basis axes = FromNi(own->local.rotate);
+    for (auto* up = own->parent; up && up != root; up = up->parent) {
+        const Basis turn = FromNi(up->local.rotate);
+        at = turn.Apply(at * up->local.scale) + ToVec(up->local.translate);
+        axes = Compose(turn, axes);
+    }
+    const float heading = ramp.data.angle.z - Heading(axes.c1);
+    const Vec3 foot = ToVec(ramp.data.location) + RotateZ(-ramp.data.angle.z).Apply(kRampFoot);
+    return Spot{foot - RotateZ(-heading).Apply(at), heading};
+}
+
+// The usable mooring ramp whose berth for `ship` is nearest it, within kBerthReach.
+RE::TESObjectREFR* NearestRamp(RE::TESObjectREFR& ship)
+{
+    auto* tes = RE::TES::GetSingleton();
+    if (!tes || !ship.Get3D()) return nullptr;
+    RE::TESObjectREFR* best = nullptr;
+    float nearest = kBerthReach;
+    // A ramp stands within the ship's length of its berth.
+    constexpr float kRampFromBerth = 6000.0F;
+    tes->ForEachReferenceInRange(&ship, kBerthReach + kRampFromBerth, [&](RE::TESObjectREFR* ref) {
+        if (Usable(ref) && IsMooringRamp(*ref))
+            if (const auto pose = BerthPose(ship, *ref)) {
+                const float d = (pose->origin - ToVec(ship.data.location)).Length();
+                if (d < nearest) {
+                    nearest = d;
+                    best = ref;
+                }
+            }
+        return RE::BSContainer::ForEachResult::kContinue;
+    });
+    return best;
+}
+
+// A moored ship's own ramp would lie in the built one: hidden while it stands at its berth.
+void ShowShipRamps()
+{
+    for (const auto& [id, rampId] : homeRamps) {
+        auto* ship = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+        const auto* ramp = RE::TESForm::GetFormByID<RE::TESObjectREFR>(rampId);
+        auto* root = ship ? ship->Get3D() : nullptr;
+        auto* own = root ? root->GetObjectByName(RE::BSFixedString(kShipRamp)) : nullptr;
+        if (!own) continue;
+        const auto pose = Usable(ramp) && !(berthing && berthing->ship == id) ? BerthPose(*ship, *ramp) : std::nullopt;
+        const bool moored = pose && (pose->origin - ToVec(ship->data.location)).Length() < 5.0F &&
+                            std::abs(std::remainder(pose->heading - ship->data.angle.z, 2.0F * kPi)) < 0.01F;
+        if (own->GetAppCulled() != moored) own->SetAppCulled(moored);
+    }
+}
+
+RE::TESObjectREFR* DockRamp(const RE::TESObjectREFR& ship)
+{
+    const auto found = homeRamps.find(ship.GetFormID());
+    auto* ramp = found != homeRamps.end() ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(found->second) : nullptr;
+    const auto* config = ConfigOf(&ship);
+    return Usable(ramp) && config && config->airship && !Destroyed(ship) ? ramp : nullptr;
+}
+
+void ReturnToDock(RE::TESObjectREFR& ship)
+{
+    auto* ramp = DockRamp(ship);
+    const auto* cell = ramp ? ramp->GetParentCell() : nullptr;
+    if (!cell || cell->IsInterior() || !cell->worldSpace) return;
+    const auto* shipCell = ship.GetParentCell();
+    const bool sameWorld = shipCell && shipCell->worldSpace == cell->worldSpace;
+    if (const auto pose = sameWorld ? BerthPose(ship, *ramp) : std::nullopt;
+        pose && (pose->origin - ToVec(ship.data.location)).Length() < kBerthReach && StartBerth(ship, ramp))
+        return;
+    StartVoyage(ship, {.world = cell->worldSpace->GetFormID(), .x = ramp->data.location.x, .y = ramp->data.location.y,
+                          .name = i18n::Text("its dock")});
+    if (voyage) voyage->berth = ramp->GetFormID();
+}
+
+// Each frame: the glide onto the berth, eased in and out, the hull carrying whoever walks its decks.
+void Berth(float delta)
+{
+    ShowShipRamps();
+    if (summoned) {
+        auto* ship = RE::TESForm::GetFormByID<RE::TESObjectREFR>(summoned->ship);
+        auto* ramp = RE::TESForm::GetFormByID<RE::TESObjectREFR>(summoned->ramp);
+        if (!ship || !Usable(ramp) || Destroyed(*ship)) summoned.reset();
+        else if (ship->Get3D() && StartBerth(*ship, ramp)) summoned.reset();
+    }
+    if (!berthing) return;
+    auto& b = *berthing;
+    auto* ship = RE::TESForm::GetFormByID<RE::TESObjectREFR>(b.ship);
+    const auto* ramp = RE::TESForm::GetFormByID<RE::TESObjectREFR>(b.ramp);
+    const auto* config = ship ? ConfigOf(ship) : nullptr;
+    if (!config || !config->airship || !Usable(ramp) || Destroyed(*ship)) return berthing.reset();
+    auto* root = ship->Get3D();
+    const auto pose = BerthPose(*ship, *ramp);
+    if (!root || !pose) return;
+    b.gone = std::min(b.gone + delta, b.seconds);
+    const float t = b.gone / b.seconds, eased = t * t * (3.0F - 2.0F * t);
+    const Vec3 origin = b.from + (pose->origin - b.from) * eased;
+    const float heading = b.fromHeading + std::remainder(pose->heading - b.fromHeading, 2.0F * kPi) * eased;
+    const Vec3 was = ToVec(ship->data.location);
+    const float turned = std::remainder(heading - ship->data.angle.z, 2.0F * kPi);
+    PlaceAirship(b.grid, *ship, *root, origin, heading);
+    const bool done = b.gone >= b.seconds;
+    PushHull(*ship, done ? Vec3{} : (origin - was) * (kGameToHavok / delta), done ? 0.0F : turned / delta);
+    if (!done) return;
+    spdlog::info("vehicles: {:08X} moored at ramp {:08X}", b.ship, b.ramp);
+    Notify(i18n::Format("{} is moored.", garage::DisplayName(*ship)).c_str());
+    berthing.reset();
+}
+
+constexpr std::uint32_t kBerthsRecord = 'BRTH';
+
+void SaveBerths(const F4SE::SerializationInterface* serial)
+{
+    const auto moor = berthing ? std::optional{Summons{berthing->ship, berthing->ramp}} : summoned;
+    if ((homeRamps.empty() && !moor) || !serial->OpenRecord(kBerthsRecord, 2)) return;
+    const auto count = static_cast<std::uint32_t>(homeRamps.size());
+    serial->WriteRecordData(count);
+    for (const auto& [ship, ramp] : homeRamps) {
+        serial->WriteRecordData(ship);
+        serial->WriteRecordData(ramp);
+    }
+    const std::uint8_t mooring = moor.has_value();
+    serial->WriteRecordData(mooring);
+    if (moor) {
+        serial->WriteRecordData(moor->ship);
+        serial->WriteRecordData(moor->ramp);
+    }
+}
+
+bool LoadBerths(const F4SE::SerializationInterface* serial, std::uint32_t type, std::uint32_t version, std::uint32_t)
+{
+    if (type != kBerthsRecord) return false;
+    std::uint32_t count = 0;
+    if (version < 1 || version > 2 || serial->ReadRecordData(count) != 4) return true;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        std::uint32_t ship = 0, ramp = 0;
+        if (serial->ReadRecordData(ship) != 4 || serial->ReadRecordData(ramp) != 4) return true;
+        // A ship or ramp from a plugin no longer loaded is dropped.
+        const auto s = serial->ResolveFormID(ship), r = serial->ResolveFormID(ramp);
+        if (s && r) homeRamps[*s] = *r;
+    }
+    std::uint8_t mooring = 0;
+    Summons moor;
+    if (version < 2 || serial->ReadRecordData(mooring) != 1 || !mooring || serial->ReadRecordData(moor.ship) != 4 ||
+        serial->ReadRecordData(moor.ramp) != 4)
+        return true;
+    const auto s = serial->ResolveFormID(moor.ship), r = serial->ResolveFormID(moor.ramp);
+    if (s && r) summoned = Summons{*s, *r};
+    return true;
+}
+
+void RevertBerths()
+{
+    homeRamps.clear();
+    berthing.reset();
+    summoned.reset();
+}
+
+bool StartBerth(RE::TESObjectREFR& ship, RE::TESObjectREFR* ramp)
+{
+    if (!ramp) ramp = NearestRamp(ship);
+    const auto pose = ramp ? BerthPose(ship, *ramp) : std::nullopt;
+    if (!pose) return false;
+    const Vec3 from = ToVec(ship.data.location);
+    const float turn = std::abs(std::remainder(pose->heading - ship.data.angle.z, 2.0F * kPi));
+    if (voyage && voyage->ship == ship.GetFormID()) EndVoyage({});
+    if (drifter && drifter->ship == ship.GetFormID()) EndDrift();
+    berthing = Berthing{.ship = ship.GetFormID(), .ramp = ramp->GetFormID(), .from = from, .fromHeading = ship.data.angle.z,
+        .seconds = std::max({kBerthMinSeconds, (pose->origin - from).Length() / kBerthSpeed, turn / kBerthTurnRate}), .grid = ExteriorCell(from)};
+    homeRamps[ship.GetFormID()] = ramp->GetFormID();
+    spdlog::info("vehicles: {:08X} moors at ramp {:08X} in {:.0f} s", ship.GetFormID(), ramp->GetFormID(), berthing->seconds);
+    Notify(i18n::Format("{} is mooring.", garage::DisplayName(ship)).c_str());
+    return true;
+}
+
+// The player's airship, if any: the one theAirship names, not wrecked.
+RE::TESObjectREFR* PlayerAirship()
+{
+    auto* ship = theAirship ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(theAirship) : nullptr;
+    return Usable(ship) && ConfigOf(ship) && ConfigOf(ship)->airship && !Destroyed(*ship) ? ship : nullptr;
+}
+
+// `ship` to moor at `ramp`: within reach it glides in; else it is set over the ramp, as the signal grenade brings it,
+// and moors once loaded there.
+void SummonTo(RE::TESObjectREFR& ship, RE::TESObjectREFR& ramp)
+{
+    auto* cell = ramp.GetParentCell();
+    auto* world = cell && !cell->IsInterior() ? cell->worldSpace : nullptr;
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    const auto* config = ConfigOf(&ship);
+    if (!world || !player || !config) return Notify(i18n::Text("No airship can reach you here.").c_str());
+    if (const auto pose = BerthPose(ship, ramp); pose && (pose->origin - ToVec(ship.data.location)).Length() < kBerthReach) {
+        StartBerth(ship, &ramp);
+        return;
+    }
+    // Moved from under the player, it would drop them.
+    if ((voyage && voyage->riding) || (drive && drive->handle == ship.GetHandle()) ||
+        AboardShip(*player, ship, *config->airship))
+        return Notify(i18n::Text("Your airship cannot come while you are aboard.").c_str());
+    if (voyage && voyage->ship == ship.GetFormID()) EndVoyage({});
+    if (drifter && drifter->ship == ship.GetFormID()) EndDrift();
+    const Vec3 at = ToVec(ramp.data.location) + kUp * kSummonHeight;
+    spdlog::info("vehicles: ramp {:08X} summons {:08X} from {:.0f} {:.0f} {:.0f}", ramp.GetFormID(), ship.GetFormID(), ship.data.location.x,
+        ship.data.location.y, ship.data.location.z);
+    PlaceOnShip(ship, *world, {ship.GetFormID(), world->GetFormID(), at, ramp.data.angle.z}, {});
+    owned::Drive(ship);
+    homeRamps[ship.GetFormID()] = ramp.GetFormID();
+    summoned = Summons{ship.GetFormID(), ramp.GetFormID()};
+    Notify(i18n::Format("{} is coming to moor.", garage::DisplayName(ship)).c_str());
+}
+}
+
+bool IsMooringTerminal(const RE::TESObjectREFR& ref) { return IsMooringRamp(ref); }
+
+bool HasAirship() { return PlayerAirship() != nullptr; }
+
+void SummonAirship(RE::TESObjectREFR& ramp)
+{
+    if (auto* ship = PlayerAirship()) SummonTo(*ship, ramp);
+}
+
+RE::TESFurniture* AirshipForSale()
+{
+    static auto* const airship = fusionframework::forms::LookupForm<RE::TESFurniture>(0x000970, "B21_Vehicles.esp");
+    return !theAirship && airship && VehicleConfig(*airship) ? airship : nullptr;
+}
+
+RE::TESObjectREFR* BuyAirshipAt(RE::TESObjectREFR& ramp)
+{
+    auto* airship = AirshipForSale();
+    auto* data = RE::TESDataHandler::GetSingleton();
+    auto* cell = ramp.GetParentCell();
+    if (!airship || !data || !cell || cell->IsInterior() || !cell->worldSpace) return nullptr;
+    RE::NEW_REFR_DATA create;
+    create.location = ToNi(ToVec(ramp.data.location) + kUp * kSummonHeight);
+    create.direction = {0.0F, 0.0F, ramp.data.angle.z};
+    create.object = airship;
+    create.world = cell->worldSpace;
+    create.forcePersist = true;
+    const auto ship = data->CreateReferenceAtLocation(create).get();
+    if (!ship) return nullptr;
+    theAirship = ship->GetFormID();
+    owned::Drive(*ship);
+    homeRamps[theAirship] = ramp.GetFormID();
+    summoned = Summons{theAirship, ramp.GetFormID()};
+    spdlog::info("vehicles: bought {:08X} at ramp {:08X}", theAirship, ramp.GetFormID());
+    Notify(i18n::Format("{} is coming to moor.", garage::DisplayName(*ship)).c_str());
+    return ship.get();
+}
+
+// --- Parking in a bay ---------------------------------------------------------------------------------------------
+//
+// The land key (L / A) near a free spot of a workshop bay that builds the vehicle's kind (Builds) sets it there at once,
+// level and at rest (Ground, SettleBoat), its driver aboard; it is built again the next frame. Only an airship glides
+// onto its berth.
+
+namespace {
+// How near its spot (game units) a vehicle is offered it.
+constexpr float kBayParkReach = 1500.0F;
+// A bay's spots lie within this of its origin (the pier's berths).
+constexpr float kSpotFromBay = 1500.0F;
+
+std::optional<BaySpot> NearBay(RE::TESObjectREFR& vehicle, const Config& config)
+{
+    auto* tes = RE::TES::GetSingleton();
+    const auto* base = vehicle.GetObjectReference();
+    // A docked aircraft is set on its ship every frame: it casts off first.
+    if (!tes || !base || config.airship || MooringOf(vehicle)) return std::nullopt;
+    std::optional<BaySpot> best;
+    float nearest = kBayParkReach;
+    const Vec3 from = ToVec(vehicle.data.location);
+    tes->ForEachReferenceInRange(vehicle.data.location, kBayParkReach + kSpotFromBay, [&](RE::TESObjectREFR* ref) {
+        if (Usable(ref) && Builds(BayKind(*ref), config, BoundsOf(*base)))
+            if (const auto spot = FreeSpot(*ref, *base, &vehicle); spot && (spot->origin - from).Length() < nearest) {
+                nearest = (spot->origin - from).Length();
+                best = BaySpot{ref, {spot->origin, spot->heading}};
+            }
+        return RE::BSContainer::ForEachResult::kContinue;
+    });
+    return best;
+}
+
+bool ParkNear(Drive& d, RE::TESObjectREFR& vehicle)
+{
+    auto* root = vehicle.Get3D();
+    const auto found = root ? NearBay(vehicle, *d.config) : std::nullopt;
+    if (!found) return false;
+    Unbuild(d);
+    d.felt = {};
+    d.throttle = 0.0F;
+    d.landing = false;
+    d.dockPrompt.clear();
+    auto grid = ExteriorCell(ToVec(vehicle.data.location));
+    PlaceAirship(grid, vehicle, *root, found->spot.at, found->spot.heading);
+    if (!d.config->boat || !SettleBoat(vehicle, *d.config->boat)) Ground(vehicle, *d.config);
+    // The driver goes with it this frame (Driving's Place).
+    d.placed = false;
+    spdlog::info("vehicles: {:08X} parked at {:08X}", vehicle.GetFormID(), found->bay->GetFormID());
+    Notify(i18n::Format("Parked at {}. Hold E to get out.", RE::TESFullName::GetFullName(*found->bay->GetObjectReference())).c_str());
+    return true;
+}
+}
+
+fusionframework::cosave::Handler BerthsCoSave() { return {.save = SaveBerths, .load = LoadBerths, .revert = RevertBerths}; }
+
+RE::TESObjectREFR* AimedDocked(Vec3 eye, Vec3 look)
+{
+    constexpr float kReach = 800.0F, kFoldedHalf = 200.0F;
+    for (const auto& parked : parkedNear) {
+        const auto ref = parked.handle.get();
+        const auto* config = ref && MooringOf(*ref) ? ConfigOf(ref.get()) : nullptr;
+        if (!config) continue;
+        Box box = BoundsOf(*ref->GetObjectReference());
+        // Its bounds are of its wings spread.
+        if (!config->dock->level) {
+            box.min.x = std::max(box.min.x, -kFoldedHalf);
+            box.max.x = std::min(box.max.x, kFoldedHalf);
+        }
+        const Basis rotation = RefRotation(ToVec(ref->data.angle));
+        const auto enters = RayEnters(box, rotation.ApplyInverse(eye - ToVec(ref->data.location)), rotation.ApplyInverse(look));
+        if (enters && *enters < kReach) return ref.get();
+    }
+    return nullptr;
+}
+
+RE::TESFurniture* HulkVehicle(const RE::TESObjectREFR& ref)
+{
+    if (keptWrecks.contains(ref.GetFormID())) return nullptr;
+    const auto found = hulkVehicles.find(ref.GetObjectReference());
+    return found != hulkVehicles.end() ? found->second : nullptr;
+}
+
+std::optional<float> Condition(const RE::TESObjectREFR& ref)
+{
+    const auto* config = ConfigOf(&ref);
+    if (!healthOn || !config) return std::nullopt;
+    return Destroyed(ref) ? 0.0F : HealthFraction(ObjectHealth(ref), config->health);
+}
+
+bool Wrecked(const RE::TESObjectREFR& ref) { return Destroyed(ref); }
+
+// PlayerCharacter::IsGodMode is static in the engine: bGodMode, which tgm toggles, on any difficulty but Survival's.
+bool GodMode()
+{
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    return player && player->IsGodMode();
+}
+
+// Back to full health the engine's way, then down to `share` by damage, so its stages (smoke, fire) are the engine's.
+void Restore(RE::TESObjectREFR& ref, float share)
+{
+    const auto* config = ConfigOf(&ref);
+    if (!healthOn || !config) return;
+    const bool wreck = Destroyed(ref);
+    static REL::Relocation<void (*)(RE::TESObjectREFR*)> clear{ids::ClearDestruction};
+    clear(&ref);
+    ForCharEffects(ref, [](RE::ShaderReferenceEffect& effect) { effect.finished = true; });
+    if (const float missing = (1.0F - std::clamp(share, 0.0F, 1.0F)) * static_cast<float>(config->health); missing >= 1.0F) {
+        static REL::Relocation<void (*)(RE::TESObjectREFR*, float, bool)> damageObject{ids::DamageObject};
+        // DestructibleDamage divides it again.
+        damageObject(&ref, missing * durability.load(std::memory_order_relaxed), false);
+    }
+    if (wreck) Settle(ref.GetFormID());
+    spdlog::info("vehicles: {} {:08X} repaired to {:.0f}%{}", config->editorId, ref.GetFormID(), share * 100.0F, wreck ? " (rebuilt)" : "");
+}
+
+void Park(RE::TESObjectREFR& ref, const RE::TESObjectREFR& hulk) { parking.push_back({ref.GetFormID(), hulk.GetFormID()}); }
+
+void Resettle(RE::TESObjectREFR& ref) { Settle(ref.GetFormID()); }
+}

@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles76.esp|000871": {
+      "editor_id": "B21_Veh76_FlyingCar",
+      "build_class": "hover",
+      "trunk": 100,
+      "health": 800, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 1.5, "fuel_type": "coolant",
+      "wreck": "B21_Vehicles76.esp|000A05", "repair": { "steel": 16, "rubber": 4, "oil": 3, "gears": 4, "screws": 8, "circuitry": 6 },
+      "first_person_eye": [0.0, -12.0, -5.0],
+      "chase_distance": 850.0,
+      "hover": { "height": 50.0, "half_beam": 90.0, "half_length": 217.5,
+                 "thrust": 9.0, "top_speed_kmh": 160.0, "turn_deg_per_s": 45.0 },
+      "boost": true,
+      "boost_tuning": { "forward_max_speed": 55.0 },
+      "seats": [ { "marker": "DriverSeat", "offset": [0.0, 0.143, 0.0] }, { "marker": "RearSeat", "offset": [0.0, -0.886, 0.0] } ],
+      "wheels": [
+        { "node": "HoverWheelFL", "axle": 0, "steers": true },
+        { "node": "HoverWheelFR", "axle": 0, "steers": true },
+        { "node": "HoverWheelRL", "axle": 1 },
+        { "node": "HoverWheelRR", "axle": 1 }
+      ],
+      "rider": { "roof": 99.2,
+        "steering": { "node": "SteeringWheel", "axis": [0.0, 0.98, -0.2], "turn_deg": 80.0,
+                      "left_hand": [-12.12, 1.4, 6.86], "right_hand": [12.12, 1.4, 6.86], "grip_radius": 2.0 },
+        "lean_deg_per_g": 10.0
+      },
+      "fx": { "headlight": "Fallout4.esm|22B18F",
+              "lamps": { "at": [[-65.69, 240.38, 38.39], [-52.41, 246.0, 38.39], [52.41, 246.0, 38.39], [65.69, 240.38, 38.39]] },
+              "boost": "Fallout4.esm|125C8F", "vertical_boost": "Fallout4.esm|125C8F",
+              "thrusters": ["HoverWheelRL", "HoverWheelRR"], "vertical_thrusters": ["HoverWheelFL", "HoverWheelFR", "HoverWheelRL", "HoverWheelRR"] },
+      "sounds": { "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" }, "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" }, "horn": { "start_sndr": "B21_Vehicles.esp|00083B" },
+        "motor": { "start_sndr": "Fallout4.esm|22643F", "rtpc": "rpm" }, "boost": { "start_sndr": "Fallout4.esm|12440D" }
+      },
+      "physics": {
+        "chassis": { "mass": 1200.0, "unit_inertia_yaw": 4.8, "unit_inertia_roll": 0.97, "unit_inertia_pitch": 4.19 },
+        "driver_input": { "steer_seconds": 0.25 },
+        "transmission": { "gear_ratios": [1.0] },
+        "wheel": { "radius": 0.3, "width": 0.2, "mass": 20.0 },
+        "suspension": { "suspension_length": 0.2 },
+        "aerodynamics": { "drag_coefficient": 0.0, "lift_coefficient": 0.0, "extra_gravity": [0.0, 0.0, 0.0] },
+        "velocity_damper": { "normal_spin_damping": 0.0, "collision_threshold": 100.0 }
+      }
+    }
+  }
+}

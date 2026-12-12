@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_VehiclesLondon.esp|000C80": {
+      "editor_id": "B21_VehLon_Bomber",
+      "build_class": "advanced_aircraft",
+      "trunk": 200,
+      "health": 4000, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 3.0,
+      "wreck": "B21_VehiclesLondon.esp|000C9F", "repair": { "steel": 60, "rubber": 10, "oil": 12, "gears": 12, "screws": 24, "circuitry": 12 },
+      "hulks": ["LondonWorldSpace.esm|06D084"],
+      "first_person": false,
+      "hide_driver": true,
+      "chase_distance": 3000.0,
+      "seats": [ { "marker": "DriverSeat", "offset": [0.0, 7.429, 4.214] } ],
+      "plane": {
+        "ailerons": {
+          "seconds": 0.4,
+          "parts": [
+            { "node": "ElevonL", "axis": [0.988, 0.1547, 0.0], "deg": 18.0 },
+            { "node": "ElevonR", "axis": [0.988, -0.1547, 0.0], "deg": -18.0 }
+          ]
+        },
+        "elevators": {
+          "seconds": 0.4,
+          "parts": [
+            { "node": "ElevonL", "axis": [0.988, 0.1547, 0.0], "deg": -18.0 },
+            { "node": "ElevonR", "axis": [0.988, -0.1547, 0.0], "deg": -18.0 }
+          ]
+        },
+        "rudders": {
+          "seconds": 0.4,
+          "parts": [
+            { "node": "Rudder", "axis": [0.0, -0.4576, 0.8891], "deg": 20.0 }
+          ]
+        },
+        "flight": { "stall_kmh": 170.0, "top_speed_kmh": 600.0, "thrust": 13.0, "roll_deg_per_s": 40.0, "pitch_deg_per_s": 22.0 },
+        "gear": {
+          "seconds": 4.0,
+          "parts": [
+            { "node": "GearL", "axis": [0.0, -1.0, 0.0], "deg": 90.0 },
+            { "node": "GearR", "axis": [0.0, 1.0, 0.0], "deg": 90.0 },
+            { "node": "GearN", "axis": [1.0, 0.0, 0.0], "deg": -90.0 }
+          ]
+        },
+        "flames": {
+          "model": "Effects\\Rocket01Projectile.nif", "node": "RocketFire01", "size": 10.0,
+          "nozzles": [[-430.9, -848.0, 208.2], [-356.8, -848.0, 208.2], [-66.6, -846.0, 221.3],
+                      [66.6, -846.0, 221.3], [356.8, -848.0, 208.2], [430.9, -848.0, 208.2]]
+        }
+      },
+      "weapons": [
+        { "weapon": "Fallout4.esm|17D52A", "name": "Bombs", "muzzles": ["BombBayF", "BombBayR"], "drop": true,
+          "shots_per_charge": 12, "recharge_seconds": 30.0 }
+      ],
+      "sounds": {
+        "engine_start": { "start_sndr": "B21_Vehicles.esp|0008C9", "loops_after": 6.5 },
+        "idle": { "start_sndr": "B21_Vehicles.esp|0008CB", "rtpc": "throttle", "pitch": [0.9, 1.05] },
+        "motor": { "start_sndr": "B21_Vehicles.esp|0008CC", "stop_sndr": "B21_Vehicles.esp|0008CA", "rtpc": "throttle", "pitch": [0.8, 1.1] },
+        "jet": { "start_sndr": "Fallout4.esm|12440D", "rtpc": "throttle", "pitch": [0.8, 1.0], "throttle_db": [30.0, 0.0] }
+      },
+      "back": true,
+      "wheels": [
+        { "node": "WheelN", "axle": 0, "steers": true, "width": 0.514 },
+        { "node": "WheelL", "axle": 1, "handbrake": true },
+        { "node": "WheelR", "axle": 1, "handbrake": true }
+      ],
+      "physics": {
+        "chassis": { "mass": 30000.0, "unit_inertia_yaw": 60.0, "unit_inertia_roll": 50.0, "unit_inertia_pitch": 40.0 },
+        "driver_input": { "steer_seconds": 0.6, "auto_reverse": false },
+        "steering": { "max_steering_angle_deg": 45.0, "max_speed_full_steering_angle_kmh": 20.0 },
+        "engine": { "resistance_factor_at_min_rpm": 0.0, "resistance_factor_at_opt_rpm": 0.0, "resistance_factor_at_max_rpm": 0.0 },
+        "transmission": { "gear_ratios": [1.0], "top_speed_kmh": 200.0 },
+        "brake": { "max_braking_torque": 30000.0 },
+        "wheel": { "radius": 0.823, "width": 0.553, "mass": 120.0, "friction": 1.2 },
+        "suspension": { "suspension_length": 0.3, "suspension_sag": 0.08, "suspension_strength": 40.0,
+                        "damping_compression": 3.0, "damping_relaxation": 2.0 },
+        "aerodynamics": { "drag_coefficient": 0.0, "lift_coefficient": 0.0, "extra_gravity": [0.0, 0.0, 0.0] },
+        "velocity_damper": { "normal_spin_damping": 0.0, "collision_threshold": 100.0 }
+      }
+    }
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_VehiclesLondon.esp|000BE0": {
+      "editor_id": "B21_VehLon_BoudiccaBSidecar",
+      "build_class": "strange",
+      "paints": [
+        { "name": "Clean" },
+        { "name": "Clean Red", "swap": "B21_VehiclesLondon.esp|000BE1" },
+        { "name": "Blue", "swap": "B21_VehiclesLondon.esp|000BE2" },
+        { "name": "Brown", "swap": "B21_VehiclesLondon.esp|000BE3" },
+        { "name": "Light Green", "swap": "B21_VehiclesLondon.esp|000BE4" },
+        { "name": "Red", "swap": "B21_VehiclesLondon.esp|000BE5" }
+      ],
+      "reorient": { "strength": 10.0, "damping": 4.0 },
+      "trunk": 50,
+      "health": 600,
+      "armor": 0.5,
+      "explosion": "Fallout4.esm|248435",
+      "fuel_rate": 0.6,
+      "fuel_type": "oil",
+      "wreck": "B21_VehiclesLondon.esp|000BFF", "repair": { "steel": 8, "rubber": 3, "oil": 2, "gears": 3, "screws": 4, "circuitry": 1 },
+      "hulks": ["LondonWorldSpace.esm|2946A7"],
+      "chase_distance": 450.0,
+      "first_person_eye": [0.0, -12.0, -9.8],
+      "seats": [
+        { "offset": [0.0, 0.0, 0.0] },
+        { "offset": [-0.886, -0.014, -0.514] },
+        { "offset": [0.0, -0.4, 0.027] }
+      ],
+      "wheels": [
+        { "node": "HoverF", "axle": 0, "steers": true, "track_offset": -0.3 },
+        { "node": "HoverF", "axle": 0, "steers": true, "track_offset": 0.3 },
+        { "node": "HoverR", "axle": 1, "track_offset": -0.3 },
+        { "node": "HoverR", "axle": 1, "track_offset": 0.3 },
+        { "node": "HoverS", "axle": 1, "track_offset": 0.0 }
+      ],
+      "rider": {
+        "arm_reach": 0.98,
+        "steering": { "node": "Steering", "axis": [0.0, 0.6429, -0.7659], "turn_deg": 28.0, "left_hand": [-27.27, -22.2, 10.11], "right_hand": [27.27, -22.2, 10.11], "left_grip": [-0.247, -0.969, 0.0], "right_grip": [0.247, -0.969, 0.0], "grip_radius": 1.6 },
+        "feet": { "left": [-15.0, 8.0, 14.5], "right": [15.0, 8.0, 14.5] },
+        "lean_deg_per_g": -8.0,
+        "looseness": 0.7
+      },
+      "fx": {
+        "headlight": "Fallout4.esm|22B18F",
+        "lamps": { "at": [[0.0, 47.5, 77.56], [-54.06, 35.6, 35.8]] }
+      },
+      "sounds": {
+        "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" },
+        "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" },
+        "horn": { "start_sndr": "B21_Vehicles.esp|000831" },
+        "motor": { "start_sndr": "Fallout4.esm|22643F", "rtpc": "rpm" }
+      },
+      "physics": {
+        "chassis": { "mass": 400.0, "unit_inertia_yaw": 1.0, "unit_inertia_roll": 0.45, "unit_inertia_pitch": 1.0 },
+        "driver_input": { "steer_seconds": 0.25 },
+        "transmission": { "gear_ratios": [1.0] },
+        "wheel": { "radius": 0.3, "width": 0.2, "mass": 10.0 },
+        "suspension": { "suspension_length": 0.2 },
+        "aerodynamics": { "drag_coefficient": 0.0, "lift_coefficient": 0.0, "extra_gravity": [0.0, 0.0, 0.0] },
+        "velocity_damper": { "normal_spin_damping": 0.0, "collision_threshold": 100.0 }
+      },
+      "hover": {
+        "height": 24.0,
+        "half_beam": 60.0,
+        "half_length": 106.0,
+        "thrust": 8.0,
+        "top_speed_kmh": 125.0,
+        "turn_deg_per_s": 55.0
+      }
+    }
+  }
+}

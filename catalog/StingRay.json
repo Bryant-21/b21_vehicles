@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles.esp|000815": {
+      "editor_id": "B21_Veh_StingRay",
+      "build_class": "advanced_aircraft",
+      "trunk": 30,
+      "health": 1500, "explosion": "Fallout4.esm|023D3B", "wreck": "B21_Vehicles.esp|000BEF", "fuel_rate": 2.0,
+      "dock_build": { "Fallout4.esm|00000F": 4000, "Fallout4.esm|075FE4": 2 },
+      "dock": { "mark": [0.0, -140.0, -155.0], "level": true, "splay_deg": 28.0 },
+      "repair": { "steel": 30, "rubber": 6, "oil": 6, "gears": 6, "screws": 14, "circuitry": 6 },
+      "first_person": false,
+      "chase_distance": 1500.0,
+      "plane": {
+        "flaps": {
+          "seconds": 2.0,
+          "parts": [
+            { "node": "FlapL", "axis": [0.9712, 0.0365, -0.2353], "deg": 35.0 },
+            { "node": "FlapR", "axis": [0.9712, -0.0365, 0.2353], "deg": 35.0 }
+          ]
+        },
+        "ailerons": {
+          "seconds": 0.4,
+          "parts": [
+            { "node": "FlapL", "axis": [0.9712, 0.0365, -0.2353], "deg": 15.0 },
+            { "node": "FlapR", "axis": [0.9712, -0.0365, 0.2353], "deg": -15.0 }
+          ]
+        },
+        "elevators": {
+          "seconds": 0.4,
+          "parts": [
+            { "node": "RudderL", "axis": [0.9156, 0.0524, -0.3986], "deg": -12.0 },
+            { "node": "RudderR", "axis": [0.9156, -0.0524, 0.3986], "deg": -12.0 }
+          ]
+        },
+        "rudders": {
+          "seconds": 0.4,
+          "parts": [
+            { "node": "RudderL", "axis": [0.9156, 0.0524, -0.3986], "deg": -22.0 },
+            { "node": "RudderR", "axis": [0.9156, -0.0524, 0.3986], "deg": 22.0 }
+          ]
+        },
+        "gear": {
+          "seconds": 3.0,
+          "parts": [
+            { "node": "GearL", "axis": [0.0, -1.0, 0.0], "deg": 90.0 },
+            { "node": "GearR", "axis": [0.0, 1.0, 0.0], "deg": 90.0 },
+            { "node": "GearT", "axis": [-1.0, 0.0, 0.0], "deg": 90.0 },
+            { "node": "GearDoors" }
+          ]
+        },
+        "flames": {
+          "model": "Effects\\Rocket01Projectile.nif", "node": "RocketFire01", "size": 6.5,
+          "nozzles": [[-85.0, -322.0, 104.0], [85.0, -322.0, 104.0]]
+        }
+      },
+      "sounds": {
+        "engine_start": { "start_sndr": "B21_Vehicles.esp|0008C9", "loops_after": 6.5 },
+        "idle": { "start_sndr": "B21_Vehicles.esp|0008CB", "rtpc": "throttle", "pitch": [1.0, 1.2] },
+        "motor": { "start_sndr": "B21_Vehicles.esp|0008CC", "stop_sndr": "B21_Vehicles.esp|0008CA", "rtpc": "throttle", "pitch": [0.9, 1.25] },
+        "jet": { "start_sndr": "Fallout4.esm|0528EC", "rtpc": "throttle", "pitch": [0.9, 1.1], "throttle_db": [60.0, 0.0] }
+      },
+      "back": true,
+      "wheels": [
+        { "node": "WheelL", "axle": 0, "handbrake": true, "max_braking_torque": 6000.0 },
+        { "node": "WheelR", "axle": 0, "handbrake": true, "max_braking_torque": 6000.0 },
+        { "node": "WheelT", "axle": 1, "counter_steers": true, "radius": 0.287, "width": 0.21 }
+      ],
+      "physics": {
+        "chassis": { "mass": 4000.0, "unit_inertia_yaw": 8.0, "unit_inertia_roll": 6.0, "unit_inertia_pitch": 8.0 },
+        "driver_input": { "steer_seconds": 0.4, "auto_reverse": false },
+        "steering": { "max_steering_angle_deg": 40.0, "max_speed_full_steering_angle_kmh": 30.0 },
+        "engine": { "resistance_factor_at_min_rpm": 0.0, "resistance_factor_at_opt_rpm": 0.0, "resistance_factor_at_max_rpm": 0.0 },
+        "transmission": { "gear_ratios": [1.0], "top_speed_kmh": 200.0 },
+        "wheel": { "radius": 0.401, "width": 0.3, "mass": 30.0, "friction": 1.2 },
+        "suspension": { "suspension_length": 0.3, "suspension_sag": 0.08, "suspension_strength": 40.0,
+                        "damping_compression": 3.0, "damping_relaxation": 2.0 },
+        "aerodynamics": { "drag_coefficient": 0.0, "lift_coefficient": 0.0, "extra_gravity": [0.0, 0.0, 0.0] },
+        "velocity_damper": { "normal_spin_damping": 0.0, "collision_threshold": 100.0 }
+      }
+    }
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_VehiclesLondon.esp|000B00": {
+      "editor_id": "B21_VehLon_Leviathan",
+      "build_class": "big_road",
+      "paints": [{ "name": "Clean" }, { "name": "Red", "swap": "B21_VehiclesLondon.esp|000B01" },
+        { "name": "Black", "swap": "B21_VehiclesLondon.esp|000B02" }, { "name": "Beige", "swap": "B21_VehiclesLondon.esp|000B03" },
+        { "name": "Blue", "swap": "B21_VehiclesLondon.esp|000B04" }, { "name": "Brown", "swap": "B21_VehiclesLondon.esp|000B05" },
+        { "name": "Cream", "swap": "B21_VehiclesLondon.esp|000B06" }, { "name": "Green", "swap": "B21_VehiclesLondon.esp|000B07" },
+        { "name": "Light Blue", "swap": "B21_VehiclesLondon.esp|000B08" }, { "name": "Light Green", "swap": "B21_VehiclesLondon.esp|000B09" },
+        { "name": "Silver", "swap": "B21_VehiclesLondon.esp|000B0A" }, { "name": "Yellow", "swap": "B21_VehiclesLondon.esp|000B0B" }],
+      "reorient": { "strength": 10.0, "damping": 4.0 },
+      "trunk": 300,
+      "health": 2000, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 1.5, "fuel_type": "coolant",
+      "wreck": "B21_VehiclesLondon.esp|000B1F", "repair": { "steel": 40, "rubber": 16, "oil": 8, "gears": 8, "screws": 16, "circuitry": 3 },
+      "hulks": ["LondonWorldSpace.esm|23190A", "LondonWorldSpace.esm|231909", "LondonWorldSpace.esm|23190B",
+        "LondonWorldSpace.esm|23190C", "LondonWorldSpace.esm|23190D", "LondonWorldSpace.esm|23190E",
+        "LondonWorldSpace.esm|23190F"],
+      "chase_distance": 1200.0,
+      "first_person_eye": [0.0, -15.0, -3.0],
+      "seats": [ { "offset": [0.0, 2.671, 1.386] } ],
+      "back": true,
+      "wheels": [
+        { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0, "width": 0.407, "suspension_strength": 43.23,
+          "damping_compression": 7.78, "damping_relaxation": 7.78 },
+        { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.0, "width": 0.407, "suspension_strength": 43.23,
+          "damping_compression": 7.78, "damping_relaxation": 7.78 },
+        { "node": "WheelML", "axle": 1, "torque_ratio": 0.25 },
+        { "node": "WheelMR", "axle": 1, "torque_ratio": 0.25 },
+        { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.25 },
+        { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.25 }
+      ],
+      "rider": { "roof": 243.5,
+        "steering": { "node": "SteeringWheel", "axis": [0.0, 0.923, -0.384], "turn_deg": 100.0,
+                      "left_hand": [-12.7, 2.82, 6.77], "right_hand": [12.7, 2.82, 6.77], "grip_radius": 1.94 },
+        "lean_deg_per_g": 10.0
+      },
+      "physics": {
+        "chassis": { "mass": 8000.0, "torque_roll_factor": 0.3, "unit_inertia_yaw": 4.23, "unit_inertia_pitch": 3.86, "unit_inertia_roll": 1.41 },
+        "driver_input": { "steer_seconds": 0.5 },
+        "steering": { "max_steering_angle_deg": 35.0, "max_speed_full_steering_angle_kmh": 20.0, "shown_steering_angle_deg": 25.0 },
+        "engine": { "max_torque": 480.0 },
+        "transmission": { "top_speed_kmh": 90.0 },
+        "wheel": { "radius": 0.619, "width": 0.821, "mass": 60.0, "friction": 1.2 },
+        "suspension": { "suspension_length": 0.3, "suspension_sag": 0.12, "suspension_strength": 9.22,
+                        "damping_compression": 1.66, "damping_relaxation": 1.66 },
+        "brake": { "max_braking_torque": 5000.0 }
+      },
+      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[-101.9, 241.0, 96.8], [101.9, 241.0, 96.8]] } },
+      "sounds": { "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" }, "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" }, "horn": { "start_sndr": "B21_Vehicles.esp|000837" },
+        "engine_start": { "start_sndr": "B21_Vehicles.esp|0008C0", "loops_after": 0.7 }, "idle": { "start_sndr": "B21_Vehicles.esp|0008C1", "rtpc": "rpm", "pitch": [1.0, 1.5] }, "motor": { "start_sndr": "B21_Vehicles.esp|00084E", "stop_sndr": "B21_Vehicles.esp|0008C2", "rtpc": "rpm", "pitch": [1.0, 1.6] }, "reverse": { "start_sndr": "B21_Vehicles.esp|000841" }
+      }
+    }
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles.esp|000855": {
+      "editor_id": "B21_Veh_TruckWithTrailer",
+      "build_class": "big_road",
+      "reorient": { "strength": 10.0, "damping": 4.0 },
+      "trunk": 800, "paints": [{ "name": "Blue", "swap": "Fallout4.esm|0A8488" }, { "name": "Red", "swap": "Fallout4.esm|0A8489" }, { "name": "Green", "swap": "Fallout4.esm|0A848A" }],
+      "health": 2000, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 2.0, "fuel_type": "coolant",
+      "wreck": "B21_Vehicles.esp|000895", "repair": { "steel": 40, "rubber": 16, "oil": 8, "gears": 8, "screws": 16, "circuitry": 3 },
+      "chase_distance": 1500.0,
+      "first_person_eye": [0.0, -10.0, -2.5],
+      "seats": [ { "offset": [0.0, 0.0, 0.0] }, { "offset": [1.114, 0, 0] } ],
+      "back": true,
+      "wheels": [
+        { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0, "suspension_strength": 40.3,
+          "damping_compression": 5.8, "damping_relaxation": 5.8 },
+        { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.0, "suspension_strength": 40.3,
+          "damping_compression": 5.8, "damping_relaxation": 5.8 },
+        { "node": "WheelML", "axle": 1, "torque_ratio": 0.25, "width": 0.843 },
+        { "node": "WheelMR", "axle": 1, "torque_ratio": 0.25, "width": 0.843 },
+        { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.25, "width": 0.843 },
+        { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.25, "width": 0.843 }
+      ],
+      "links": [
+        { "node": "B21Veh_AxleF", "kind": "axle", "wheels": ["WheelFL", "WheelFR"] },
+        { "node": "B21Veh_KnuckleFL", "kind": "axle", "wheels": ["WheelFL"] },
+        { "node": "B21Veh_KnuckleFR", "kind": "axle", "wheels": ["WheelFR"] },
+        { "node": "B21Veh_TieRodF", "kind": "arm", "wheels": ["WheelFL"], "target": "B21Veh_TieRodFTarget" },
+        { "node": "B21Veh_AxleM", "kind": "axle", "wheels": ["WheelML", "WheelMR"] },
+        { "node": "B21Veh_AxleR", "kind": "axle", "wheels": ["WheelRL", "WheelRR"] }
+      ],
+      "rider": { "roof": 235.0,
+        "steering": { "node": "SteeringWheel", "axis": [0.0, 0.5, -0.866], "turn_deg": 90.0,
+                      "left_hand": [-13.32, 6.66, 3.85], "right_hand": [13.32, 6.66, 3.85], "grip_radius": 1.23 },
+        "lean_deg_per_g": 10.0
+      },
+      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[-99.0, 249.5, 97.5], [99.0, 249.5, 97.5]] } },
+      "sounds": { "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" }, "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" }, "horn": { "start_sndr": "B21_Vehicles.esp|000837" },
+        "engine_start": { "start_sndr": "B21_Vehicles.esp|0008C0", "loops_after": 0.7 }, "idle": { "start_sndr": "B21_Vehicles.esp|0008C1", "rtpc": "rpm", "pitch": [1.0, 1.5] }, "motor": { "start_sndr": "B21_Vehicles.esp|00084E", "stop_sndr": "B21_Vehicles.esp|0008C2", "rtpc": "rpm", "pitch": [1.0, 1.6] }, "reverse": { "start_sndr": "B21_Vehicles.esp|000841" }
+      },
+      "physics": {
+        "chassis": { "mass": 8000.0, "torque_roll_factor": 0.3, "unit_inertia_yaw": 5.1, "unit_inertia_pitch": 4.7, "unit_inertia_roll": 1.25 },
+        "driver_input": { "steer_seconds": 0.4 },
+        "steering": { "max_steering_angle_deg": 30.0, "max_speed_full_steering_angle_kmh": 25.0 },
+        "engine": { "max_torque": 800.0 },
+        "transmission": { "top_speed_kmh": 80.0 },
+        "wheel": { "radius": 0.63, "width": 0.464, "mass": 60.0, "friction": 1.2 },
+        "suspension": { "suspension_length": 0.3, "suspension_sag": 0.12, "suspension_strength": 19.9,
+                        "damping_compression": 2.87, "damping_relaxation": 2.87 },
+        "brake": { "max_braking_torque": 5000.0 }
+      },
+      "trailer": {
+        "form": "B21_Vehicles.esp|000852",
+        "editor_id": "B21_Veh_Trailer",
+        "paints": [{ "name": "Blue", "swap": "Fallout4.esm|0A848B" }, { "name": "White", "swap": "Fallout4.esm|0A848C" }, { "name": "Red", "swap": "Fallout4.esm|0A848D" }, { "name": "Green", "swap": "Fallout4.esm|0A848E" }],
+        "hitch": [0.0, -233.25, 113.4],
+        "kingpin": [-0.26, 16.75, 98.4],
+        "axle": [0.0, -620.5, 43.36],
+        "wheels": [
+          { "node": "WheelFL", "axle": 0, "torque_ratio": 0.0 },
+          { "node": "WheelFR", "axle": 0, "torque_ratio": 0.0 },
+          { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.0 },
+          { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.0 }
+        ],
+        "links": [
+          { "node": "B21Veh_AxleF", "kind": "axle", "wheels": ["WheelFL", "WheelFR"] },
+          { "node": "B21Veh_AxleR", "kind": "axle", "wheels": ["WheelRL", "WheelRR"] }
+        ],
+        "physics": {
+          "chassis": { "mass": 6000.0, "torque_roll_factor": 0.3, "unit_inertia_yaw": 16.0, "unit_inertia_pitch": 15.6, "unit_inertia_roll": 1.5 },
+          "engine": { "max_torque": 1.0 },
+          "transmission": { "top_speed_kmh": 80.0 },
+          "wheel": { "radius": 0.63, "width": 0.843, "mass": 60.0, "friction": 1.2 },
+          "suspension": { "suspension_length": 0.3, "suspension_sag": 0.12, "suspension_strength": 18.5,
+                          "damping_compression": 3.76, "damping_relaxation": 3.76 },
+          "brake": { "max_braking_torque": 5000.0 }
+        }
+      }
+    }
+  }
+}
