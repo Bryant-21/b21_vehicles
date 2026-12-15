@@ -789,4 +789,13 @@ inline float PaddlePush(const Rowing& r)
     return (windows[0] + windows[1]) / kPaddleWetMean;
 }
 
+
+inline constexpr float kCornerLegSeconds = 0.25F, kCornerLegOut = 16.0F, kCornerLegAhead = 34.0F, kCornerLegDrop = 10.0F;
+inline Vec3 CornerFoot(Vec3 peg, std::size_t side, float e)
+{
+    const float out = side == 0 ? -kCornerLegOut : kCornerLegOut;
+    const Vec3 onPeg = peg + kAnkleOverPedal;
+    const Vec3 extended = onPeg + Vec3{out, kCornerLegAhead, -kCornerLegDrop};
+    return onPeg + (extended - onPeg) * e;
+}
 }

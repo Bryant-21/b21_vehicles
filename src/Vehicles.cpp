@@ -728,6 +728,7 @@ struct Drive {
     bool footDown = false;
     // How far the foot has gone from the peg to the ground, 0..1 (kFootSeconds each way).
     float footShare = 0;
+    std::array<float, 2> cornerLeg{};
     // bHeadSway: the first-person head on its own springs, and the view's turn for it (world axes; FirstUpdate).
     Sway headSway;
     Head head;
@@ -7072,7 +7073,7 @@ void PoseRider(Drive& d, RE::Actor& driver, const Basis& chassis, float delta, s
             asked.feet[side] = cab.Apply(b.crankCentre + RotateX(d.crankAngle).Apply(b.pedalOffsets[side]) - seat) + seated.Apply(kAnkleOverPedal);
     } else if (rider.feet) {
         asked.pedal = true;
-        for (std::size_t side = 0; side < 2; ++side) asked.feet[side] = cab.Apply((*rider.feet)[side] - seat) + seated.Apply(kAnkleOverPedal);
+        for (std::size_t side = 0; side < 2; ++side) { const float legE = Eased(d.cornerLeg[side]); const Vec3 ankle = legE > 0.0F ? CornerFoot((*rider.feet)[side], side, legE) : (*rider.feet)[side] + seated.Apply(kAnkleOverPedal); asked.feet[side] = cab.Apply(ankle - seat); }
         if (d.footShare > 0.0F) {
             // `chassis` is the leaned bike's.
             const float e = Eased(d.footShare);
@@ -7747,6 +7748,11 @@ void Seat(RE::PlayerCharacter& player, float delta)
         // A monowheel's tyre is wide enough to stand on, and its sides keep the rider's feet off the ground.
         d.footDown = d.config->rider.feet && !b.swing && FootDown(d.footDown, d.haveVelocity ? d.lastVelocity.Length() : 0.0F);
         d.footShare = Approach(d.footShare, d.footDown ? 1.0F : 0.0F, delta / kFootSeconds);
+        const float speed = d.haveVelocity ? d.lastVelocity.Length() : 0.0F;
+        const float thresh = d.config->rider.cornerLegDeg * kDegToRad;
+        const bool moving = thresh > 0.0F && !d.footDown && speed >= kFootUpSpeed;
+        d.cornerLeg[0] = Approach(d.cornerLeg[0], moving && d.bodyLean < -thresh ? 1.0F : 0.0F, delta / kCornerLegSeconds);
+        d.cornerLeg[1] = Approach(d.cornerLeg[1], moving && d.bodyLean > thresh ? 1.0F : 0.0F, delta / kCornerLegSeconds);
         LeanBody(d, b, *root, d.footDown ? kStandLean : BodyLean(d.felt.x), delta);
     }
     // The chase camera of a seated player stays put in the world as the chassis turns: it turns with it through the
