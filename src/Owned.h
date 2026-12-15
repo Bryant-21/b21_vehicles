@@ -25,6 +25,9 @@ bool Owns(const RE::TESObjectREFR& vehicle);
 void Forget(RE::TESObjectREFR& vehicle);
 // The player's vehicles, by FormID (ascending).
 std::vector<std::uint32_t> Ids();
+// How many of them are temporary references the engine unloaded: out of the form table until their cell loads, so nothing
+// can name or move them. Only those not seen since the plugin keeps owned vehicles in memory (Keep).
+std::size_t OutOfReach();
 // Main thread, every frame: the compass points, refreshed a few times a second, and the map markers every
 // two seconds. `driving`: the vehicle the player sits in, which has no compass point.
 void Update(RE::PlayerCharacter& player, const RE::TESObjectREFR* driving, float delta);

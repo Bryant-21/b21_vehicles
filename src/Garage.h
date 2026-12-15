@@ -8,8 +8,7 @@
 #include <string>
 #include <vector>
 
-// The vehicle menu (R on foot at a vehicle, beside E's Drive; GarageRules.h): Customize (paint, the trailer's paint,
-// the horn), Rename and the trunk (the reference's own inventory, opened in the container menu, up to the catalog's
+// The vehicle menu (R on foot at a vehicle, beside E's Drive; GarageRules.h): Customize (the horn, the drive), Rename and the trunk (the reference's own inventory, opened in the container menu, up to the catalog's
 // `trunk` weight; a wreck keeps it and is searched). Customize and Rename are kept per vehicle reference in the co-save.
 namespace vehicles::garage {
 
@@ -40,17 +39,21 @@ void Install();
 void Update();
 // Whether `vehicle` is disabled only while a repaint reloads its 3D (main thread): it is back within a few frames.
 bool Reloading(const RE::TESObjectREFR& vehicle);
+// Enables a disabled `vehicle` once its old 3D is gone, then settles its new one.
+void BringBack(RE::TESObjectREFR& vehicle);
 // Whether the menu has anything for `vehicle` (main thread), and opens it.
 bool HasMenu(RE::TESObjectREFR& vehicle);
 void ShowMenu(RE::TESObjectREFR& vehicle);
 // The index in its catalog `paints` of the paint `vehicle` wears: 0 (its own) if never painted or no longer listed.
 std::size_t PaintIndex(const RE::TESObjectREFR& vehicle);
-// Paints `vehicle` with its catalog paint `index` and keeps it, as Customize does; one not loaded yet is painted as its
-// 3D loads. Main thread.
+// Paints `vehicle` with its catalog paint `index` and keeps it; one not loaded yet is painted as its 3D loads. Main
+// thread.
 void SetPaint(RE::TESObjectREFR& vehicle, std::size_t index);
-// Puts `vehicle`'s catalog paint `index` on a model of it that has never been drawn (the bay terminal's preview), at
-// once. Main thread.
-void PaintModel(RE::NiAVObject& model, const RE::TESForm& vehicle, std::size_t index);
+// The same for its trailer's paints.
+std::size_t TrailerPaintIndex(const RE::TESObjectREFR& vehicle);
+void SetTrailerPaint(RE::TESObjectREFR& vehicle, std::size_t index);
+// Puts `paint` on a model that has never been drawn (the garage terminal's preview, a mod's part), at once. Main thread.
+void PaintModel(RE::NiAVObject& model, const Paint& paint);
 // The name the player gave `vehicle` (Rename), else its paint's, else its own: what its prompt, the driving HUD, the menu and map or
 // compass markers show. Main thread.
 std::string DisplayName(const RE::TESObjectREFR& vehicle);

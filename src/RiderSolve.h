@@ -5,6 +5,7 @@
 // (preview/rider/RiderPosePreview.cpp, tools/render_rider.py), which runs this same code on FO4's skeleton.
 
 #include "NiBasis.h"
+#include "RideGunRules.h"
 #include "RiderPose.h"
 #include "RiderRules.h"
 
@@ -52,9 +53,12 @@ struct Kept {
     bool posed = false;
 };
 
-// Something hung on a bone's node, moved with the bone: its world before and after, and its bound's centre before.
+// Something hung on the node of `bone`, moved with the bone: its world before and after, and its bound's centre before.
+// `object` is only compared with that node's children, never read through, and must not become an NiPointer: Classic
+// Holstered Weapons releases its model once too often when it takes it off, which frees it under any other holder.
 struct Carried {
-    RE::NiPointer<RE::NiAVObject> object;
+    std::int32_t bone;
+    const RE::NiAVObject* object;
     RE::NiTransform before, after;
     RE::NiPoint3 centre;
 };
@@ -64,6 +68,8 @@ struct Rig {
     std::int32_t waist = -1;
     // -1 = missing: the head does not duck under a roof.
     std::int32_t neck = -1, head = -1;
+    // The right hand's WEAPON bone, what a held gun hangs from; -1 = missing: an aiming hand turns, but no gun with it.
+    std::int32_t weapon = -1;
     Arm arms[2];
     // Hip (thigh), knee (calf) and ankle (foot); `pedals` false = a leg joint is missing and the legs keep their
     // animation (the first-person skeleton has none).
@@ -89,6 +95,7 @@ inline Rig Build(const RE::BSFlattenedBoneTree& tree)
     built.waist = Find(tree, "SPINE1");
     built.neck = Find(tree, "Neck");
     built.head = Find(tree, "HEAD");
+    built.weapon = Find(tree, "WEAPON");
     std::vector<std::pair<std::int32_t, Part>> joints{{built.waist, kSpine}, {built.neck, kHead}};
     bool whole = built.waist >= 0;
     for (std::size_t side = 0; side < 2; ++side) {
@@ -195,6 +202,10 @@ inline void Apply(RE::BSFlattenedBoneTree& tree, const Rig& r, const Pose& pose)
     const Vec3 up = Cross(pose.right, pose.forward);
     // The forearm line each hand is closed for (third person's steady grips set theirs below).
     Vec3 lines[2]{pose.lines[0], pose.lines[1]};
+    // The right hand off its grip, pointing its pistol at `pose.aim`; it pulls no body toward a grip.
+    constexpr std::size_t kGunHand = 1;
+    const auto aimed = [&](std::size_t side) { return pose.aim && side == kGunHand; };
+    const auto unheld = [&](std::size_t side) { return pose.leftFree && side != kGunHand; };
     const auto hold = [&](std::size_t side) {
         const auto& arm = r.arms[side];
         const Vec3 shoulder = At(tree, arm.shoulder), elbow = At(tree, arm.elbow), wrist = At(tree, arm.hand);
@@ -203,6 +214,10 @@ inline void Apply(RE::BSFlattenedBoneTree& tree, const Rig& r, const Pose& pose)
         // Elbows hang down and a little out to their own side (on a steering wheel's rim, HoldRim's).
         const float out = pose.firstPerson ? 0.5F : 1.0F;
         const Vec3 hint = pose.right * (side == 0 ? -out : out) - up;
+        if (aimed(side)) {
+            const Vec3 toward = Unit(origin + *pose.aim - shoulder);
+            return Hold{TwoBone(shoulder, shoulder + toward * ((upper + lower) * ridegun::kAimStretch), upper, lower, hint), {}};
+        }
         if (!arm.closes) return Hold{TwoBone(shoulder, grip, upper, lower, hint), {}};
         if (pose.rimHeld[side] >= 0) {
             const RimHand rim{pose.palms[side], lines[side], pose.rimHeld[side]};
@@ -228,6 +243,7 @@ inline void Apply(RE::BSFlattenedBoneTree& tree, const Rig& r, const Pose& pose)
                 const auto& arm = r.arms[side];
                 const Vec3 elbow = At(tree, arm.elbow);
                 shoulders[side] = At(tree, arm.shoulder);
+                if (aimed(side) || unheld(side)) continue;
                 const float length = (elbow - shoulders[side]).Length() + (At(tree, arm.hand) - elbow).Length();
                 moves[side] = ShortOfReach(shoulders[side], wristAt(side, hold(side).grasp), length, share);
             }
@@ -254,6 +270,8 @@ inline void Apply(RE::BSFlattenedBoneTree& tree, const Rig& r, const Pose& pose)
         Turn(tree, r, pose.tilt, between, kAboveWaist, chest - between);
     } else {
         Turn(tree, r, pose.tilt, origin, kEveryPart);
+        if (const float over = pose.waistTop ? Dot(At(tree, r.waist) - origin, up) - *pose.waistTop : 0.0F; over > 0)
+            Turn(tree, r, {}, origin, kEveryPart, up * -over);
         if (pose.grip && pose.steady) {
             // The body seated still (no lean, twist or bounce) reaches its grips once, and each hand on a catalog grip is
             // closed for that forearm: the hand stays put on its grip as the body sways and the wrist takes the sway.
@@ -266,12 +284,14 @@ inline void Apply(RE::BSFlattenedBoneTree& tree, const Rig& r, const Pose& pose)
             if (pose.headroom && r.neck >= 0 && r.head >= 0) DuckUnderRoof(tree, r, pose, origin);
             reach();
             for (std::size_t side = 0; side < 2; ++side) {
-                if (pose.rimHeld[side] < 0 && r.arms[side].closes) lines[side] = Unit(origin + pose.hands[side] - hold(side).reach.elbow);
+                if (pose.rimHeld[side] < 0 && r.arms[side].closes && !aimed(side)) lines[side] = Unit(origin + pose.hands[side] - hold(side).reach.elbow);
             }
             for (std::int32_t index = 0; index < tree.boneCount; ++index) tree.bone[index].world = still[index];
         }
-        Turn(tree, r, Compose(AxisRotation(pose.forward, pose.leanRoll), Compose(AxisRotation(pose.right, -pose.leanPitch), AxisRotation(up, pose.twist))),
+        const float twist = pose.twist + (pose.aim ? ridegun::AimTwist(*pose.aim, pose.forward, pose.right) : 0.0F);
+        Turn(tree, r, Compose(AxisRotation(pose.forward, pose.leanRoll), Compose(AxisRotation(pose.right, -pose.leanPitch), AxisRotation(up, twist))),
             At(tree, r.waist), kAboveWaist);
+        if (pose.aim && r.neck >= 0) Turn(tree, r, ridegun::HeadLook(*pose.aim, pose.forward, pose.right, up, twist), At(tree, r.neck), Bit(kHead));
         if (pose.bounce != 0) Turn(tree, r, {}, origin, kEveryPart, up * pose.bounce);
         if (pose.headroom && r.neck >= 0 && r.head >= 0) DuckUnderRoof(tree, r, pose, origin);
     }
@@ -299,6 +319,7 @@ inline void Apply(RE::BSFlattenedBoneTree& tree, const Rig& r, const Pose& pose)
         // point at their elbows' places, which leaves the shoulders little to do.
         Vec3 hang, aim;
         for (std::size_t side = 0; side < 2; ++side) {
+            if (aimed(side)) continue;
             const Vec3 shoulder = At(tree, r.arms[side].shoulder);
             hang = hang + Unit(At(tree, r.arms[side].elbow) - shoulder);
             aim = aim + Unit(hold(side).reach.elbow - shoulder);
@@ -307,11 +328,12 @@ inline void Apply(RE::BSFlattenedBoneTree& tree, const Rig& r, const Pose& pose)
     }
     reach();
     for (std::size_t side = 0; side < 2; ++side) {
+        if (unheld(side)) continue;
         const auto& arm = r.arms[side];
         const Vec3 shoulder = At(tree, arm.shoulder), elbow = At(tree, arm.elbow);
-        const auto [reached, grasp] = hold(side);
+        auto [reached, grasp] = hold(side);
         const Vec3 wanted = wristAt(side, grasp);
-        if (const float shy = (wanted - reached.hand).Length(); shy > 3.0F) {
+        if (const float shy = (wanted - reached.hand).Length(); shy > 3.0F && !aimed(side)) {
             // At most once every ten seconds: hands that cannot reach their grips (by the hips on a motorcycle) leave no
             // other trace.
             static std::atomic<std::int64_t> logged{0};
@@ -321,16 +343,30 @@ inline void Apply(RE::BSFlattenedBoneTree& tree, const Rig& r, const Pose& pose)
         }
         Turn(tree, r, ArcRotation(Unit(elbow - shoulder), Unit(reached.elbow - shoulder)), shoulder, Out(Upper(side), side));
         Turn(tree, r, ArcRotation(Unit(At(tree, arm.hand) - reached.elbow), Unit(reached.hand - reached.elbow)), reached.elbow, Out(Fore(side), side));
-        if (!arm.closes || grasp.palm.Length() < 0.5F) continue;
+        if (!aimed(side) && (!arm.closes || grasp.palm.Length() < 0.5F)) continue;
 
-        // The hand turns until its knuckles lie across the tube with the palm on it, the fingers close round the
-        // tube from the far side and the thumb from the near one.
         const Vec3 wrist = At(tree, arm.hand);
-        const Vec3 forward = Unit(At(tree, arm.fingers[2][0]) - wrist);
-        const Vec3 knuckles = At(tree, arm.fingers[4][0]) - At(tree, arm.fingers[1][0]);
-        const Vec3 across = Unit(knuckles - forward * Dot(knuckles, forward));
-        const Basis open{forward, across, Cross(forward, across)}, closed{grasp.forward, grasp.across, Cross(grasp.forward, grasp.across)};
-        const Basis closing = Compose(closed, Transposed(open));
+        // The knuckles' way and their line, index finger to little finger, as the hand is now.
+        const auto knuckled = [&]() {
+            const Vec3 forward = Unit(At(tree, arm.fingers[2][0]) - wrist);
+            const Vec3 knuckles = At(tree, arm.fingers[4][0]) - At(tree, arm.fingers[1][0]);
+            return std::pair{forward, Unit(knuckles - forward * Dot(knuckles, forward))};
+        };
+        Basis closing;
+        if (aimed(side)) {
+            // The hand turns so the gun in it (as every pistol clip holds it, RideGunRules.h kGunInHand) points its barrel
+            // at the aim, upright in the rider's frame.
+            const Vec3 barrel = Unit(origin + *pose.aim - wrist), level = up - barrel * Dot(up, barrel);
+            const Vec3 gunUp = Unit(level.Length() > 0.1F ? level : Cross(pose.right, barrel));
+            const Basis gun{Cross(barrel, gunUp), barrel, gunUp};
+            closing = Compose(Compose(gun, Transposed(ridegun::kGunInHand)), Transposed(FromNi(tree.bone[arm.hand].world.rotate)));
+        } else {
+            // The hand turns until its knuckles lie across the tube with the palm on it, the fingers close round the
+            // tube from the far side and the thumb from the near one.
+            const auto [forward, across] = knuckled();
+            const Basis open{forward, across, Cross(forward, across)}, closed{grasp.forward, grasp.across, Cross(grasp.forward, grasp.across)};
+            closing = Compose(closed, Transposed(open));
+        }
         Turn(tree, r, closing, wrist, Out(Hand(side), side));
         // The hand's roll about the forearm goes a third onto each twist bone and what hangs from it (ForeArm3 carries
         // the Pip-Boy's bone), as the animation spreads it: all of it at the wrist wrung the skin there.
@@ -341,15 +377,33 @@ inline void Apply(RE::BSFlattenedBoneTree& tree, const Rig& r, const Pose& pose)
             }
         }
         const float toPalm = side == 0 ? 1.0F : -1.0F;
+        Vec3 tube = pose.grips[side], grip = origin + pose.hands[side];
+        float radius = pose.gripRadius;
+        if (aimed(side)) {
+            // The sit animation holds the WEAPON bone wherever it likes; the gun goes where the pistol clips put it.
+            if (r.weapon >= 0) {
+                auto& weapon = tree.bone[r.weapon];
+                const auto& hand = tree.bone[arm.hand].world;
+                const Basis held = FromNi(hand.rotate);
+                weapon.world.rotate = ToNi(Compose(held, ridegun::kGunInHand));
+                weapon.world.translate = ToNi(ToVec(hand.translate) + held.Apply(pose.firstPerson ? ridegun::kGunInHandFirst : ridegun::kGunInHandThird) * hand.scale);
+            }
+            if (!arm.closes) continue;
+            // The fingers close round the pistol's grip, which runs down the knuckles' line through the palm.
+            const auto [forward, across] = knuckled();
+            grasp = {forward, across, Cross(across, forward) * toPalm};
+            radius = ridegun::kGunGripRadius;
+            tube = across;
+            grip = wrist + forward * palmOf(arm) + grasp.palm * (radius + kPalmFlesh);
+        }
         // Each finger is laid round the tube where it crosses the finger's own plane (square to the knuckles), whatever
         // curl the animation's hand had (FingerRound); the last bone runs on along its joint's +X, as FO4's bones do.
-        const Vec3 tube = pose.grips[side], grip = origin + pose.hands[side];
         for (std::size_t finger = 1; finger < 5; ++finger) {
             const auto& f = arm.fingers[finger];
             const Vec3 knuckle = At(tree, f[0]);
             const float middle = (At(tree, f[2]) - At(tree, f[1])).Length();
             // shortcut: the fingertip past the last joint is taken as 0.85 of the bone before it; measure a hand's tips if they show through.
-            auto way = FingerRound(grasp, tube, pose.gripRadius, knuckle - grip, {(At(tree, f[1]) - knuckle).Length(), middle, middle * 0.85F});
+            auto way = FingerRound(grasp, tube, radius, knuckle - grip, {(At(tree, f[1]) - knuckle).Length(), middle, middle * 0.85F});
             if (finger == 1) for (auto& w : way) w *= kIndexClose;
             for (std::size_t joint = 0; joint < 3; ++joint) {
                 const Vec3 at = At(tree, f[joint]);
@@ -359,7 +413,7 @@ inline void Apply(RE::BSFlattenedBoneTree& tree, const Rig& r, const Pose& pose)
             }
         }
         const Vec3 base = At(tree, arm.fingers[0][0]);
-        const Vec3 under = grip + ThumbAt(grasp, tube, pose.gripRadius);
+        const Vec3 under = grip + ThumbAt(grasp, tube, radius);
         Turn(tree, r, ArcRotation(Unit(At(tree, arm.fingers[0][2]) - base), Unit(under - base)), base, Run(Finger(side, 0, 0), Finger(side, 0, 2)));
         Turn(tree, r, AxisRotation(grasp.across, -toPalm * kThumbTip), At(tree, arm.fingers[0][2]), Bit(Finger(side, 0, 2)));
     }

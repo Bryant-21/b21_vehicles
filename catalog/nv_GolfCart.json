@@ -11,14 +11,14 @@
       "wreck": "B21_VehiclesNV.esp|000A04", "repair": { "steel": 8, "rubber": 4, "oil": 1, "gears": 2, "screws": 4, "circuitry": 2 },
       "chase_distance": 450.0,
       "first_person_eye": [0.0, -15.0, -3.0], "first_person_pitch": 3,
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.269, -0.786, 0.34] }, { "marker": "PassengerSeat", "offset": [0.269, -0.786, 0.34] } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.269, -0.786, 0.34] }, { "marker": "PassengerSeat", "offset": [0.269, -0.786, 0.34], "gun": [-20, 100] } ],
       "wheels": [
         { "node": "WheelF", "axle": 0, "steers": true, "torque_ratio": 0.0, "track_offset": -0.25 },
         { "node": "WheelF", "axle": 0, "steers": true, "torque_ratio": 0.0, "track_offset": 0.25 },
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.5 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5 }
       ],
-      "rider": { "roof": 149.0,
+      "rider": { "roof": 149.0, "gun": true,
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.82, -0.573], "turn_deg": 80.0,
                       "left_hand": [-8.84, 2.91, 4.18], "right_hand": [8.83, 2.93, 4.18], "grip_radius": 1.02 },
         "lean_deg_per_g": 10.0

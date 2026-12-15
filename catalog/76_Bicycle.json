@@ -18,7 +18,7 @@
         { "node": "WheelR", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "track_offset": -0.25 },
         { "node": "WheelR", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "track_offset": 0.25 }
       ],
-      "rider": { "arm_reach": 0.98,
+      "rider": { "arm_reach": 0.98, "gun": true,
         "steering": { "node": "Steering", "axis": [0.0, 0.3569, -0.9341], "turn_deg": 35.0,
                       "left_hand": [-17.96, -5.65, -2.38], "right_hand": [17.96, -5.65, -2.38],
                       "left_grip": [-0.32, -0.822, -0.471], "right_grip": [0.32, -0.822, -0.471], "grip_radius": 0.9 },

@@ -8,17 +8,30 @@ sLogLevel = "info"
 [Vehicles]
 # Your companions ride along in a vehicle's seats, or in its back.
 bPassengers = true
+# A dog companion rides in a cart behind your motorcycle or moped. Off: no cart, and the dog runs along. A cart already
+# standing goes away. Changes at once from the settings page, or the next time you get on if you are riding.
+bDogCart = true
+# You get on and off motorcycles and bicycles with the sit-down and stand-up animations. Off: at once, as with every
+# other vehicle.
+bBikeAnimations = true
+# A workshop garage's big door opens by itself when someone comes near, on foot or at the wheel, and shuts behind them.
+# Off: you open and shut it yourself, on foot, as any other door. Either way it never shuts on a vehicle. Changes at once
+# from the settings page.
+bAutoGarageDoors = true
 # Vehicles have health: gunfire, explosions and hard crashes wear it down, and at 0 they blow up.
 bHealth = true
 # How much damage every vehicle stands, 0.25 to 10: at 2 hits and crashes hurt it half as much, at 0.5 twice as much.
 # A vehicle on fire burns as fast either way.
 fDurability = 1.0
+# How many centimeters higher cars, trucks and buses ride on their wheels while driven, 0 to 30: they clear more and roll
+# over more easily. Not motorcycles, bicycles, tracked vehicles or trucks with a trailer. Needs bRayCastWheels.
+fRideHeight = 0.0
 # With bHealth on, a vehicle takes the damage meant for you and your passenger: all of it in a closed cab, part of it
 # on an open seat (a motorcycle, a jet ski; the catalog's `armor`). Crash and fall damage only spares you: the vehicle
 # already took its own crash damage.
 bAbsorbDamage = true
 # Vehicles run on fuel from your inventory: most fill a tank of 10 Coolant (collected from coolant pumps, once a game
-# day each), the motorcycles, tractors and forklift 10 Oil, and the tank, APC, vertibirds and jets take a fusion core
+# day each), the motorcycles, tractors, forklift and street cleaner 10 Oil, and the tank, APC, vertibirds and jets take a fusion core
 # (your most charged; one that runs dry is swapped for your next). Without fuel the engine is dead.
 bFuel = true
 # How fast every vehicle burns its fuel, 0.1 to 5: 0.5 makes it last twice as long, 2 half as long.
@@ -35,8 +48,8 @@ bRollAssist = true
 # its suspension instead, which rides up a kerb with its front. A vehicle's catalog "wheel_collide" overrides it.
 # Takes effect the next time you get in.
 bRayCastWheels = true
-# Skidding wheels leave tyre marks: dark on roads and concrete, ruts on dirt and grass, none in water. They stay for
-# about a minute and a half, then fade.
+# Wheels leave tyre marks as wide as the tyre: tracks on dirt and grass, dark skids on roads, none in water. Tanks leave
+# track prints. They stay for about a minute and a half, then fade.
 bTyreMarks = true
 # How loud a honk is to enemies, as a gunshot or an explosion is: off|quiet|normal|loud|very_loud. Hostiles near
 # enough hear it and come looking: loud is most guns' level, very_loud is heard from further off (the game's own
@@ -66,11 +79,14 @@ bHeadSway = true
 sCamera = "free_look"
 # First person: the camera follows hills and leans but not every small bump. Off: it moves exactly with the vehicle.
 bSmoothCamera = true
+# A reticle marks where a vehicle's guns, or your raised pistol (bRideGun), will hit. Off: it never shows; the guns still
+# aim where you look. Changes at once from the settings page.
+bShowReticle = true
 # With bHealth on, a vehicle below this share of its health catches fire (vanilla's fire and its crackle, sized to the
 # vehicle), parked or driven, until it is repaired above it. Under 0.2 it also burns down to a wreck. 0: no fires.
 fCriticalFire = 0.25
 # Burned-out wrecks in the world (a coupe, sedan, pickup, sports car, truck, Vault-Tec van, Mini or Fusion Flea hulk, a
-# crashed vertibird, a tank or an APC) show Salvage, then Restore: it turns the wreck into that working vehicle for two and a half
+# crashed vertibird, a tank or an APC) show Salvage, then Restore: it turns the wreck into that working vehicle for two
 # full repairs' scrap, times this (0.1 to 10), plus Fusion Cores for the tank, the APC, the vertibird and the Flea.
 # A wreck built into the game's precombined meshes cannot be hidden: it stays, and the vehicle is set down beside it.
 fRestoreCost = 1.0
@@ -82,6 +98,29 @@ sRestoreWrecks = "all"
 # Wrecks in the world can be searched for loot (Salvage, then Loot). Off: no Loot, and a wreck that cannot be restored
 # shows no prompt. What a wreck you already searched holds stays in it.
 bLootWrecks = true
-# Changing a vehicle's paint (Customize) takes 2 adhesive and 2 oil, junk counting for what it scraps into: once a
-# visit to the menu, on the first step away from the paint it had. God mode repaints free. Off: repainting is free.
+# Changing a vehicle's paint (a garage's Modify tab) takes 2 adhesive and 2 oil, junk counting for what it scraps into.
+# God mode repaints free. Off: repainting is free.
 bPaintCost = true
+# Early and unfinished, off unless you turn it on: shoot the pistol you carry from a motorcycle, bicycle or another open
+# seat. Aim or fire raises it in your right hand while the left steers. Pistols only. Off: nothing changes. Changes at
+# once from the settings page.
+bRideGun = false
+# Early and unfinished, off unless you turn it on: in a fight, companions riding on open seats (motorcycles, sidecars,
+# golf carts) shoot the pistol they have equipped at your enemies, with their own ammo. Pistols only. Off, they only
+# ride. Changes at once from the settings page.
+bPassengerGuns = false
+# Early and unfinished, off unless you turn it on: now and then, outdoors in the Commonwealth and away from settlements,
+# two to four raiders ride in on motorcycles and shoot at you, the last of three or more in an armed Raider Monowheel.
+# Turned off while they ride, they get off and fight on foot. Changes at once from the settings page.
+bRaiderBikers = false
+# Early and unfinished, off unless you turn it on: shots can take wheels, wings and rotors off a vehicle, yours too, and
+# VATS can target a vehicle someone else drives and its parts. A part that comes off costs the vehicle health; any repair
+# puts it back, and so does turning this off. Needs bHealth. Changes at once from the settings page.
+bVehicleParts = false
+# Early and unfinished, off unless you turn it on: while an enemy's health bar shows and they are on a vehicle, the
+# vehicle's health shows under theirs. Fusion HUD draws it, or this mod does when Fusion HUD is not installed; with a
+# Fusion HUD too old for it there is no bar. Needs bHealth. Changes at once from the settings page.
+bVehicleHealthBar = false
+# The health of the vehicle you drive or ride shows under your own health bar too, as well as on its dial. Needs Fusion HUD
+# and bHealth. Changes at once from the settings page.
+bOwnVehicleHealthBar = false

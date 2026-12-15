@@ -25,6 +25,8 @@ void Prune();
 int Reserve(const RE::TESObjectREFR& vehicle, const RE::TESAmmo& ammo);
 // Getting in: `meter` holds what `weapon`'s magazine (its `slot`: AmmoRules.h) in `vehicle` was left with (none kept: empty, so it loads).
 void Restore(const RE::TESObjectREFR& vehicle, const RE::TESObjectWEAP& weapon, std::uint32_t slot, const Weapon& config, PowerMeter& meter);
+// The rounds in that magazine, which is forgotten.
+int TakeOut(const RE::TESObjectREFR& vehicle, const RE::TESObjectWEAP& weapon, std::uint32_t slot);
 // One frame of the reload: the meter loads from the player's rounds, then the trunk's, which are used up, and the magazine
 // is kept for the vehicle.
 void Reload(RE::TESObjectREFR& vehicle, const RE::TESObjectWEAP& weapon, std::uint32_t slot, RE::TESAmmo& type,

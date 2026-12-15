@@ -41,7 +41,7 @@
                           { "nodes": ["NacelleL"], "pivot": [-140.0, 144.0, 258.0], "axis": [0.0, 0.0, 1.0], "deg": 75.0 } ] },
       "weapons": [
         { "weapon": "Fallout4.esm|064B87", "name": "Minigun", "muzzles": ["Gun"], "fire_sndr": "Fallout4.esm|0B21DA",
-          "aim": { "yaw_deg": 45.0, "pitch_deg": [-60.0, 15.0] }, "shots_per_charge": 120, "recharge_seconds": 8.0 }
+          "aim": { "yaw_deg": 45.0, "pitch_deg": [-60.0, 15.0] }, "shots_per_charge": 120, "recharge_seconds": 8.0, "ammo": "Fallout4.esm|01F66C" }
       ],
       "sounds": {
         "engine_start": { "start_sndr": "Fallout4.esm|1886EF" },

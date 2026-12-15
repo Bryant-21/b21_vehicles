@@ -46,7 +46,7 @@
         "steering": { "max_steering_angle_deg": 35.0, "max_speed_full_steering_angle_kmh": 20.0 },
         "engine": { "max_torque": 650.0 },
         "transmission": { "top_speed_kmh": 75.0 },
-        "wheel": { "radius": 0.641, "width": 0.753, "mass": 60.0, "friction": 1.2 },
+        "wheel": { "radius": 0.641, "width": 0.411, "mass": 60.0, "friction": 1.2 },
         "suspension": { "suspension_length": 0.3, "suspension_sag": 0.12, "suspension_strength": 25.84,
                         "damping_compression": 5.17, "damping_relaxation": 5.17 },
         "brake": { "max_braking_torque": 7000.0 }

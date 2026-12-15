@@ -5,6 +5,7 @@
       "editor_id": "B21_VehLon_Bomber",
       "build_class": "advanced_aircraft",
       "trunk": 200,
+      "dock": { "mark": [0.0, -505.0, 0.0], "roof": true },
       "health": 4000, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 3.0,
       "wreck": "B21_VehiclesLondon.esp|000C9F", "repair": { "steel": 60, "rubber": 10, "oil": 12, "gears": 12, "screws": 24, "circuitry": 12 },
       "hulks": ["LondonWorldSpace.esm|06D084"],
@@ -50,7 +51,7 @@
       },
       "weapons": [
         { "weapon": "Fallout4.esm|17D52A", "name": "Bombs", "muzzles": ["BombBayF", "BombBayR"], "drop": true,
-          "shots_per_charge": 12, "recharge_seconds": 30.0 }
+          "shots_per_charge": 12, "recharge_seconds": 30.0, "ammo": "Fallout4.esm|0E6B2E" }
       ],
       "sounds": {
         "engine_start": { "start_sndr": "B21_Vehicles.esp|0008C9", "loops_after": 6.5 },

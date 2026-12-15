@@ -1,10 +1,17 @@
 #pragma once
 
 #include "UiLook.h"
+#include "Vehicles.h"
+
+#include "fusionframework/Config.h"
 
 #include <string_view>
 
 namespace vehicles::settings {
+// Every [Vehicles] setting, read the same at the start of the game and on a change in the page.
+Settings Read(const fusionframework::config::Document& document);
+// [General] sLogLevel.
+void SetLogLevel(const fusionframework::config::Document& document);
 // The Fusion settings page (MOD SETTINGS > Fusion > Vehicles) over B21_Vehicles.toml; call at data ready.
 void RegisterPage();
 // [Vehicles] bRayCastWheels as the file has it now: a vehicle reads it each time it is built.

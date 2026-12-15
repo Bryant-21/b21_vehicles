@@ -462,23 +462,40 @@ inline Spring BounceSpring(float looseness)
     return {std::lerp(14.0F, 8.0F, l), std::lerp(1.0F, 0.3F, l)};
 }
 
-inline void SpringStep(float& x, float& rate, float target, Spring s, float dt)
+inline constexpr float kAnyRate = std::numeric_limits<float>::infinity();
+
+inline void SpringStep(float& x, float& rate, float target, Spring s, float dt, float maxRate = kAnyRate)
 {
-    rate += (s.omega * s.omega * (target - x) - 2.0F * s.zeta * s.omega * rate) * dt;
+    rate = std::clamp(rate + (s.omega * s.omega * (target - x) - 2.0F * s.zeta * s.omega * rate) * dt, -maxRate, maxRate);
     x += rate * dt;
 }
 
 // A spring over a frame of `dt` seconds, in kSwayStep pieces.
-inline void SpringOver(float& x, float& rate, float target, Spring s, float dt)
+inline void SpringOver(float& x, float& rate, float target, Spring s, float dt, float maxRate = kAnyRate)
 {
     const float total = std::clamp(dt, 0.0F, kSwayLongest);
     const int steps = std::max(1, static_cast<int>(std::ceil(total / kSwayStep)));
-    for (int i = 0; i < steps; ++i) SpringStep(x, rate, target, s, total / static_cast<float>(steps));
+    for (int i = 0; i < steps; ++i) SpringStep(x, rate, target, s, total / static_cast<float>(steps), maxRate);
 }
 
 // A two-wheeler's lean follows BodyLean on a critically damped spring as quick as a 0.3 s lag (62 % of the way in
 // 0.3 s). Through a plain lag the per-frame contact kicks roll the bike 1.9 degrees a frame; the spring, 0.07.
 inline constexpr Spring kBodyLeanSpring{7.0F, 1.0F};
+
+// A monowheel's frame hangs at the hub like a pendulum, in the wheel that rolls round it: it stays level on a slope
+// (`noseUp`: the z of the chassis' forward), climbs the wheel nose up under power and nose down under braking (`ahead`:
+// the acceleration felt, m/s^2). The target is its turn about the chassis' right axis; the spring swings past it.
+inline constexpr float kSwingMax = 20.0F * kDegToRad, kSwingSlopeMax = 45.0F * kDegToRad;
+inline constexpr Spring kSwingSpring{4.5F, 0.5F};
+inline float SwingTarget(float ahead, float noseUp, float degPerG)
+{
+    return std::clamp(ahead * degPerG * kDegToRad / 9.81F, -kSwingMax, kSwingMax) -
+        std::clamp(std::asin(std::clamp(noseUp, -1.0F, 1.0F)), -kSwingSlopeMax, kSwingSlopeMax);
+}
+inline Vec3 Swung(Vec3 at, Vec3 hub, float swing) { return hub + RotateX(swing).Apply(at - hub); }
+// The drive gear in the frame's axes: the wheel's inner teeth go past the frame by the wheel's spin (Havok's, rising
+// forward) and the frame's own swing back, and an internal gear turns the same way as its ring.
+inline float SwingGear(float wheelSpin, float swing, float ratio) { return -(wheelSpin + swing) * ratio; }
 
 // `felt`: the acceleration felt in the seat (m/s^2, chassis axes), as LeanFor's; `dt` the frame's seconds.
 inline Sway StepSway(Sway s, Vec3 felt, float degPerG, float looseness, float dt)
@@ -574,7 +591,7 @@ inline Duck DuckUnder(float over, float waistAlong, float waistAbove, float neck
 
 inline float Approach(float current, float target, float step) { return current + std::clamp(target - current, -step, step); }
 
-// A key's steering eased toward its target: `seconds` from centre to full lock, 0 = at once.
+// Eased toward its target at an even rate: `seconds` from centre to full, 0 = at once.
 inline float EasedSteer(float current, float target, float dt, float seconds) { return seconds > 0 ? Approach(current, target, dt / seconds) : target; }
 
 // A stick's turn (`steeringPitchDeg` above zero) for the keys eased over kStickSeconds: `right` (-1..1) tilts its top
@@ -598,7 +615,21 @@ inline float SteeringCurve(float input, const Physics& p)
     return std::copysign(lock, input);
 }
 
-// The positionX SteeringCurve turns into `lock`. A key's steering is eased as the lock so the wheels turn evenly;
+// steer_seconds for the stick, and the least a key takes.
+inline constexpr float kStickSteerSeconds = 0.15F;
+
+// The share of full lock steered for, eased toward the keys' or the stick's `target`: never faster than centre to full
+// lock in `seconds`, starting and stopping gently (a critically damped spring, which at 3 / seconds peaks near that
+// rate from centre to lock by itself). Near enough it lands on the target, as Pivoting needs an exact 0.
+inline void StepSteer(float& lock, float& rate, float target, float seconds, float dt)
+{
+    const float turn = std::max(seconds, kStickSteerSeconds);
+    SpringOver(lock, rate, target, {3.0F / turn, 1.0F}, dt, 1.0F / turn);
+    // Negated so a NaN lands on the target too instead of staying.
+    if (!(std::abs(target - lock) >= 0.005F || std::abs(rate) * turn >= 0.05F)) lock = target, rate = 0;
+}
+
+// The positionX SteeringCurve turns into `lock`. The steering is eased as the lock so the wheels turn evenly;
 // eased as positionX, the curve's steep end would turn the last 44% of the lock in the last fifth of steer_seconds.
 inline float SteeringInputFor(float lock, const Physics& p)
 {

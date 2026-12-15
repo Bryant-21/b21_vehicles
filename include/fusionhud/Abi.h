@@ -26,13 +26,15 @@ extern "C" {
 
 /* ---- Sample thread (F4SE task, about every 100 ms) ---- */
 
-/* An actor the HUD shows (enemy meter, nameplates). `actor` is RE::Actor*. */
-enum { FUSIONHUD_ACTOR_STARS = 1u, FUSIONHUD_ACTOR_BOSS = 2u, FUSIONHUD_ACTOR_TEAMMATE = 4u };
+/* An actor the HUD shows (enemy meter, nameplates), and the player. `actor` is RE::Actor*. */
+enum { FUSIONHUD_ACTOR_STARS = 1u, FUSIONHUD_ACTOR_BOSS = 2u, FUSIONHUD_ACTOR_TEAMMATE = 4u, FUSIONHUD_ACTOR_VEHICLE = 8u };
 typedef struct FUSIONHUD_Actor {
     uint32_t size, set;
     int32_t stars;     /* legendary rank 0..5 */
     int32_t boss;      /* a boss: the hardest encounter icon */
     int32_t teammate;  /* counts as the player's team (ally standing, team colour) */
+    float vehicleHealth;  /* the vehicle the actor drives or rides: its health over its maximum, 0..1; a bar under the
+                             actor's own (the target's or the player's). Written only when `size` covers it. */
 } FUSIONHUD_Actor;
 
 /* Player status the stock HUD has no meter for. Fills are 0..1; < 0 hides that meter. */
@@ -114,6 +116,8 @@ typedef struct FUSIONHUD_Weapon {
     float condition;
     const char* iconKey;
     float leftCondition;
+    uint32_t reservedV1; /* tail padding of the original 32-byte record */
+    float conditionThreshold, leftConditionThreshold; /* optional fractions, same claim as each hand */
 } FUSIONHUD_Weapon;
 
 /* The magicka bar, for mods with a magic system (fields merge like the rest: the first claim wins).
@@ -453,13 +457,25 @@ typedef struct FUSIONHUD_EffectTimerSink {
    nothing blocks gameplay. On the Pip-Boy a pad hint takes `gamepad` when the page leaves it free, else a View chord
    (View + A, LB, RB, D-pad Left / Right), and presses on the press: `gamepadHold` counts only on the perk chart. */
 /* FUSIONHUD_HOTKEY_PAD: a hint of any page that also takes a pad button (`gamepad` asks for one; the bar assigns a free one
-   and calls pipboyHotkey on it). Its keyboard key stays the provider's to read. */
+   and calls pipboyHotkey on it). Its keyboard key stays the provider's to read, unless KEYBOARD is set too. */
+/* FUSIONHUD_HOTKEY_CHORD: with PAD, `gamepad` is asked for with View held. A host without this flag assigns a free one. */
 /* FUSIONHUD_HOTKEY_PERKCHART: a hint on Fusion HUD's level-up perk chart instead of the Pip-Boy. The chart listens for
    its key (`key`, a letter keycap) and for `gamepad` (with `gamepadHold`) when that is X, Y, L3, R3 or Select and no earlier
    chart hint has it (else the next free of those, without the hold), and calls
    pipboyHotkey(id) on a press or a click, with the chart still open. The chart's modal window keeps those keys from the
    game's own input handlers. */
-enum { FUSIONHUD_HOTKEY_STAT = 1u, FUSIONHUD_HOTKEY_AFTER_CLOSE = 2u, FUSIONHUD_HOTKEY_PAD = 4u, FUSIONHUD_HOTKEY_PERKCHART = 8u };
+/* FUSIONHUD_HOTKEY_KEYBOARD: a hint of any page whose `keyboard` key the host reads. Not while the player types or a menu
+   is over the Pip-Boy. The page's own keys win, then a hint whose provider reads its key itself, then the first hint in
+   provider order; one that loses answers the mouse only, and the log names both mods. A host without this flag draws the
+   hint and takes its clicks. */
+enum {
+    FUSIONHUD_HOTKEY_STAT = 1u,
+    FUSIONHUD_HOTKEY_AFTER_CLOSE = 2u,
+    FUSIONHUD_HOTKEY_PAD = 4u,
+    FUSIONHUD_HOTKEY_PERKCHART = 8u,
+    FUSIONHUD_HOTKEY_KEYBOARD = 16u,
+    FUSIONHUD_HOTKEY_CHORD = 32u
+};
 typedef struct FUSIONHUD_PipboyHotkey {
     uint32_t size;
     const char* id;
@@ -658,6 +674,27 @@ typedef struct FUSIONHUD_RepairRow {
     int32_t repairable;  /* 0: drawn dimmed, and accepting it does nothing */
     const char* value;   /* text for the right-hand column instead of the percentage; NULL or empty: the percentage */
 } FUSIONHUD_RepairRow;
+typedef struct FUSIONHUD_RepairStat {
+    uint32_t size;
+    const char *label, *before, *after;
+    uint32_t resistanceType; /* 1..6 resistance, 101..106 damage of the same type, 0 for text */
+    int32_t isValue;
+} FUSIONHUD_RepairStat;
+typedef struct FUSIONHUD_RepairOffer {
+    uint32_t size;
+    float after, threshold;
+    const char* balance; /* localized balance or shortage after paying rows[i].value */
+    const void* object; /* optional TESBoundObject and ExtraDataList for the 3D preview */
+    const void* extra;
+    const char* effect;
+    int32_t insufficient;
+    uint32_t statCount;
+    const FUSIONHUD_RepairStat* stats;
+    const char* price;
+    uint32_t count;
+    int32_t equipped;
+    uint32_t stackIndex;
+} FUSIONHUD_RepairOffer;
 typedef struct FUSIONHUD_RepairFrame {
     uint32_t size;
     uint64_t revision;    /* echoed with every action, so the provider can refuse one against an older frame */
@@ -671,6 +708,24 @@ typedef struct FUSIONHUD_RepairFrame {
     int32_t kitCount;     /* confirm: the player's repair kits, shown as the "REPAIR KIT (n)" hint, which sends "kit";
                              < 0 hides the hint */
     const FUSIONHUD_RepairWay* ways;  /* confirm: `rowCount` entries, one per row; NULL: no costs, after = 100 % */
+    float conditionThreshold; /* optional fraction in (0,1), shared by before and after */
+    const FUSIONHUD_RepairOffer* offers; /* optional rowCount entries for service lists, ignored for confirm */
+    const char* beforeLabel;
+    const char* afterLabel;
+    const char* currencyIcon;
+    const char* costLabel;
+    const char *serviceLabel, *vendorName, *capsAmount;
+    const char *serviceSkill, *repairAllLabel;
+    /* Non-null allPattern enables checkout. Supply offers for each row with object,
+       extra, stackIndex and decimal price. Handle "refresh" by publishing a new frame. */
+    const char *onlyDamaged, *showFull, *allPattern;
+    /* Optional localized text next to the vendor name. Percent sign follows the
+       price: negative is a discount, positive a surcharge, zero neutral. */
+    const char* adjustmentLabel;
+    int32_t adjustmentPercent;
+    /* Nonempty localized hint opts into repairAction("barter") after discard confirmation.
+       The provider closes its window and opens barter for its own vendor. */
+    const char* barterLabel;
 } FUSIONHUD_RepairFrame;
 
 /* ---- Inspect card (UI thread: ExamineMenu's frame) ---- */
@@ -688,6 +743,7 @@ typedef struct FUSIONHUD_InspectSubject {
     const void* owner;
     uint32_t stackIndex;
     int32_t transfer;
+    int32_t workbenchHints; /* != 0: this host draws hints with FUSIONHUD_InspectHint::workbench set; an older one has no field */
 } FUSIONHUD_InspectSubject;
 
 /* An effect line over the card (legendary effects). Lines sort by stars, keeping provider order within a tier. A
@@ -717,11 +773,16 @@ typedef struct FUSIONHUD_InspectItem {
     int32_t setItem, setActive;
     float chargeScale;
     int32_t unique; /* != 0 shows the unique gem after the name and stars */
+    float conditionThreshold; /* part of INSPECT_CONDITION, zero disables the marker */
 } FUSIONHUD_InspectItem;
 
 /* A hint on the Inspect card, drawn before the stock Exit hint. `key` is the keycap text, `gamepad` a BSButtonHintData
-   name ("Xenon_Y", "Xenon_L3"), `label` text or a $ translation key. The provider reads its own key; the host calls
-   inspectHint(id) on a click. */
+   name ("Xenon_Y", "Xenon_L3"), `label` text or a $ translation key. The host calls inspectHint(id) on a click.
+   At a workbench (the subject's `workbench`) only hints with `workbench` != 0 are drawn, after the game's own in the hint
+   bar. Keys the benches leave free: K, and RB ("Xenon_R1") on a pad.
+   `keyboard` is a Windows virtual key code: the host then reads that key and the `gamepad` button itself and calls
+   inspectHint(id), but not while the player types or under another window. 0, as in a shorter struct: the provider reads its
+   own. Who gets a key or button that several want: as for FUSIONHUD_HOTKEY_KEYBOARD. */
 typedef struct FUSIONHUD_InspectHint {
     uint32_t size;
     const char* id;
@@ -729,6 +790,8 @@ typedef struct FUSIONHUD_InspectHint {
     const char* gamepad;
     const char* label;
     int32_t enabled;
+    int32_t workbench;
+    uint32_t keyboard;
 } FUSIONHUD_InspectHint;
 typedef struct FUSIONHUD_InspectHintSink {
     void* host;
@@ -788,6 +851,8 @@ typedef struct FUSIONHUD_ItemRow {
     float condition;
     int32_t stars;
     int32_t unique;
+    uint32_t reservedV1; /* original tail padding */
+    float conditionThreshold; /* optional, claimed with condition */
 } FUSIONHUD_ItemRow;
 
 /* [ItemLists] in FusionHUD.toml (and each list's own switch): the list tools' switches (host API listOptions). `sort` 0 game, 1 name, 2 unit
@@ -1074,6 +1139,8 @@ typedef struct FUSIONHUD_FavoritesSlot {
     float condition;
     const char* art;
     int32_t leftHand;
+    uint32_t reservedV1;
+    float conditionThreshold;
 } FUSIONHUD_FavoritesSlot;
 
 /* ---- The provider ---- */
@@ -1124,7 +1191,7 @@ typedef struct FUSIONHUD_Provider {
     const char* (*quickBoyScreen)(void* user);
 
     /* Inspect card, UI thread. inspectItem runs while the card settles after the item, its mods or the frame's hide
-       change; inspectFrame runs every ExamineMenu frame (hints only in Inspect, not at a workbench). */
+       change; inspectFrame runs every ExamineMenu frame, in Inspect and at a workbench (FUSIONHUD_InspectHint::workbench). */
     void (*inspectItem)(void* user, const FUSIONHUD_InspectSubject* subject, FUSIONHUD_InspectItem* out,
                         FUSIONHUD_InspectEffectSink* effects);
     void (*inspectFrame)(void* user, const FUSIONHUD_InspectSubject* subject, FUSIONHUD_InspectFrame* out,
@@ -1238,6 +1305,16 @@ typedef struct FUSIONHUD_Provider {
        crosshair; NULL for none, such as water). Being asked means the HUD shows them: a provider with its own prompt for
        the same action can hide it. Keep it cheap. */
     void (*rolloverHints)(void* user, const void* reference, FUSIONHUD_RolloverHintSink* sink);
+    /* Game thread. The first provider in priority order returning a nonempty localized
+       label owns the barter shortcut for this session. The host copies the string immediately.
+       vendor is a borrowed TESObjectREFR*. Recheck eligibility before opening after barter
+       closes. Retain a handle, never the borrowed pointer, if opening asynchronously. */
+    const char* (*vendorServiceLabel)(void* user, const void* vendor);
+    void (*openVendorService)(void* user, const void* vendor);
+    /* Game thread. Sorted, unique zero-based row indices borrowed for this call.
+       Validate revision, inventory and price before charging. Publish a fresh frame or hide.
+       Without this callback the legacy repairAction receives "pay,0,2,..." instead. */
+    void (*repairCheckout)(void* user, uint64_t revision, const uint32_t* rows, uint32_t count);
 } FUSIONHUD_Provider;
 
 /* ---- The host ---- */

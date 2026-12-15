@@ -5,7 +5,7 @@
       "editor_id": "B21_Veh_TruckWithTrailer",
       "build_class": "big_road",
       "reorient": { "strength": 10.0, "damping": 4.0 },
-      "trunk": 800, "paints": [{ "name": "Blue", "swap": "Fallout4.esm|0A8488" }, { "name": "Red", "swap": "Fallout4.esm|0A8489" }, { "name": "Green", "swap": "Fallout4.esm|0A848A" }],
+      "trunk": 800, "paints": [{ "name": "Blue", "swap": "B21_Vehicles.esp|000EA0" }, { "name": "Red", "swap": "B21_Vehicles.esp|000EA1" }, { "name": "Green", "swap": "B21_Vehicles.esp|000EA2" }],
       "health": 2000, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 2.0, "fuel_type": "coolant",
       "wreck": "B21_Vehicles.esp|000895", "repair": { "steel": 40, "rubber": 16, "oil": 8, "gears": 8, "screws": 16, "circuitry": 3 },
       "chase_distance": 1500.0,
@@ -53,7 +53,8 @@
       "trailer": {
         "form": "B21_Vehicles.esp|000852",
         "editor_id": "B21_Veh_Trailer",
-        "paints": [{ "name": "Blue", "swap": "Fallout4.esm|0A848B" }, { "name": "White", "swap": "Fallout4.esm|0A848C" }, { "name": "Red", "swap": "Fallout4.esm|0A848D" }, { "name": "Green", "swap": "Fallout4.esm|0A848E" }],
+        "own_wheels": true,
+        "paints": [{ "name": "Blue", "swap": "B21_Vehicles.esp|000EA3" }, { "name": "White", "swap": "B21_Vehicles.esp|000EA4" }, { "name": "Red", "swap": "B21_Vehicles.esp|000EA5" }, { "name": "Green", "swap": "B21_Vehicles.esp|000EA6" }],
         "hitch": [0.0, -233.25, 113.4],
         "kingpin": [-0.26, 16.75, 98.4],
         "axle": [0.0, -620.5, 43.36],

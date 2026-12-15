@@ -47,10 +47,11 @@ inline constexpr REL::VariantID CellAddReference{ 128520, 2200618 };
 // AimModel::CalculateFireVecs). Same body: projectile-type switch on flags & 0x7F0000, ProjectileLaunchData offsets
 // 24..158.
 inline constexpr REL::VariantID ProjectileLaunch{ 1452334, 2236958 };
-// Projectile::SpawnMuzzleFlash(this), from Projectile::Do3DLoaded: with the PROJ's flash art loaded, the flash goes on
-// the shooter (Projectile::shooter, +0x1A8), an actor's on its own weapon (AIProcess::CreateMuzzleFlash), any other
-// reference's at it (ProcessLists::SpawnReferenceMuzzleFlash). OG 0xFD60B0, AE 0xE50670; same body.
-inline constexpr REL::VariantID ProjectileSpawnMuzzleFlash{ 443664, 2237073 };
+// MuzzleFlash::SpawnMuzzleFlash(TESObjectREFR* shooter, Projectile*): a projectile's flash goes on its shooter, an
+// actor's on its own weapon (AIProcess::CreateMuzzleFlash), any other reference's at it
+// (ProcessLists::SpawnReferenceMuzzleFlash). OG 0xFC7B50, AE 0xE3FE80; same body. Not Projectile::SpawnMuzzleFlash,
+// its caller: AE inlines that into Projectile::Do3DLoaded, so a hook there never runs.
+inline constexpr REL::VariantID SpawnMuzzleFlash{ 962811, 2236923 };
 // ShakeCamera(float strength, const NiPoint3& source, float duration, float radiusScale): Game.ShakeCamera's body.
 // OG 0x82DBE0, AE 0x827370. Same body: distance falloff from the camera, strength and duration written to the shake
 // globals.
@@ -68,6 +69,14 @@ inline constexpr REL::VariantID TESGetMaterialType{ 480596, 2192081 };
 // Actor::SetRestrained(bool): Actor.SetRestrained's body (sit state 6 + StopMoving / back to 0). OG 0xD8A0D0,
 // AE 0xC741C0.
 inline constexpr REL::VariantID ActorSetRestrained{ 316742, 2229910 };
+// Actor::EvaluatePackage(bool, bool resetAI): Actor.EvaluatePackage's body (mem_Actor_EvaluatePackage passes false,
+// resetAI). OG 0xD7F980, AE 0xC695D0; AE matched by its callers (BGSRefAlias::ApplyToRef / RemoveFromRef,
+// Actor::SetCurrentScene, Actor::SetUnconscious, ClearArrestState).
+inline constexpr REL::VariantID ActorEvaluatePackage{ 1395257, 2229805 };
+// Actor::StartCombat(Actor* target, 0) -> bool, as Actor::DoCommand starts a fight; a restrained actor (life state 6)
+// is refused. OG 0xDFED60, AE 0xCCFD30; AE matched by its callers (AIProcess::EnterCombat_Low / _MiddleHigh,
+// ProcessAmbushWait_High, ProcessTakeBackItem_High, Actor::DoCommand).
+inline constexpr REL::VariantID ActorStartCombat{ 765218, 2231078 };
 // GameScript::SayTopic(TESObjectREFR* speaker, TESTopic*, TESTopicInfo*, Actor* speakAs, TESObjectREFR* target,
 // bool inHead): ObjectReference.Say's body. OG 0x140DFB0, AE 0x1183550. Same body (SetDoingSayTo,
 // VoiceSoundFunctionEx for in-head, the dialogue item path).
@@ -85,6 +94,9 @@ inline constexpr REL::VariantID DestructibleDamageObject{ 210663, 2192675 };
 // reference gets full health (ExtraHealth removed), loses the destroyed flag, its replacement model (ExtraModelSwap,
 // the 3D reattached) and its place on the burning list. OG 0x13D230, AE 0x3014C0.
 inline constexpr REL::VariantID ClearDestruction{ 1163157, 2192700 };
+// Actor::ShouldUseAmmo(const BGSObjectInstanceT<TESObjectWEAP>&) -> bool: whether its shots take rounds from its inventory
+// (a teammate's do, unless KeywordTeammateDontUseAmmo_DO or the weapon says not). Read on OG and AE.
+inline constexpr REL::VariantID ActorShouldUseAmmo{ 771253, 2231062 };
 // Actor::DoDamage(float healthDamage, Actor* source) -> bool dead: every health damage an actor takes (DoHitMe's hits,
 // CombatHit's melee, ValueModifierEffect's effects and explosions, traps, TakeRagdollFallDamage, Actor::Update's
 // landing). Scales the player's by difficulty, then ModActorValue(kDamage, Health). OG 0xD79EB0 (AL 1539010, og space
@@ -170,6 +182,12 @@ inline constexpr REL::VariantID CellQueueGrassData{ 714474, 2200438 };
 // BSGraphics::Renderer::CreateIndexBuffer(uint count, const ushort*): the tyre marks' strips. OG 0x1D0D8C0,
 // AE 0x181A7C0.
 inline constexpr REL::VariantID CreateIndexBuffer{ 1071944, 2276871 };
+// BSPrecomputedVisibility::MultiCellVisibilityData::RegisterDynamicObject(NiAVObject*) / UnregisterDynamicObject: what the
+// renderer draws of what is under a cell's 3D and is no reference's (BSTempEffectParticle::Init calls it). It keeps the
+// bare pointer, so whatever is registered is unregistered before it is freed. OG 0x27AF460 / 0x27AF590, AE 0x21B2F80 /
+// 0x21B30B0.
+inline constexpr REL::VariantID RegisterDynamicObject{ 272586, 2317373 };
+inline constexpr REL::VariantID UnregisterDynamicObject{ 697930, 2317374 };
 // CombatUtilities::CalculateMeleeDistanceSquared(Actor* attacker, const NiPoint3& at, Actor* target, const NiPoint3&
 // targetAt) -> float: the horizontal distance squared plus the scaled height gap (each actor's height, float and
 // ceiling offsets). Every melee range test reads it: CombatBehaviorContextMelee::CheckAttack / CheckAttackRange,
@@ -243,6 +261,10 @@ inline constexpr REL::VariantID FurnitureGetOrAddContainer{ 42437, 2198064 };
 // body (its bhkNPCollisionObject's scene object through FindReferenceFor3D), what the crane's hook took. OG 0x63BAF0,
 // AE 0x6AD2F0; the same 42-byte body.
 inline constexpr REL::VariantID FindBodyIdRef{ 881781, 2208693 };
+// TESObjectREFR::AddReferenceItem(TESObjectREFR* item, int count): puts a world reference's item into this one's
+// inventory with its extra data (mods, name, condition) and the ammo loaded in it; the reference itself is the caller's to
+// delete. Actor::PickUpObject's own step. OG 0x3F9380, AE 0x500760.
+inline constexpr REL::VariantID AddReferenceItem{ 1264370, 2200917 };
 // GameScript::MoveObjectTo(TESObjectREFR&, const ObjectRefHandle& target, TESObjectCELL*, TESWorldSpace*, const NiPoint3&
 // position, const NiPoint3& angle), Papyrus MoveTo's body: the player goes through PlayerCharacter::RequestPositionPlayer
 // (a loading screen into another worldspace, teammates brought along after), any other reference into the cell or
@@ -266,4 +288,53 @@ inline constexpr REL::VariantID FindPerPixelLighting{ 1287682, 2316426 };
 // visible and unhidden (and a travel spot), its change flag set, then TravelMarkerStateChange::NotifyOfChange, which the
 // Pip-Boy map hears. The VM is only read to log "is not a map marker". OG 0x14031D0, AE 0x1153430; same body.
 inline constexpr REL::VariantID ObjectReferenceAddToMap{ 1395341, 2253378 };
+// PlayerCamera::IsInFurnitureMode() const. Besides the furniture camera's own start and stop, only Actor::Update asks: a
+// player in it is not swimming, so has no breath to lose and takes no radiation from the water. OG 0x124B0F0, AE 0x1027B70.
+inline constexpr REL::VariantID IsInFurnitureMode{ 808905, 2248372 };
+// bool TESWorldSpace::GetMaxHeightAtPoint(const NiPoint3&, float&) const: a loaded cell's land there, else the highest land of
+// that quarter cell from the WRLD's own MHDT. Outside both it leaves the height as it was. OG 0x497320, AE 0x578570.
+inline constexpr REL::VariantID WorldMaxHeightAt{ 247237, 2202932 };
+// Explosion* Explosion::SpawnExplosion(SpawnExplosionData&), as Projectile::CheckExplosion calls it. Its cell only lends its
+// 3D and physics world: the blast may be anywhere. OG 0xFAB970, AE 0xE25970; both read SpawnExplosionData at the same offsets
+// (Vehicles.cpp).
+inline constexpr REL::VariantID SpawnExplosion{ 1013178, 2236642 };
+// BSSoundHandle::SetSoundCategory(const BSISoundCategory*, std::uint16_t fadeMs): the volume slider a sound goes by.
+// OG 0x1AC8310, AE 0x162E020, where TESAudio::CategorizeVoice puts an actor's voice on it.
+inline constexpr REL::VariantID SetSoundCategory{ 1140884, 2267052 };
+// EquippedWeaponData::StopLoopingFireSounds(): stops the looping attack sound TESObjectWEAP::Fire's PlayFireSounds starts
+// for an automatic gun, which the engine stops only when the hand's attack state leaves its automatic fire (a rider's
+// shots never enter it). OG 0xE6F5D0, AE 0xD30A80 (B21_DualWield's, checked in game for its left gun).
+inline constexpr REL::VariantID StopLoopingFireSounds{ 815659, 2232277 };
+
+// The HUDDataModel singleton's pointer: FO4's HUD models, the enemy health bar's target among them (HealthBar.cpp).
+inline constexpr REL::VariantID HUDDataModel{ 910584, 2694613, 4801904 };
+
+// --- VATS (VatsBridge.cpp) ---
+// VATSMenuPrivate::CollectPotentialTargets(bool restricted): gathers high-process actors, then live projectiles through
+// the ForEach below, and nothing else. OG 0xBD49E0, AE 0xB164B0.
+inline constexpr REL::VariantID VatsCollectPotentialTargets{ 1414565, 2224731 };
+// BSTArray<Projectile handle>::ForEach(lambda&): its lambda holds {bool* restricted, AddTarget's context*}; called
+// twice there (and by nothing else of VATS's), under the projectile manager's lock. OG 0xBE1710, AE 0xB21250.
+inline constexpr REL::VariantID VatsForEachProjectile{ 400215, 2224787 };
+// CollectPotentialTargets' add-target lambda (context*, TESObjectREFR*): within range of data.location, it adds the
+// PotentialVATSTarget, an occlusion query and a sight ray to data.location (a non-actor's). OG 0xBD4C30, AE 0xB22ED0.
+inline constexpr REL::VariantID VatsAddTarget{ 243792, 2224835 };
+// VATSMenuPrivate::IsValidVATSTarget(ObjectRefHandle&, bool restricted): attached, with 3D. OG 0xBD48B0, AE 0xB16380.
+inline constexpr REL::VariantID VatsIsValidTarget{ 989489, 2224730 };
+// VATSMenuPrivate::VatsMenuObj::CollectTargetableParts(): an actor's parts from its BGSBodyPartData, any other
+// reference's one PartInfo (no BGSBodyPart: its whole 3D). OG 0xBDA7E0, AE 0xB1C120.
+inline constexpr REL::VariantID VatsCollectTargetableParts{ 1496467, 2224765 };
+// VatsEffectTarget::VatsEffectTarget(NiAVObject*): refcount 0, the node added when not null. 168 bytes from the
+// MemoryManager. OG 0x1E7D70, AE 0x378880 (redb names the AE one the destructor; the callers allocate then call it).
+inline constexpr REL::VariantID VatsEffectTargetCtor{ 820921, 2194796 };
+// Projectile::ProcessImpacts(): every impact not yet processed (impacts +0x110, ImpactData::processed +0x58), then marked
+// processed; a destructible's damage is power (+0x218) x damage (+0x228) x the distance falloff. Virtual (D0); the
+// missile's, cone's and barrier's overrides call it. Run on the projectile's thread. OG 0xFCC660, AE 0xE44930.
+inline constexpr REL::VariantID ProjectileProcessImpacts{ 1011918, 2236980 };
+
+// --- Mods (Mods.cpp) ---
+// BSConnectPoint::FindOrCreateNode(NiNode* root, const BSFixedString& name, const char* suffix, NiNode* otherRoot, attach
+// function): the node at a model's connect point, made under the point's parent the first time; null without the point.
+// OG 0x1D67E20, AE 0x186EFA0; same body.
+inline constexpr REL::VariantID ConnectPointFindOrCreateNode{ 629285, 2277627 };
 }

@@ -115,11 +115,6 @@ bool Lacks(const Option& option)
 std::mutex lock;
 std::optional<View> pending;
 std::vector<std::pair<int, Page>> refreshed;
-struct RowUpdate {
-    int row, index;
-    std::vector<Need> needs;
-};
-std::vector<RowUpdate> rowUpdates;
 Handlers handlers;
 
 class Menu final : public fusionui::Client {
@@ -173,7 +168,6 @@ private:
             pending.reset();
             // Options taken in the menu this one replaces.
             refreshed.clear();
-            rowUpdates.clear();
             list_ = {};
             rows_ = {};
             page_ = -1;
@@ -182,13 +176,6 @@ private:
         for (auto& [entry, page] : refreshed)
             if (entry >= 0 && static_cast<std::size_t>(entry) < view_.entries.size()) view_.entries[static_cast<std::size_t>(entry)].page = std::move(page);
         refreshed.clear();
-        for (auto& update : rowUpdates)
-            if (update.row >= 0 && static_cast<std::size_t>(update.row) < view_.rows.size()) {
-                auto& row = view_.rows[static_cast<std::size_t>(update.row)];
-                if (update.index >= 0) row.index = update.index;
-                row.needs = std::move(update.needs);
-            }
-        rowUpdates.clear();
     }
 
     void Choose(int entry)
@@ -233,10 +220,8 @@ private:
         rows_.SetVisibleRows(kPageRows);
         rows_.SetCount(count);
         if (nav.dy != 0) rows_.Move(nav.dy, true);
-        float needs = 0.0F;
-        for (const auto& r : view_.rows) needs = std::max(needs, NeedsHeight(Option{.needs = r.needs}));
         const float rows = static_cast<float>(rows_.Last() - rows_.First()) * kPitch;
-        const float x = PageX(), top = OpenBox(x, kPageW, view_.entries[static_cast<std::size_t>(entry)].label, rows + needs);
+        const float x = PageX(), top = OpenBox(x, kPageW, view_.entries[static_cast<std::size_t>(entry)].label, rows);
         for (int row = rows_.First(); row < rows_.Last(); ++row) {
             auto& r = view_.rows[static_cast<std::size_t>(row)];
             const Rect box{x + kInset, top + static_cast<float>(row - rows_.First()) * kPitch, kPageW - 2 * kInset, kRowH};
@@ -259,8 +244,6 @@ private:
             Arrow(valueLeft - 8.0F - 5.0F, mid, false, ink);
             draw::Text(valueRight, draw::TextTop(box.y, box.height, kText, false), kText, value, ink, fo4::Align::Right, false);
         }
-        if (const int s = rows_.Selected(); s >= 0 && static_cast<std::size_t>(s) < view_.rows.size())
-            DrawNeeds(Option{.needs = view_.rows[static_cast<std::size_t>(s)].needs}, x, top + rows + 4.0F);
     }
 
     // A text field in the first row, focused as the page opens (a gamepad gets Fusion UI's on-screen keyboard). Enter
@@ -453,12 +436,6 @@ void SetPage(int entry, Page page)
 {
     const std::scoped_lock guard(lock);
     refreshed.emplace_back(entry, std::move(page));
-}
-
-void SetRow(int row, int index, std::vector<Need> needs)
-{
-    const std::scoped_lock guard(lock);
-    rowUpdates.push_back({row, index, std::move(needs)});
 }
 
 void Close() { fusionui::Close(menu); }

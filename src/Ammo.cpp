@@ -92,6 +92,13 @@ void Restore(const RE::TESObjectREFR& vehicle, const RE::TESObjectWEAP& weapon, 
     meter.charge = ChargeFor(found == magazines.end() ? 0 : found->second, Capacity(config));
 }
 
+int TakeOut(const RE::TESObjectREFR& vehicle, const RE::TESObjectWEAP& weapon, std::uint32_t slot)
+{
+    const std::scoped_lock guard(lock);
+    const auto kept = magazines.extract(MagazineKey(vehicle.GetFormID(), weapon.GetFormID(), slot));
+    return kept ? kept.mapped() : 0;
+}
+
 void Reload(RE::TESObjectREFR& vehicle, const RE::TESObjectWEAP& weapon, std::uint32_t slot, RE::TESAmmo& type,
     const Weapon& config, PowerMeter& meter, float dt)
 {
@@ -108,7 +115,7 @@ void Trigger(const RE::TESObjectREFR& vehicle, RE::TESAmmo& type, const Weapon& 
 {
     if (!Dry(Loaded(meter.charge, Capacity(config)), Reserve(vehicle, type))) return;
     static auto* const click = fusionframework::forms::LookupForm<RE::BGSSoundDescriptorForm>(0x01DACD, "Fallout4.esm");  // WPNRifleFireDry
-    gunfire::PlaySoundAt(click, at);
+    gunfire::PlaySoundAt(click, at, true);
     if (std::exchange(toldEmpty[&type], true)) return;
     const char* name = type.GetFullName();
     RE::SendHUDMessage::ShowHUDMessage(NoneLeft(name ? std::string(name) : i18n::Text("ammo")).c_str(), nullptr, true, true);

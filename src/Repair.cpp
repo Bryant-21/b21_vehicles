@@ -8,7 +8,9 @@
 #include "BayMenu.h"
 #include "Garage.h"
 #include "Loot.h"
+#include "Mods.h"
 #include "NiBasis.h"
+#include "Owned.h"
 #include "GarageRules.h"
 #include "Pump.h"
 #include "RepairRules.h"
@@ -22,6 +24,7 @@
 #include "fusionframework/ModelPreview.h"
 #include "fusionframework/Hooks.h"
 
+#include <chrono>
 #include <cstring>
 #include <format>
 #include <limits>
@@ -293,7 +296,7 @@ RE::TESFurniture* Restorable(RE::TESObjectREFR& wreck)
     if (!vehicle || restoreWrecks == RestoreWrecks::kNone) return nullptr;
     // A bike is leaned on (a catalog `lean_node`: the motorcycles, dirt bike, bicycles) or pedalled (the tricycle).
     const auto* config = VehicleConfig(*vehicle);
-    if (restoreWrecks == RestoreWrecks::kBikes && config->leanNode.empty() && !config->rider.pedals) return nullptr;
+    if (restoreWrecks == RestoreWrecks::kBikes && config->leanNode.empty() && (!config->rider.pedals || config->boat)) return nullptr;
     return vehicle;
 }
 
@@ -539,7 +542,7 @@ menu::Page PrewarPage(RE::TESObjectREFR& vehicle)
     auto* player = RE::PlayerCharacter::GetSingleton();
     const auto index = PrewarIndex(vehicle);
     if (!player || !index) return {};
-    return {.status = PrewarStatus(VehicleConfig(vehicle)->paints[*index].name),
+    return {.status = PrewarStatus(i18n::Text(VehicleConfig(vehicle)->paints[*index].name)),
         .options = {DescribeRestore({}, {}, PrewarNeeds(PrewarCostOf(vehicle), *player), GodMode(), i18n::Text("Materials"))}};
 }
 
@@ -602,16 +605,17 @@ std::vector<Stat> WithAmmo(std::vector<Stat> stats, const Config& config, const 
         stats.push_back({.label = name.empty() ? i18n::Text("Ammo") : std::string(name), .value = std::to_string(held), .amount = static_cast<float>(held),
                          .labelIcon = "stat.ammo"});
     }
+    mods::Trim(stats);
     return stats;
 }
 
 // --- The airship's shipyard terminal ----------------------------------------------------------------------------
 
-menu::Page BuildPage(RE::TESObjectREFR&)
+menu::Page BuildPage(RE::TESObjectREFR& terminal)
 {
     auto* player = RE::PlayerCharacter::GetSingleton();
     if (!player) return {};
-    const auto bays = DockBays();
+    const auto bays = DockBays(ShipyardShip(terminal));
     const auto scrap = ScrapHeld(*player);
     menu::Page out{.status = BaysStatus(bays.free, bays.all)};
     for (const auto* vehicle : DockBuilds()) {
@@ -623,7 +627,7 @@ menu::Page BuildPage(RE::TESObjectREFR&)
     return out;
 }
 
-bool BuildVertibird(RE::TESObjectREFR&, std::size_t option)
+bool BuildVertibird(RE::TESObjectREFR& terminal, std::size_t option)
 {
     auto* player = RE::PlayerCharacter::GetSingleton();
     const auto builds = DockBuilds();
@@ -634,7 +638,7 @@ bool BuildVertibird(RE::TESObjectREFR&, std::size_t option)
     const auto ingredients = ItemsOf(VehicleConfig(vehicle)->dockBuild, *player);
     if (!free && !CanRestore(cost, ScrapHeld(*player), ingredients.needs)) return false;
     if (!free && RefusedForPerk(vehicle)) return false;
-    const auto* built = BuildDocked(vehicle);
+    const auto* built = BuildDocked(ShipyardShip(terminal), vehicle);
     if (!built) {
         RE::SendHUDMessage::ShowHUDMessage(i18n::Text("No free docking bay").c_str(), nullptr, true, true);
         return false;
@@ -646,6 +650,43 @@ bool BuildVertibird(RE::TESObjectREFR&, std::size_t option)
             spdlog::error("vehicles: shipyard: the player ran out of {} part way", ingredients.needs[i].label);
     fuel::FillNew(*built);
     return true;
+}
+
+menu::Page RecallPage(RE::TESObjectREFR& terminal)
+{
+    auto* ship = ShipyardShip(terminal);
+    const auto bays = DockBays(ship);
+    menu::Page out{.status = BaysStatus(bays.free, bays.all)};
+    for (auto* aircraft : AircraftAway(ship))
+        out.options.push_back(dock::DescribeRecall(garage::DisplayName(*aircraft), WhereFrom(ship, *aircraft), DockRefusal(ship, *aircraft)));
+    if (const auto lost = owned::OutOfReach()) out.options.push_back(dock::DescribeOutOfReach(lost));
+    return out;
+}
+
+bool RecallAircraft(RE::TESObjectREFR& terminal, std::size_t option)
+{
+    auto* ship = ShipyardShip(terminal);
+    const auto away = AircraftAway(ship);
+    if (option >= away.size()) return false;
+    auto& aircraft = *away[option];
+    if (!HangInDock(ship, aircraft)) return false;
+    RE::SendHUDMessage::ShowHUDMessage(i18n::Format("{} is docked at {}.", garage::DisplayName(aircraft), garage::DisplayName(*ship)).c_str(), nullptr, true, true);
+    return true;
+}
+
+menu::Page BoardPage(RE::TESObjectREFR& terminal)
+{
+    menu::Page out;
+    for (const auto* aircraft : AircraftDocked(ShipyardShip(terminal))) out.options.push_back({.label = garage::DisplayName(*aircraft), .cost = i18n::Text("Board")});
+    return out;
+}
+
+bool BoardAircraft(RE::TESObjectREFR& terminal, std::size_t option)
+{
+    const auto docked = AircraftDocked(ShipyardShip(terminal));
+    if (option >= docked.size()) return false;
+    menu::Close();
+    return BoardDocked(*docked[option]);
 }
 
 // --- A workshop bay's terminal (helipad, carport, pier) ---------------------------------------------------------
@@ -664,21 +705,65 @@ menu::Page BayPage(RE::TESObjectREFR& bay)
         out.options.push_back(DescribeBuild(BuildName(*vehicle), RestoreCost(*vehicle), scrap, ItemsOf(config->dockBuild, stores).needs, GodMode(),
             room, perk ? perk->label : std::string{}, perk && perk->missing));
         out.options.back().stats = WithAmmo(VehicleStats(*config), *config, stores);
-        if (!room) out.options.back().cost = BayFullNotice(bay);
+        if (!room) out.options.back().cost = BayFullNotice(bay, *vehicle);
     }
     return out;
 }
 
-// The bay whose terminal menu is open, and its vehicles as the menu lists them (main thread).
+// The terminal whose menu is open, and what its rows stand for: the vehicles it builds, those parked near, those it
+// stores or could and those it recalls (main thread).
 RE::ObjectRefHandle openBay;
 std::vector<RE::TESFurniture*> openBuilds;
-fusionframework::ModelPreview bayModel;
-bool bayModelShown = false;
-constexpr char kBayRenderer[] = "B21VehiclesBayModel";
-// The vehicle the preview was last asked to show, and those whose model is painted (or was drawn before it could be):
-// the renderer keeps the models it showed until it closes.
-const RE::TESFurniture* bayLoaded = nullptr;
-std::unordered_set<const RE::TESFurniture*> bayPainted;
+std::vector<RE::ObjectRefHandle> openParked, openStorage, openRecalls;
+menu::Page openRecallsPage;
+
+// What is fitted to `vehicle`, a line each.
+std::string FittedNames(const RE::TESObjectREFR& vehicle)
+{
+    std::string out;
+    for (const auto* mod : mods::Fitted(mods::All(), mods::Of(vehicle), *VehicleConfig(*vehicle.GetObjectReference()))) out += (out.empty() ? "" : "\n") + i18n::Text(mod->name);
+    return out;
+}
+
+// Why a terminal cannot bring `vehicle`, a refusal or no clear ground.
+std::string WhyNot(const RE::TESObjectREFR& vehicle, dock::Refusal why)
+{
+    if (why == dock::Refusal::kWrongPlace) return PlacesFor(vehicle);
+    if (why == dock::Refusal::kNone || why == dock::Refusal::kNoBay) return NoRoomNearby(*vehicle.GetObjectReference()->As<RE::TESFurniture>());
+    return dock::RefusalText(why);
+}
+
+menu::Page RecallsPage(RE::TESObjectREFR& bay)
+{
+    menu::Page out;
+    openRecalls.clear();
+    std::vector<std::pair<RE::TESObjectREFR*, dock::Refusal>> all;
+    for (auto* vehicle : Recallable()) all.emplace_back(vehicle, RecallRefusal(bay, *vehicle));
+    std::ranges::stable_partition(all, [](const auto& row) { return row.second == dock::Refusal::kNone; });
+    for (const auto& [vehicle, why] : all) {
+        openRecalls.push_back(vehicle->GetHandle());
+        out.options.push_back(dock::DescribeRecall(garage::DisplayName(*vehicle), Stored(*vehicle) ? StoredWhere(*vehicle) : WhereFrom(&bay, *vehicle), why));
+        auto& row = out.options.back();
+        if (why != dock::Refusal::kNone) row.cost = WhyNot(*vehicle, why);
+        if (const auto fitted = FittedNames(*vehicle); !fitted.empty()) row.note += (row.note.empty() ? "" : "\n") + fitted;
+        row.stats = mods::ModStats(*VehicleConfig(*vehicle));
+    }
+    if (const auto lost = owned::OutOfReach()) out.options.push_back(dock::DescribeOutOfReach(lost));
+    return out;
+}
+
+// Brings the recall page's `option` to the terminal; what to say on its row, as the open menu hides the notice.
+std::string RecallChosen(RE::TESObjectREFR& bay, RE::TESObjectREFR* vehicle)
+{
+    if (!vehicle) return {};
+    const auto name = garage::DisplayName(*vehicle);
+    if (RecallToBay(bay, *vehicle)) return i18n::Format("{} is here.", name);
+    const auto why = RecallRefusal(bay, *vehicle);
+    // Only now is it known that there is no clear ground for it.
+    const auto text = WhyNot(*vehicle, why);
+    spdlog::info("vehicles: the terminal of {:08X} did not recall {:08X}: {}", bay.GetFormID(), vehicle->GetFormID(), text);
+    return text;
+}
 
 // Builds the terminal's `option`; none, or why not. A refusal is logged and noticed, and the caller shows it on the
 // row, as the open menu hides the notice.
@@ -700,7 +785,7 @@ std::optional<std::string> BuildAtBayChosen(RE::TESObjectREFR& bay, std::size_t 
     if (!free && !CanRestore(cost, ScrapHeld(stores), ingredients.needs)) return refuse(i18n::Text("Not enough materials to build it."));
     if (const auto perk = BuildPerkNeed(vehicle); !free && perk && perk->missing) return refuse(i18n::Format("Building this needs {}.", perk->label));
     const auto* built = BuildAtBay(bay, vehicle);
-    if (!built) return refuse(BayFullNotice(bay));
+    if (!built) return refuse(BayFullNotice(bay, vehicle));
     // Counted a moment ago on this thread: running out part way is a bug, logged; the vehicle stays.
     if (!free && !TakeScrap(stores, cost)) spdlog::error("vehicles: bay terminal: the player ran out of scrap part way");
     for (std::size_t i = 0; i < ingredients.items.size() && !free; ++i)
@@ -715,31 +800,365 @@ std::optional<std::string> BuildAtBayChosen(RE::TESObjectREFR& bay, std::size_t 
     return std::nullopt;
 }
 
-// --- A mooring ramp's terminal: buying an airship ------------------------------------------------------------
+// --- A garage's Modify tab ------------------------------------------------------------------------------------
 
-menu::Page AirshipPage(RE::TESObjectREFR& ramp)
+// A slot of a vehicle on the Modify tab: its paint, its trailer's, or one of the mods'.
+struct GarageSlot {
+    enum class Kind : std::uint8_t { kPaint, kTrailerPaint, kMod } kind;
+    const mods::Slot* slot = nullptr;
+};
+
+std::vector<GarageSlot> SlotsFor(const RE::TESObjectREFR& vehicle)
+{
+    const auto& own = *VehicleConfig(*vehicle.GetObjectReference());
+    const auto* config = VehicleConfig(vehicle);
+    std::vector<GarageSlot> out;
+    if (config->paints.size() > 1) out.push_back({GarageSlot::Kind::kPaint});
+    for (const auto* slot : mods::SlotsOf(mods::All(), own)) out.push_back({GarageSlot::Kind::kMod, slot});
+    if (config->trailer && config->trailer->vehicle.paints.size() > 1) out.push_back({GarageSlot::Kind::kTrailerPaint});
+    return out;
+}
+
+// What `slot` holds of `ids`: none is its stock.
+const mods::Mod* FittedIn(const std::vector<std::string>& ids, const mods::Slot& slot, const Config& own)
+{
+    const auto all = mods::Fitted(mods::All(), ids, own);
+    const auto found = std::ranges::find(all, slot.id, &mods::Mod::slot);
+    return found == all.end() ? nullptr : *found;
+}
+
+// Option `index` of a mod slot: none is the first row, its stock.
+const mods::Mod* ModAt(const mods::Slot& slot, const Config& own, std::size_t index)
+{
+    const auto choices = mods::Choices(mods::All(), slot.id, own);
+    return index && index <= choices.size() ? choices[index - 1] : nullptr;
+}
+
+std::vector<menu::Need> PaintNeeds(const Stores& stores)
+{
+    if (!settings::PaintCost() || GodMode()) return {};
+    return {{i18n::Text("Adhesive"), garage::kPaintAdhesive, ComponentHeld(stores, Adhesive())}, {i18n::Text("Oil"), garage::kPaintOil, ComponentHeld(stores, Parts()[kOil])}};
+}
+
+bool Short(const std::vector<menu::Need>& needs)
+{
+    return std::ranges::any_of(needs, [](const menu::Need& n) { return n.have < n.need; });
+}
+
+menu::Page PaintPage(const std::vector<Paint>& paints, std::size_t worn, const Stores& stores)
+{
+    menu::Page out;
+    for (std::size_t i = 0; i < paints.size(); ++i) {
+        menu::Option row{.label = i18n::Text(paints[i].name), .cost = i18n::Text(i == worn ? "Fitted" : "Paint it")};
+        if (i == worn) row.detail = i18n::Text("Fitted");
+        else row.needs = PaintNeeds(stores);
+        row.enabled = !Short(row.needs);
+        if (!row.enabled) row.cost = i18n::Text("Not enough materials to repaint.");
+        out.options.push_back(std::move(row));
+    }
+    return out;
+}
+
+// A mod's loose parts, as many as `own` takes; nothing for a mod without one.
+Ingredients LooseParts(const mods::Mod& mod, const Config& own, const Stores& stores)
+{
+    return mod.item ? ItemsOf({{*mod.item, mods::PartsFor(mod, own)}}, stores) : Ingredients{};
+}
+
+// What fitting `mod` takes: its loose parts if the stores hold them, which need no perk, as the game's own loose mods;
+// else its materials.
+struct Fitting {
+    Bill scrap{};
+    Ingredients items;
+    std::optional<PerkNeed> perk;
+};
+
+Fitting FittingOf(const mods::Mod& mod, const Config& own, const Stores& stores)
+{
+    if (auto loose = LooseParts(mod, own, stores); !loose.items.empty() && !Short(loose.needs)) return {.items = std::move(loose)};
+    return {mods::CostOf(mod, own), ItemsOf(mod.items, stores), PerksNeed(mod.perks)};
+}
+
+// "Heavy Vehicle Armor (3)".
+std::string PartsText(const Ingredients& loose)
+{
+    const auto& need = loose.needs.front();
+    return need.need > 1 ? std::format("{} ({})", need.label, need.need) : need.label;
+}
+
+menu::Page ModPage(const RE::TESObjectREFR& vehicle, const mods::Slot& slot, const Stores& stores)
+{
+    const auto& own = *VehicleConfig(*vehicle.GetObjectReference());
+    const auto ids = mods::Of(vehicle);
+    const auto* fitted = FittedIn(ids, slot, own);
+    const auto now = mods::ModStats(*VehicleConfig(vehicle));
+    const auto scrap = ScrapHeld(stores);
+    menu::Page out;
+    for (std::size_t i = 0; i <= mods::Choices(mods::All(), slot.id, own).size(); ++i) {
+        const auto* mod = ModAt(slot, own, i);
+        menu::Option row{.label = i18n::Text(mod ? mod->name : slot.stock), .cost = i18n::Text("Fit")};
+        std::string note = mod ? i18n::Text(mod->note) : std::string{};
+        const auto add = [&note](const std::string& line) { note += (note.empty() ? "" : " ") + line; };
+        if (mod && mod != fitted) {
+            const auto fitting = FittingOf(*mod, own, stores);
+            const auto& perk = fitting.perk;
+            row = DescribeBuild(row.label, fitting.scrap, scrap, fitting.items.needs, GodMode(), true, perk ? perk->label : std::string{}, perk && perk->missing);
+            if (row.enabled) row.cost = i18n::Text(GodMode() ? "Fit (free)" : "Fit");
+        }
+        if (mod == fitted) row.detail = row.cost = i18n::Text("Fitted");
+        else if (fitted && !GodMode()) {
+            const auto loose = LooseParts(*fitted, own, stores);
+            if (const auto back = loose.items.empty() ? BillText(mods::CostOf(*fitted, own)) : PartsText(loose); !back.empty()) add(i18n::Format("Gives back {}.", back));
+        }
+        row.note = std::move(note);
+        row.stats = Compared(mods::ModStats(mods::With(mods::With(mods::All(), ids, slot.id, mod ? mod->id : ""), own)), now);
+        out.options.push_back(std::move(row));
+    }
+    return out;
+}
+
+baymenu::Vehicle ModifyPage(RE::TESObjectREFR& vehicle, const Stores& stores)
+{
+    const auto* config = VehicleConfig(vehicle);
+    baymenu::Vehicle out{.name = garage::DisplayName(vehicle), .stats = mods::ModStats(*config)};
+    for (const auto& slot : SlotsFor(vehicle)) {
+        baymenu::Slot row;
+        switch (slot.kind) {
+        case GarageSlot::Kind::kPaint: row = {i18n::Text("Paint"), {}, PaintPage(config->paints, garage::PaintIndex(vehicle), stores)}; break;
+        case GarageSlot::Kind::kTrailerPaint: row = {i18n::Text("Trailer Paint"), {}, PaintPage(config->trailer->vehicle.paints, garage::TrailerPaintIndex(vehicle), stores)}; break;
+        case GarageSlot::Kind::kMod: row = {i18n::Text(slot.slot->name), {}, ModPage(vehicle, *slot.slot, stores)}; break;
+        }
+        const auto fitted = std::ranges::find_if(row.page.options, [](const menu::Option& option) { return !option.detail.empty(); });
+        if (fitted != row.page.options.end()) row.fitted = fitted->label;
+        out.slots.push_back(std::move(row));
+    }
+    return out;
+}
+
+menu::Page ParkedPage(RE::TESObjectREFR& terminal)
+{
+    menu::Page out;
+    openParked.clear();
+    for (auto* vehicle : Modifiable(terminal)) {
+        openParked.push_back(vehicle->GetHandle());
+        auto fitted = FittedNames(*vehicle);
+        out.options.push_back({.label = garage::DisplayName(*vehicle), .cost = i18n::Text(fitted.empty() ? "No mods fitted" : "Fitted"), .note = std::move(fitted), .stats = mods::ModStats(*VehicleConfig(*vehicle))});
+    }
+    if (out.options.empty()) out.options.push_back({.label = i18n::Text("No vehicle parked here"), .cost = i18n::Text("Park one of your vehicles here to modify it."), .enabled = false});
+    return out;
+}
+
+menu::Page StoragePage(RE::TESObjectREFR& terminal)
+{
+    menu::Page out;
+    openStorage.clear();
+    for (auto* vehicle : Storable(terminal)) {
+        openStorage.push_back(vehicle->GetHandle());
+        menu::Option row{.label = garage::DisplayName(*vehicle), .cost = i18n::Text("Parked here"), .stats = mods::ModStats(*VehicleConfig(*vehicle))};
+        if (Stored(*vehicle)) row.cost = row.detail = i18n::Text("Stored");
+        else if (const auto why = StoreRefusal(*vehicle); why != dock::Refusal::kNone) row.cost = dock::RefusalText(why), row.enabled = false;
+        if (Stored(*vehicle) && RecallRefusal(terminal, *vehicle) == dock::Refusal::kWrongPlace) row.cost = PlacesFor(*vehicle), row.enabled = false;
+        const auto fitted = FittedNames(*vehicle);
+        row.note = fitted + (fitted.empty() ? "" : "\n") + i18n::Text("A stored vehicle keeps its trunk, mods and paint. Any garage it fits can bring it back.");
+        out.options.push_back(std::move(row));
+    }
+    if (out.options.empty()) out.options.push_back({.label = i18n::Text("No vehicle near"), .cost = i18n::Text("Park one of your vehicles near this terminal to store it."), .enabled = false});
+    return out;
+}
+
+// Option `index` of `slot` on `vehicle`, paid from the terminal's stores; none, or why not. What it takes the place of
+// gives its loose parts back, or its materials where it has none.
+std::optional<std::string> FitChosen(RE::TESObjectREFR& terminal, RE::TESObjectREFR& vehicle, const GarageSlot& slot, std::size_t index)
+{
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    const auto parked = Modifiable(terminal);
+    if (!player || !std::ranges::contains(parked, &vehicle)) return i18n::Text("The vehicle is no longer here.");
+    const auto stores = AtWorkshopItem(terminal, *player);
+    if (slot.kind != GarageSlot::Kind::kMod) {
+        const bool trailer = slot.kind == GarageSlot::Kind::kTrailerPaint;
+        if (index == (trailer ? garage::TrailerPaintIndex(vehicle) : garage::PaintIndex(vehicle))) return std::nullopt;
+        const auto needs = PaintNeeds(stores);
+        if (Short(needs)) return i18n::Text("Not enough materials to repaint.");
+        // Counted a moment ago on this thread: running out part way is a bug, logged; the paint stays.
+        if (!needs.empty() && (!TakePart(stores, Adhesive(), garage::kPaintAdhesive) || !TakePart(stores, Parts()[kOil], garage::kPaintOil)))
+            spdlog::error("vehicles: repaint: the stores ran out part way");
+        trailer ? garage::SetTrailerPaint(vehicle, index) : garage::SetPaint(vehicle, index);
+        return std::nullopt;
+    }
+    const auto& own = *VehicleConfig(*vehicle.GetObjectReference());
+    const auto ids = mods::Of(vehicle);
+    const auto* fitted = FittedIn(ids, *slot.slot, own);
+    const auto* mod = ModAt(*slot.slot, own, index);
+    if (mod == fitted) return std::nullopt;
+    if (!GodMode()) {
+        if (mod) {
+            const auto [cost, items, perk] = FittingOf(*mod, own, stores);
+            if (!CanRestore(cost, ScrapHeld(stores), items.needs)) return i18n::Text("Not enough materials to fit it.");
+            if (perk && perk->missing) return i18n::Format("Fitting this needs {}.", perk->label);
+            // Counted a moment ago on this thread: running out part way is a bug, logged; the mod stays.
+            if (!TakeScrap(stores, cost)) spdlog::error("vehicles: {}: the stores ran out of scrap part way", mod->id);
+            for (std::size_t i = 0; i < items.items.size(); ++i)
+                if (const auto need = items.needs[i].need; Take(stores, items.items[i], need) != need)
+                    spdlog::error("vehicles: {}: the stores ran out of {} part way", mod->id, items.needs[i].label);
+        }
+        if (fitted) {
+            auto items = LooseParts(*fitted, own, stores);
+            if (items.items.empty()) {
+                const auto back = mods::CostOf(*fitted, own);
+                for (std::size_t p = 0; p < kParts; ++p) GiveScrap(stores, Parts()[p], back[p]);
+                items = ItemsOf(fitted->items, stores);
+            }
+            for (std::size_t i = 0; i < items.items.size(); ++i)
+                stores.holders.front()->AddObjectToContainer(items.items[i], {}, static_cast<std::int32_t>(items.needs[i].need), nullptr, RE::ITEM_REMOVE_REASON::kNone);
+        }
+    }
+    mods::Set(vehicle, mods::With(mods::All(), ids, slot.slot->id, mod ? mod->id : ""));
+    // A new trailer comes in the first of its paints, which need not be its model's own.
+    if (mod && mod->set.is_object() && mod->set.contains("trailer")) garage::SetTrailerPaint(vehicle, 0);
+    spdlog::info("vehicles: {:08X}: {} fitted in {}", vehicle.GetFormID(), mod ? mod->id : "its stock", slot.slot->id);
+    gunfire::PlaySoundAt(fusionframework::forms::LookupForm<RE::BGSSoundDescriptorForm>(BuiltSoundOf(false, 0.0F).sndr, "Fallout4.esm"), player->data.location);
+    return std::nullopt;
+}
+
+// A row of the menu as the preview shows it: the model, the mods on it (`own`'s; none for a trailer) and its paint.
+struct Look {
+    RE::TESBoundObject* model = nullptr;
+    const Config* own = nullptr;
+    std::vector<std::string> mods;
+    const Paint* paint = nullptr;
+    bool operator==(const Look&) const = default;
+};
+
+Look TrailerLook(const Config& config, std::size_t paint)
+{
+    const auto& t = *config.trailer;
+    return {fusionframework::forms::LookupForm<RE::TESBoundObject>(t.form.local, t.form.plugin), nullptr, {}, paint < t.vehicle.paints.size() ? &t.vehicle.paints[paint] : nullptr};
+}
+
+// A vehicle with the menu's option on it. An option that changes what it tows shows the trailer.
+Look LookOf(const RE::TESObjectREFR& vehicle, int slotRow, int option)
+{
+    auto* base = vehicle.GetObjectReference();
+    const auto& own = *VehicleConfig(*base);
+    const auto* config = VehicleConfig(vehicle);
+    auto ids = mods::Of(vehicle);
+    auto paint = garage::PaintIndex(vehicle);
+    const auto slots = SlotsFor(vehicle);
+    if (slotRow >= 0 && static_cast<std::size_t>(slotRow) < slots.size()) {
+        const auto& slot = slots[static_cast<std::size_t>(slotRow)];
+        const auto index = static_cast<std::size_t>(std::max(0, option));
+        if (slot.kind == GarageSlot::Kind::kTrailerPaint) return TrailerLook(*config, option < 0 ? garage::TrailerPaintIndex(vehicle) : index);
+        if (slot.kind == GarageSlot::Kind::kPaint && option >= 0) paint = index;
+        if (slot.kind == GarageSlot::Kind::kMod) {
+            const auto* mod = option < 0 ? FittedIn(ids, *slot.slot, own) : ModAt(*slot.slot, own, index);
+            if (option >= 0) ids = mods::With(mods::All(), ids, slot.slot->id, mod ? mod->id : "");
+            const auto choices = mods::Choices(mods::All(), slot.slot->id, own);
+            const auto& with = mods::With(ids, own);
+            if (with.trailer && std::ranges::any_of(choices, [](const mods::Mod* m) { return m->set.is_object() && m->set.contains("trailer"); }))
+                return TrailerLook(with, garage::TrailerPaintIndex(vehicle));
+        }
+    }
+    return {base, &own, std::move(ids), paint < own.paints.size() ? &own.paints[paint] : nullptr};
+}
+
+// What the open menu's `pick` shows; no model: nothing.
+Look LookOf(const baymenu::Pick& pick)
+{
+    const auto row = static_cast<std::size_t>(pick.row);
+    const auto terminal = openBay.get();
+    if (pick.row < 0 || !terminal) return {};
+    if (pick.tab == baymenu::Tab::kBuy) {
+        if (row >= openBuilds.size()) return {};
+        // Shown in the paint it is built in (a carport's rusty).
+        const auto& own = *VehicleConfig(*openBuilds[row]);
+        const auto paint = BuiltPaint(*openBuilds[row]).value_or(0);
+        return {openBuilds[row], &own, {}, paint < own.paints.size() ? &own.paints[paint] : nullptr};
+    }
+    const auto& handles = pick.tab == baymenu::Tab::kModify ? openParked : pick.tab == baymenu::Tab::kStore ? openStorage : openRecalls;
+    const auto vehicle = row < handles.size() ? handles[row].get() : nullptr;
+    return vehicle && VehicleConfig(*vehicle) ? LookOf(*vehicle, pick.slot, pick.option) : Look{};
+}
+
+// `recalls`: that tab's page while nothing has moved since it was made, as a boat's row searches for water.
+baymenu::Pages PagesOf(RE::TESObjectREFR& terminal, const menu::Page* recalls = nullptr)
+{
+    baymenu::Pages out{.parked = ParkedPage(terminal)};
+    if (!IsBay(terminal)) return out;
+    openBuilds = BayBuilds(terminal);
+    out.buy = BayPage(terminal);
+    out.storage = StoragePage(terminal);
+    out.recalls = recalls ? *recalls : RecallsPage(terminal);
+    if (out.recalls.options.empty()) out.recalls.options.push_back({.label = i18n::Text("No vehicle to recall"), .cost = i18n::Text("The vehicles you own are listed here."), .enabled = false});
+    openRecallsPage = out.recalls;
+    return out;
+}
+
+// What was picked in the menu, done; the pages after it, with why it was refused on its row.
+void Picked(const baymenu::Pick& pick)
+{
+    const auto terminal = openBay.get();
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!terminal || !player) return baymenu::SetPages({});
+    const auto row = static_cast<std::size_t>(std::max(0, pick.row));
+    if (pick.tab != baymenu::Tab::kModify) {
+        const bool storage = pick.tab == baymenu::Tab::kStore, recall = pick.tab == baymenu::Tab::kRecall;
+        const auto& handles = storage ? openStorage : openRecalls;
+        const auto vehicle = row < handles.size() ? handles[row].get() : nullptr;
+        std::optional<std::string> note;
+        if (recall || (storage && vehicle && Stored(*vehicle))) note = RecallChosen(*terminal, vehicle.get());
+        else if (storage && vehicle) PutAway(*vehicle);
+        else if (!storage) note = BuildAtBayChosen(*terminal, row);
+        auto pages = PagesOf(*terminal);
+        auto& options = (storage ? pages.storage : recall ? pages.recalls : pages.buy).options;
+        if (note && !note->empty() && row < options.size()) options[row].note = *note;
+        return baymenu::SetPages(std::move(pages));
+    }
+    const auto vehicle = row < openParked.size() ? openParked[row].get() : nullptr;
+    std::optional<std::string> note;
+    if (vehicle && pick.slot >= 0 && pick.option >= 0) {
+        const auto slots = SlotsFor(*vehicle);
+        if (static_cast<std::size_t>(pick.slot) < slots.size()) note = FitChosen(*terminal, *vehicle, slots[static_cast<std::size_t>(pick.slot)], static_cast<std::size_t>(pick.option));
+        if (note) spdlog::info("vehicles: the terminal of {:08X} refused a mod of {:08X}: {}", terminal->GetFormID(), vehicle->GetFormID(), *note);
+    }
+    auto pages = PagesOf(*terminal, &openRecallsPage);
+    // The rows keep their vehicles while the menu is on one: a new name can sort it elsewhere.
+    if (vehicle && std::ranges::contains(openParked, vehicle->GetHandle())) {
+        if (const auto at = static_cast<std::size_t>(std::ranges::find(openParked, vehicle->GetHandle()) - openParked.begin()); at != row && row < openParked.size()) {
+            std::swap(openParked[at], openParked[row]);
+            std::swap(pages.parked.options[at], pages.parked.options[row]);
+        }
+        pages.vehicle = ModifyPage(*vehicle, AtWorkshopItem(*terminal, *player));
+        if (note && static_cast<std::size_t>(pick.slot) < pages.vehicle->slots.size())
+            if (auto& options = pages.vehicle->slots[static_cast<std::size_t>(pick.slot)].page.options; static_cast<std::size_t>(pick.option) < options.size()) options[static_cast<std::size_t>(pick.option)].note = *note;
+    }
+    baymenu::SetPages(std::move(pages));
+}
+
+// --- A mooring tower's terminal: buying an airship -----------------------------------------------------------
+
+menu::Page AirshipPage(RE::TESObjectREFR& tower)
 {
     auto* player = RE::PlayerCharacter::GetSingleton();
     const auto* airship = AirshipForSale();
     if (!player || !airship) return {};
-    const auto stores = AtWorkshopItem(ramp, *player);
+    const auto stores = AtWorkshopItem(tower, *player);
     menu::Page out;
-    out.options.push_back(DescribeBuild(airship->GetFullName() ? airship->GetFullName() : "", RestoreCost(*airship), ScrapHeld(stores),
+    out.options.push_back(DescribeBuild(i18n::Text(airship->GetFullName() ? airship->GetFullName() : ""), RestoreCost(*airship), ScrapHeld(stores),
         ItemsOf(VehicleConfig(*airship)->dockBuild, stores).needs, GodMode(), true));
     return out;
 }
 
-bool BuyAirshipChosen(RE::TESObjectREFR& ramp, std::size_t option)
+bool BuyAirshipChosen(RE::TESObjectREFR& tower, std::size_t option)
 {
     auto* player = RE::PlayerCharacter::GetSingleton();
     auto* airship = AirshipForSale();
     if (!player || !airship || option != 0) return false;
-    const auto stores = AtWorkshopItem(ramp, *player);
+    const auto stores = AtWorkshopItem(tower, *player);
     const bool free = GodMode();
     const auto cost = RestoreCost(*airship);
     const auto ingredients = ItemsOf(VehicleConfig(*airship)->dockBuild, stores);
     if (!free && !CanRestore(cost, ScrapHeld(stores), ingredients.needs)) return false;
-    const auto* bought = BuyAirshipAt(ramp);
+    const auto* bought = BuyAirshipAt(tower);
     if (!bought) return false;
     // Counted a moment ago on this thread: running out part way is a bug, logged; the airship stays.
     if (!free && !TakeScrap(stores, cost)) spdlog::error("vehicles: mooring terminal: the player ran out of scrap part way");
@@ -899,7 +1318,9 @@ ViewCasterData WithPrecombinedWreck(const ViewCasterData& data)
                 return out;
             }
         }
-    if (out.activatePick) return out;
+    // A garage is one reference, all of it an activator: only its terminal and its doors are to be used.
+    if (pick && AtGarageWall(*pick)) out.activatePick = {};
+    if (pick) return out;
     if (auto* wreck = AimedPrecombinedWreck()) out.activatePick = loot::Pick(wreck)->GetHandle();
     else if (auto* camera = RE::PlayerCamera::GetSingleton(); camera && camera->cameraRoot) {
         const auto& view = camera->cameraRoot->world;
@@ -957,41 +1378,72 @@ float Condition(const RE::TESObjectREFR& vehicle) { return vehicles::Condition(v
 void OpenBayTerminal(RE::TESObjectREFR& bay)
 {
     openBay = bay.GetHandle();
-    openBuilds = BayBuilds(bay);
     const char* name = bay.GetDisplayFullName();
-    baymenu::Open({.bay = name && *name ? i18n::Text(name) : i18n::Text("Build a vehicle"), .page = BayPage(bay), .look = settings::HudLook()});
+    using enum baymenu::Tab;
+    baymenu::Open({.bay = name && *name ? i18n::Text(name) : i18n::Text("Build a vehicle"), .tabs = IsBay(bay) ? std::vector{kBuy, kModify, kStore, kRecall} : std::vector{kModify},
+        .pages = PagesOf(bay), .look = settings::HudLook()});
 }
 
 void UpdateBayModel()
 {
+    // Its constructor is in FusionFramework.dll. A global would load it before require::Check.
+    static fusionframework::ModelPreview bayModel;
+    constexpr char kRenderer[] = "B21VehiclesBayModel";
+    // A selection that changes the look of a model already shown waits this long to be left alone first.
+    constexpr float kSettleSeconds = 0.12F;
+    using Clock = std::chrono::steady_clock;
+    static bool up = false;
+    // Each model's look as it was dressed, the last one asked of the preview and, for a changed look, since when it is asked.
+    static std::vector<Look> dressed;
+    static RE::TESBoundObject* loaded = nullptr;
+    static Look asked;
+    static Clock::time_point askedAt;
+    const auto close = [] {
+        bayModel.Close();
+        dressed.clear();
+        loaded = nullptr;
+        up = false;
+    };
     const auto shown = baymenu::Model();
-    const bool show = shown.option >= 0 && static_cast<std::size_t>(shown.option) < openBuilds.size() && openBay.get();
-    if (!show) {
+    const auto look = LookOf(shown.pick);
+    if (!look.model) {
         // The renderer goes with the menu: an idle one still holds the last model.
-        if (std::exchange(bayModelShown, false)) bayModel.Close(), bayPainted.clear(), bayLoaded = nullptr;
+        if (up) close();
         return;
     }
-    bayModelShown = true;
-    auto* vehicle = openBuilds[static_cast<std::size_t>(shown.option)];
-    // Shown in the paint it is built in (a carport's rusty). The item preview applies only the base's own swap, so the
-    // paint goes on the loaded model before it is ever drawn, as the engine paints its own: a swap on a drawn model (its
-    // passes cleared) with Display run twice a frame hangs the menu renderer. PollModel displays it hidden,
-    // and the loaded model stays culled until Show poses it, so this frame displays nothing more.
+    // The renderer keeps every model it showed, so one in another look (a paint, a mod) is only loaded anew by a new
+    // renderer: neither a part nor a swap goes on a drawn model (below).
+    const auto worn = std::ranges::find(dressed, look.model, &Look::model);
+    if (worn != dressed.end() && *worn != look) {
+        const auto now = Clock::now();
+        if (std::exchange(asked, look) != look) askedAt = now;
+        if (std::chrono::duration<float>(now - askedAt).count() >= kSettleSeconds) return close();
+    }
+    up = true;
+    // The item preview applies only the base's own swap, so the parts and the paint go on the loaded model before it is
+    // ever drawn, as the engine paints its own: a swap on a drawn model (its passes cleared) with Display run twice a
+    // frame hangs the menu renderer. PollModel displays it hidden, and the loaded model stays culled until Show poses
+    // it, so this frame displays nothing more.
     bool displayed = false;
-    if (const auto paint = BuiltPaint(*openBay.get(), *vehicle); paint && bayLoaded == vehicle && !bayPainted.contains(vehicle)) {
+    if (worn == dressed.end() && loaded == look.model) {
         displayed = true;
-        if (auto* model = bayModel.PollModel(vehicle, nullptr, kBayRenderer)) {
-            if (model->GetAppCulled()) garage::PaintModel(*model, *vehicle, *paint);
-            bayPainted.insert(vehicle);
+        if (auto* model = bayModel.PollModel(look.model, nullptr, kRenderer)) {
+            if (model->GetAppCulled()) {
+                if (look.own) mods::DressModel(*model, *look.own, look.mods);
+                if (look.paint) garage::PaintModel(*model, *look.paint);
+            }
+            dressed.push_back(look);
         }
     }
-    bayModel.Show(vehicle, nullptr, shown.x, shown.y, kBayRenderer, RE::UI_DEPTH_PRIORITY::kStandard3DModel, shown.size);
-    bayLoaded = vehicle;
+    bayModel.Show(look.model, nullptr, shown.x, shown.y, kRenderer, RE::UI_DEPTH_PRIORITY::kStandard3DModel, shown.size);
+    loaded = look.model;
     if (!displayed) bayModel.Display();
 }
 
 void Register()
 {
+    if (auto* const chest = fusionframework::forms::LookupForm<RE::TESObjectCONT>(0x000EED, "B21_Vehicles.esp"); chest && Kit(false) && Kit(true))
+        if (!chest->AddObject(Kit(false), 3, nullptr) || !chest->AddObject(Kit(true), 2, nullptr)) spdlog::warn("repair: the vehicle trader has no repair kits");
     garage::AddMenuEntry({.label = i18n::Text("Repair"),
                           .shown =
                               [](RE::TESObjectREFR& vehicle) {
@@ -1012,17 +1464,18 @@ void Register()
         .shown = [](RE::TESObjectREFR& vehicle) { return PrewarIndex(vehicle).has_value(); },
         .page = &PrewarPage,
         .take = &RestorePrewar});
-    garage::AddMenuEntry({.label = i18n::Text("Build an aircraft"), .shown = [](RE::TESObjectREFR& ref) { return IsShipyard(ref); }, .page = &BuildPage, .take = &BuildVertibird});
-    baymenu::Register([](int option) {
-        F4SE::GetTaskInterface()->AddTask([option] {
-            const auto bay = openBay.get();
-            if (!bay) return baymenu::SetPage({});
-            const auto refused = BuildAtBayChosen(*bay, static_cast<std::size_t>(option));
-            auto page = BayPage(*bay);
-            if (refused && static_cast<std::size_t>(option) < page.options.size()) page.options[static_cast<std::size_t>(option)].note = *refused;
-            baymenu::SetPage(std::move(page));
-        });
-    });
+    garage::AddMenuEntry({.label = i18n::Text("Build an aircraft"), .shown = [](RE::TESObjectREFR& ref) { return IsShipyard(ref) || ShipyardShip(ref); }, .page = &BuildPage, .take = &BuildVertibird});
+    garage::AddMenuEntry({.label = i18n::Text("Recall an aircraft"),
+        .shown = [](RE::TESObjectREFR& ref) { return (IsShipyard(ref) || ShipyardShip(ref)) && (!AircraftAway(ShipyardShip(ref)).empty() || owned::OutOfReach()); },
+        .page = &RecallPage,
+        .take = &RecallAircraft});
+    garage::AddMenuEntry({.label = i18n::Text("Board a docked aircraft"),
+        .shown = [](RE::TESObjectREFR& ref) { return !AircraftDocked(ShipyardShip(ref)).empty(); },
+        .page = &BoardPage,
+        .take = &BoardAircraft});
+    baymenu::Register([](baymenu::Pick pick) { F4SE::GetTaskInterface()->AddTask([pick] { Picked(pick); }); });
+    garage::AddMenuEntry({.label = i18n::Text("Modify airship"), .shown = [](RE::TESObjectREFR& ref) { return IsMooringTerminal(ref) && !Modifiable(ref).empty(); },
+        .chosen = &OpenBayTerminal});
     garage::AddMenuEntry({.label = i18n::Text("Summon airship"), .shown = [](RE::TESObjectREFR& ref) { return IsMooringTerminal(ref) && HasAirship(); },
         .chosen = &SummonAirship});
     garage::AddMenuEntry({.label = i18n::Text("Buy an airship"), .shown = [](RE::TESObjectREFR& ref) { return IsMooringTerminal(ref) && AirshipForSale(); },
@@ -1081,25 +1534,6 @@ bool Apply(RE::TESObjectREFR& vehicle, std::size_t option)
     Restore(vehicle, way.plan.after);
     RE::SendHUDMessage::ShowHUDMessage((wreck ? i18n::Text("Vehicle rebuilt") : i18n::Format("Vehicle repaired ({:.0f}%)", way.plan.after * 100.0F)).c_str(),
         nullptr, true, true);
-    return true;
-}
-
-std::vector<menu::Need> PaintNeeds()
-{
-    auto* player = RE::PlayerCharacter::GetSingleton();
-    if (!player) return {};
-    return {{i18n::Text("Adhesive"), garage::kPaintAdhesive, ComponentHeld(*player, Adhesive())},
-        {i18n::Text("Oil"), garage::kPaintOil, ComponentHeld(*player, Parts()[kOil])}};
-}
-
-bool PayPaint()
-{
-    auto* player = RE::PlayerCharacter::GetSingleton();
-    const auto needs = PaintNeeds();
-    if (!player || needs.empty() || std::ranges::any_of(needs, [](const menu::Need& n) { return n.have < n.need; })) return false;
-    // Counted a moment ago on this thread: running out part way is a bug, logged; the paint stays.
-    if (!TakePart(*player, Adhesive(), garage::kPaintAdhesive) || !TakePart(*player, Parts()[kOil], garage::kPaintOil))
-        spdlog::error("vehicles: repaint: the player ran out part way");
     return true;
 }
 }

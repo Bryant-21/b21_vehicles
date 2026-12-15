@@ -285,7 +285,7 @@ Put a `.json` file in `Data/F4SE/Plugins/B21_Vehicles/`.
   mod's vehicles.
 - To add paint jobs to another mod's vehicle, list them in a top-level `paints` object instead, keyed by that
   vehicle's FURN: `{ "version": 1, "paints": { "B21_Vehicles.esp|000812": [{ "name": "Red" }, { "name": "Green",
-  "swap": "MyMod.esp|000900" }] } }`. They follow the vehicle's own paints in Customize, whichever file is read
+  "swap": "MyMod.esp|000900" }] } }`. They follow the vehicle's own paints at the garage, whichever file is read
   first. An entry with no `swap` (the model's own look) is used only when the vehicle has no paints yet, so list
   it first for a vehicle that has none, as the shipped tractor.
 - Unknown keys are ignored.
@@ -392,12 +392,14 @@ Every field is optional except `wheels` (and an airship has none).
 | `fuel_type` | `"fusion_core"` | `"coolant"` or `"oil"` to run on the player's Coolant or Oil instead: a tank of 10 that fills when you get in and when it runs dry; a full tank lasts as long as a core at the same `fuel_rate`. Or an item's `"Plugin|ID"`: it runs on that item, one a full tank, taken when you get in with the tank dry and when it runs dry (the HUD and messages use the item's name) |
 | `pedal_fallback` | none | `{ "max_torque": 3.3, "top_speed_kmh": 25.0 }`: with its fuel spent the rider pedals it, with this torque (through the engine's gearing) and top speed, silent and burning nothing. Give it `rider.pedals` too (the Scout 77) |
 | `trunk` | none | the weight its trunk holds (R on foot, Trunk), e.g. 100 for a car |
-| `paints` | none | Customize's paint jobs, its own first: `[{ "name": "Blue", "swap": "Fallout4.esm\|0A8488" }, ...]`, each an MSWP for your model (vanilla's or your own plugin's), or no `swap` for the model's own look. A paint's `vehicle_name` is what a vehicle wearing it is called, unless the player renames it. A FURN with a MODS lists that swap first, and a vehicle with a `turret` gives its own look as a swap too (to copies of its materials: a swap to the same name does nothing), since going back to the own look reloads its 3D. A trailer takes its own |
+| `paints` | none | the garage's paint jobs, its own first: `[{ "name": "Blue", "swap": "Fallout4.esm\|0A8488" }, ...]`, each an MSWP for your model (vanilla's or your own plugin's), or no `swap` for the model's own look. A paint's `vehicle_name` is what a vehicle wearing it is called, unless the player renames it. A FURN with a MODS lists that swap first, and a vehicle with a `turret` gives its own look as a swap too (to copies of its materials: a swap to the same name does nothing), since going back to the own look reloads its 3D. A trailer takes its own |
 | `first_person` | true | false for a vehicle you can't see out of: it drives from the chase view only, and activating it seats you at once |
 | `hide_driver` | the opposite of `first_person` | hides the driver's body while seated |
 | `first_person_eye` | none | moves the first-person camera from the engine's spot above the seat marker, game units: to the seated driver's head, about 14 ahead of the shoulders the arms reach the steering from (the coupe: `[0, 5, 0]`). Further back, the view sits in the seat back and looking down shows the arms' open shoulder ends |
 | `chase_distance` | 650 | game units from the driver to the chase camera |
 | `lean_node` | none | the two-wheeler's lean node |
+| `buildable` | true | false: no build terminal lists it, so it has to be spawned or placed |
+| `one` | false | true: the player may own only one; the terminal says "You already have one." while theirs is not wrecked |
 | `flood_depth` | half the vehicle's height (its bounds' top) | game units of water above the origin that flood the vehicle: where its engine takes in air |
 | `wheels` | **required** | 2 to 16 entries, [below](#wheels-1) |
 | `wheel_collide` | the `bRayCastWheels` setting (off: `"linearcast"`) | `"raycast"`: each wheel feels the ground with one ray down from its hub, so rock faces and kerb edges never push it back and it rises only once the hub is over them (Starfield's REV-8). `"linearcast"`: the whole tyre is swept down, so it rides up a kerb with its front. Any other value drops the vehicle |
@@ -405,21 +407,46 @@ Every field is optional except `wheels` (and an airship has none).
 | `fx` | none | headlights, [below](#headlights-fx) |
 | `sounds` | none | [below](#sounds) |
 | `physics` | a default car | [below](#physics) |
-| `seats` | none | companions' seats: `[{ "offset": [x, y, z] }, { "offset": [x, y, z] }, ...]`, the driver's and then one for each companion, filled in order. A companion goes where their offset is relative to the first (metres, the vehicle's axes); the driver stays at the FURN's marker. `"stand": true` on one is a deck or cabin floor, where they stand instead of sitting. See `Coupe.json` |
+| `seats` | none | companions' seats: `[{ "offset": [x, y, z] }, { "offset": [x, y, z] }, ...]`, the driver's and then one for each companion, filled in order. A companion goes where their offset is relative to the first (metres, the vehicle's axes); the driver stays at the FURN's marker. `"stand": true` on one is a deck or cabin floor, where they stand instead of sitting. `"faces_back": true` turns the seat to look out behind, `"facing_deg"` any way (degrees right of ahead: -90 faces left). `"dog": [x, y, z]` keeps the seat for a dog that comes along and is where the dog's origin goes (the model's frame, game units). `"tiller": { "node", "grip", "grip_radius", "deg" }` on a boat's seat has the companion there steer with a rudder: `node` hangs under the NIF root with its origin on the pivot and turns about its Z at most `deg` either way, `grip` is where the right hand holds it (the node's frame, game units); sit them to port of it. See `Coupe.json`, `FairwayCart.json` and `Rowboat.json` |
 | `back` | false | true: companions without a seat ride too, out of sight (a van's cargo space). See `Van.json` |
 | `armor` | 1 (0.25 with a `lean_node`) | the share of its riders' damage the vehicle takes, 0 to 1 |
-| `hop_height` | 0.3 | metres the front-wheel hop lifts the front; 0 for none |
+| `ram_damage` | 1 | multiplies what it does to people it runs over (spikes: `RaiderMonowheel.json` has 4) |
+| `hop_height` | 0.3; 0.8 with `lean_node` | metres the hop lifts the front wheels, or with `lean_node` (two-wheelers) the whole vehicle; 0 for none |
 | `reorient` | `{ "strength": 10, "damping": 4 }` | how hard the roll-over assist pushes it back upright |
 | `repair` | a car's, scaled by `health` | the scrap a full repair takes: `{ "steel", "rubber", "oil", "gears", "screws", "circuitry" }` |
-| `wreck` | none (its own model, charred) | a form whose model it becomes when destroyed, such as a STAT |
+| `vats` | the defaults | parts a shot can take off, beside the wheels, rotors and wings every vehicle has (only with `bVehicleParts` on): `[{ "node", "kind": "body", "wheel", "wing" or "rotor", "health": share of the vehicle's, "with": [nodes that go with it], "explosion": an EXPL }]`. A part with its own collision body is hit where that is. `[]` in a mod's `set` leaves the defaults alone |
+| `wreck` | none (its own model, charred) | a form whose model it becomes when destroyed, such as a STAT. A list gives each vehicle one of them; all but the first must be MSTTs no one places |
 | `hulks` | none | wrecks in the world, as base forms (`["Plugin.ext\|ObjectID", ...]`), that can be restored into this vehicle and looted |
 | `kept_wrecks` | none | placed wrecks of those bases, as references (`["Plugin.ext\|ObjectID", ...]`), that stay wrecks: a quest's, or one in a room too small |
 | `restore_items` | none | items a restore takes besides its scrap: `{ "<form>": count }` |
 | `wreck_loot` | `B21_Vehicles.esp\|000940` | the CONT a searched hulk holds |
-| `skid` | tyre marks on, as wide as the tyres | `{ "marks": false }` for none, `"width"` in game units |
+| `skid` | tyre marks on, as wide as the wheels' `width` (link prints with `tracks`) | `{ "marks": false }` for none, `"width"` in game units |
 | `weapons`, `turret` | none | [below](#weapons-and-turrets) |
 | `interior` | none | a cell you can walk into, [below](#a-walk-in-interior-interior). A malformed one drops the vehicle |
-| `gunners` | none | guns humanlike companions man when you get in, one each. `yaw_node` (+Y out of the door) and `tilt_node` under it turn onto enemies; `facing_deg` is the door's way, right of the nose; `left_grip` / `right_grip` are in the tilt node's frame; `floor` is the cabin floor's height. The rest is a weapon's, with one muzzle. See `Gunship.json` |
+| `gunners` | none | guns humanlike companions man when you get in, one each. `yaw_node` (+Y out of the door) and `tilt_node` under it turn onto enemies; `facing_deg` is the door's way, right of the nose; `left_grip` / `right_grip` are in the tilt node's frame; `floor` is the cabin floor's height. The rest is a weapon's, with one muzzle. `"player": true` (default false): the player may take it too, [below](#a-gun-the-player-can-take). See `Gunship.json` |
+
+#### A gun the player can take
+
+`"player": true` on a `gunners` entry lets the driver switch to that gun and back without getting out: **G**, or the
+gamepad's **Back** held for half a second. With several such guns the key goes through them in the list's order, then back
+to the driver's seat. A gun with no `player` stays the companions'.
+
+```json
+"gunners": [
+  { "weapon": "Fallout4.esm|064B87", "muzzles": ["MyGunMuzzle"], "yaw_node": "MyGunYaw", "tilt_node": "MyGunTilt", "barrel_node": "MyGunBarrel",
+    "facing_deg": 0.0, "aim": { "yaw_deg": 90.0, "pitch_deg": [-15.0, 40.0] }, "shots_per_charge": 60, "recharge_seconds": 4.0,
+    "left_grip": [-10, -35, 25], "right_grip": [10, -35, 25], "stand": 22.0, "floor": 80.0, "player": true }
+]
+```
+
+- The player stands at the gun as a companion does: feet on `floor`, `stand` behind the grips, a hand on each. Leave room for
+  someone standing up, about 125 units over `floor`; the first-person eye is 104 over it.
+- It follows the player's look within `aim`, fires with the fire key and uses the entry's own sound and rate. With an `ammo`
+  it loads from the player's rounds, as the vehicle's own guns do; without one it recharges.
+- Nobody drives meanwhile: a ground vehicle brakes, a boat coasts, a rotorcraft hovers, an airship stops. A plane's
+  gun can be taken only on its wheels and stopped. A `mech` ignores the key.
+- A companion at the gun makes way, and has it back when the player leaves it.
+- It works the same in a vehicle mod's `gunners`. Shot off or taken off, the gun puts the player back in the driver's seat.
 
 #### Wheels
 
@@ -438,6 +465,7 @@ vehicle has exactly two axles.
 | `driven` | true | false: never driven, whatever the player picks (the APC's middle axle, the shop vac's hidden skid). Implies `torque_ratio` 0 |
 | `track_offset` | 0 | metres to the right of its node. Two entries on one node, at -0.35 and 0.35, hold a two-wheeler up (the motorcycle) |
 | `suspension_sag` | 0 | metres the springs are already compressed in the pose the model shows, which is also how far the wheel drops below that pose when nothing is under it. 0 for wheels modelled hanging; cars use about 0.1 (the coupe 0.12 front and 0.08 rear). For the body to rest where the model shows it, the wheels' `suspension_strength` x `suspension_sag` should add up to about 14.8 (what a kg weighs on them); otherwise it settles lower or higher when the car first moves |
+| `arch_rise` | 0.02 | metres the wheel may rise over the pose the model shows before its bump stop; more when nothing stands over the wheel (`VintageTank.json` 0.06) |
 | any `wheel`, `suspension` or `brake` key from [physics](#physics) | the physics group's value | overrides it for this wheel, e.g. a bigger `radius` on the tractor's rear wheels |
 
 #### Driver's pose (`rider`)
@@ -462,6 +490,7 @@ vehicle has exactly two axles.
 |---|---|
 | `fx.headlight` | the LIGH placed while the lights are on. The shipped vehicles use `Fallout4.esm\|22B18F`, the workshop spotlight's beam: 1024 units' reach, a 70 degree cone, no shadows. Without it the vehicle has no headlights and no R key |
 | `fx.lamps.at` | the middle of each lens's face, `[[x, y, z], ...]` in game units. The beam starts at their average and dips to meet the road |
+| `fx.exhaust`, `fx.exhausts` | engine smoke: an ARTO and the pipes it comes out of while the engine runs: a node of the model (blowing along its +Z), or `{ "at": [x, y, z], "along": [x, y, z] }`, the pipe's mouth in the model's frame and the way it blows. `B21_Vehicles.esp\|000DF4` is Fallout 4's own dirty exhaust smoke. See `Monowheel.json` |
 
 The lens shapes under `B21Veh_Lens` light up with the beam.
 
@@ -481,6 +510,7 @@ The lens shapes under `B21Veh_Lens` light up with the beam.
 | `reverse` | a loop while the gearbox is in reverse and the vehicle backs up or S is held (a back-up alarm) |
 | `lift` | a loop at the lift's arms while they move (`stop_sndr` as they stop) |
 | `headlight_on`, `headlight_off` | when the lights are switched |
+| `saws`, `saws_cutting` | loops while saw blades run, and while they cut someone. As for every loop, the chase view listens from about 2300 units away: a sound whose output model fades out sooner is silent there |
 | `tire_front_left`, `tire_front_right`, `tire_rear_left`, `tire_rear_right` | a rolling loop while that wheel is on the ground above 3 km/h. They belong to the first four `wheels` entries, in order, whatever their names |
 
 #### Physics
@@ -492,7 +522,7 @@ alternatives. `unit_inertia_yaw|roll|pitch` stands for three keys: `unit_inertia
 | Group | Keys you will most likely set |
 |---|---|
 | `chassis` | `mass` (kg, default 1000), `torque_roll_factor` (lower rolls less in corners) |
-| `driver_input` | `steer_seconds` (time from centre to full lock), `auto_reverse` (S reverses after a stop, default true) |
+| `driver_input` | `steer_seconds` (how quickly a steering key turns the wheels from centre to full lock, at least 0.15; the stick always takes 0.15), `auto_reverse` (S reverses after a stop, default true) |
 | `steering` | `max_steering_angle_deg` (35), `max_speed_full_steering_angle_kmh` (70), `shown_steering_angle_deg` (how far the drawn wheels turn, when fenders allow less) |
 | `engine` | `max_torque` (500), `min_rpm` (1000), `opt_rpm` (5500), `max_rpm` (7500) |
 | `transmission` | `top_speed_kmh` (130), `gear_ratios` (default `[2.0, 1.5, 1.15, 0.9, 0.75]`), `reverse_gear_ratio` (0 = first gear's) |
@@ -526,15 +556,23 @@ Each shipped catalog that uses these fields shows them working:
 | Turning on the spot | `pivot_deg_per_s` | nothing | `Tank.json`, `Megaloader.json` |
 | Tracks | `tracks` (a road wheel's `wheels`: the physics wheel it rides), `chains` (a pulley's fourth entry: the physics wheel that lifts it; `hinged` links) | a node per track wheel and per link | `Tank.json` |
 | Loader arms | `lift` | arm, carriage and cylinder nodes; to lift anything, a keyframed collision (layer `ANIMSTATIC`) on the forks' or bucket's node, as the drawn lift alone passes through things | `Megaloader.json` |
-| Crane boom and hook | `lift` with `stretch` cylinders (wires and struts with no rod), `hook`: `node`, `reach` (default 150), `beam` (reels the load up: the UFO's) | boom, hook-block and wire nodes; a hook point node under the hook block | `Crane.json` |
+| Forklift mast | `lift` with `slides` in place of `node` and `max_deg`: each `{node, by}` slides `by` (x, y, z in its parent's axes) over `seconds`; with `to` it stretches instead, from its origin to `to`, and that far end moves `by` (a ram's rod, a chain's straight run). The first entry must be one that slides | a node per part, each sliding one at its parent's origin (`centre` [0, 0, 0] in `make_model.py`), each stretching one at its fixed end; the forks' collision as for loader arms | `Forklift.json`, `london_Forklift.json` |
+| Crane boom and hook | `lift` with `stretch` cylinders (wires and struts with no rod), `hook`: `node`, `reach` (default 150), `beam` (reels the load up: the UFO's), `max_load`: `width` (the load's shorter side) and `height` of the largest parked vehicle it takes (default any size) | boom, hook-block and wire nodes; a hook point node under the hook block | `Crane.json` |
+| Vacuum | `vacuum`: `mouth` (x, y, z), `half_width` (how far the mouth reaches to either side), `reach`; needs a `trunk`, and no `weapons` or `hook`; a `vacuum` sound loops while it is on | nothing | `StreetCleaner.json` |
+| Saw blades | `saws`: `nodes`, `rpm` (500), `radius` (26), `damage` a second (20, a bare Ripper's; the player's Strength and melee perks raise it as they do a held Ripper's). They spin and cut while fire is held, guns or none; `saws` sounds while they run, `saws_cutting` while they cut | a node per blade on its axle, the blade flat about the node's Z, its teeth cutting clockwise from above | the Front Saw Blades in `Mods/Shared/Weapons.json` |
 | Planes | `plane`: `flight`, `gear`, `flaps`, `ailerons`, `elevators`, `rudders`, `propeller`, `flames` | a node per moving part | `StingRay.json`, `76_Biplane.json` |
 | Vertibirds | `rotor`: `flight`, `rotors`, `nacelles`, `gear` | rotor and nacelle nodes | `Vertibird.json`, `UFO.json` |
 | Airships | `airship`: speeds, `hull_min`, `hull_max`, `exit`, `props`; no `wheels` | a keyframed collision to walk on | `Prydwen.json` |
-| Hover cars | `hover`: `height`, `half_beam`, `half_length`, `thrust`, `top_speed_kmh`, `turn_deg_per_s` | wheel nodes, as a boat's | `76_FlyingCar.json` |
-| Boost and jump jets | `boost`, `boost_tuning`, `fx.thrusters`, `fx.vertical_thrusters` | thruster nodes | `76_FlyingCar.json` |
-| Pedals, oars, a paddle | `rider.pedals`, `rider.oars`, `rider.paddle` | a node per crank, pedal, oar or paddle | `Tricycle.json`, `Rowboat.json`, `76_Canoe.json` |
-| A trailer | `trailer`: `form` (an ACTI), `hitch`, `kingpin`, `axle`, and its own `wheels` and `physics` | a model of its own | `TruckTrailer.json` |
+| Hover cars | `hover`: `height`, `half_beam`, `half_length`, `thrust`, `top_speed_kmh`, `turn_deg_per_s`; with `flight` (a vertibird's `rotor.flight` fields) the land key switches it to flight mode and back | wheel nodes, as a boat's | `76_FlyingCar.json` |
+| Boost and jump jets | `boost`, `boost_tuning` (forces in newtons over the vehicle's mass; a `vertical_force` of 0 leaves the jump out and Space the handbrake, a `forward_force` of 0 leaves the boost ahead out; `vertical_accel` and `forward_accel`, in m/s², give the force by the vehicle's mass instead), `fx.thrusters`, `fx.vertical_thrusters` | thruster nodes | `76_FlyingCar.json` |
+| A monowheel | `swing`: `node` (the frame with the seat), `deg_per_g` (how far it swings), `gear` and `gear_ratio` (a drive gear meshing inside the wheel); needs `lean_node` | the swing node under the lean node with its origin at the wheel's hub, the wheel beside it under the lean node, seat, engine and levers under it | `Monowheel.json` |
+| Pedals, oars, a paddle | `rider.pedals`, `rider.oars`, `rider.paddle` | a node per crank, pedal, oar or paddle | `Tricycle.json`, `Rowboat.json`, `76_Canoe.json`, `SwanBoat.json` (a pedalled boat: its crank turns with its way) |
+| A trailer | `trailer`: `form` (an ACTI), `hitch`, `kingpin`, `axle`, `fold_deg` (the most it swings from straight behind; none without it), its own `wheels` and `physics`, and what it is for, [below](#what-a-trailer-is-for) | a model of its own | `TruckTrailer.json` |
 | Boats | `boat`: `draft`, `half_beam`, `half_length`, `propeller`, `thrust`, `top_speed_kmh`, `turn_deg_per_s`, `propeller_spin` (screws that turn: `node`/`nodes`, `axis`, `rpm`, as a plane's `propeller`) | the origin at the keel; a node per screw with its origin at the hub, if it is to turn; four empty wheel nodes at the hull's corners (they never touch anything, but `wheels` still needs them); a collision fitted to the hull up to the gunwale, leaving out masts and cabins | `BoatFishing.json`, `BoatTug.json` |
+| Car ferries | a `boat` with `ferry`: `deck_min`, `deck_max` (where vehicles stand), `house_min`, `house_max` (what stands on it), `exit` (where the helmsman gets out), `flat_length`, `end_rise` (the keel: half the length of its flat bottom, and how far the ends rise), `ramps`: `length`, `half_width`, `hinges` (two: `node`, `at`). An aircraft carrier has no `ramps` but `docks`: each `at` [x, y, z, heading] on the flight deck, where a docked aircraft's origin stands, and `exit` [x, y, z], where its riders step off; any aircraft with a `dock` entry lands there from astern and takes off ahead, wings spread, and the carrier's own vehicle menu builds, recalls and boards them | the origin at the keel amidships, the same at both ends; collision of the hull, deck and walls on the root and one of its own on each ramp's node, all keyframed (layer `ANIMSTATIC`); no `wheels` | `Ferry.json` |
+| Submarines | `boat.dive`: `climb` and `sink` (m/s), `exit` (where the driver gets out, on the deck); not with a `rotor`. Give it `"first_person": false` and a closed hull | a boat's; keep the driver's marker under the top of the tower | `Yangtze.json` |
+| Missile tubes | a weapon with `"lob": true` and `muzzles` of `{ "node", "hatch" }`; `sounds.hatch_open` and `hatch_close` | an empty node at each tube's mouth, above the collision; a node per lid with its origin on the hinge, under a node whose +X runs along the hinge so that a right-handed turn about it opens the lid | `Yangtze.json` |
+| A vehicle of a DLC your plugin does not master | `needs_plugin`: `"DLCCoast.esm"` | nothing: without that plugin the vehicle is left out | `Democracy.json` |
 | Dust from the wheels | `surfaces.dust` | nothing | |
 | Companion remarks | `barks` | nothing | |
 | Moving suspension | `links` | a node per arm, strut, axle or tie rod | below |
@@ -645,7 +683,12 @@ turret is part of its model: three nodes, each under the one before.
 | `projectile` | A PROJ fired instead of the ammo's. The APC's cannons fire a tank shell. |
 | `shots_per_charge`, `recharge_seconds` | The weapon's meter: shots per full charge, and the time to refill it. |
 | `fire_sndr` | Its fire sound. |
-| `muzzles` | Nodes in the vehicle's model, fired in turn. A muzzle under `C_Head` aims with the turret, as the tank's two barrels do. `{ "node": …, "recoil": …, "travel": … }` slides a barrel node back as it fires. |
+| `stream` | An ARTO shown on every muzzle while it fires, +Y out: a flamethrower's flame. |
+| `drop` | `true`: a bomb, falling from its muzzle with the vehicle's speed. Shapes under that muzzle are the bomb on its rack: gone once dropped, back with the next round. |
+| `muzzles` | Nodes in the vehicle's model, fired in turn. A muzzle under `C_Head` aims with the turret, as the tank's two barrels do. `{ "node": …, "recoil": …, "travel": … }` slides a barrel node back as it fires; `"aims": …` names a node the muzzle hangs under, which turns to the aim within the weapon's `aim`; `"spins": …` a cluster of barrels that turns about its Y while it fires. Two muzzles are one gun's fire shared, not two guns'. |
+
+`turret.pitch_deg` (`[down, up]`, degrees, default `[-25, 60]`) is how far the guns tilt, for a mantlet that would leave the
+turret's front past it (`VintageTank.json`: `[-10, 25]`).
 
 A turret that isn't part of the model:
 
@@ -653,6 +696,111 @@ A turret that isn't part of the model:
 - `turret.model` loads a turret there: any NIF, or the weapon's own model when absent. `turret.offset` places it, and
   `turret.muzzle_node` names its muzzle.
 - That model turns at its `C_Spine` bone and tilts at `C_Head`. Starfield's REV-8 is built this way.
+
+### Vehicle mods (`Mods/`)
+
+What a garage's Modify tab offers: every `.json` in `Data/F4SE/Plugins/B21_Vehicles/Mods/` and its folders adds to it, for your own vehicles or
+anyone's. The first file to name a mod or a slot keeps it. Ours are in a folder for each vehicle (`Pickup/Armor.json`), and in `Shared/` what fits several
+(`Wheels.json`, `Engines.json`, `Trailers.json`); the models are in the same folders of `Meshes/B21_Vehicles/Mods/`. Put yours in a folder of your own. A small one:
+
+```json
+{
+  "slots": { "bumper": { "name": "Bumper", "stock": "Stock Bumper", "order": 45 } },
+  "mods": {
+    "mymod_bumper_ram": {
+      "slot": "bumper", "name": "Ram Bumper", "note": "Welded rails.",
+      "fits": { "vehicles": ["MyMod.esp|000801"] },
+      "stats": { "mass": 1.05 },
+      "set": { "ram_damage": 2.0 },
+      "parts": [{ "model": "MyMod\\RamBumper.nif", "point": "P-Bumper" }],
+      "cost": { "steel": 20, "screws": 6 },
+      "perks": ["blacksmith_1"]
+    }
+  }
+}
+```
+
+| Key | What it is |
+|---|---|
+| `slot` | one mod a slot; `stock` is what the slot's empty row is called |
+| `fits` | `"points": true` (every vehicle the files give all the points of the mod's parts, [below](#a-mod-for-every-vehicle)), or `classes` (catalog `build_class`), `vehicles` (FURNs), `except`, and `needs`: `engine`, `springs` (a wheeled vehicle on four or more plain springs), `wheels` (anything that stands on wheels: cars, trucks, bikes, aircraft; not boats, hover cars or tracks) or `dog_cart` |
+| `stats` | multiply: `power`, `top_speed`, `fuel_use`, `mass`, `damage_taken`, `spring`, `damping`, `grip`, `wheel_radius`, `wheel_width`; add: `lift_cm`, `trunk` |
+| `set` | anything else of the vehicle's catalog entry, laid over it as a JSON merge patch: an object's keys merge, a list is replaced whole, `null` removes. Seats, guns, trunk, trailer |
+| `weapons`, `gunners` | guns and door guns added to the vehicle's own, as in its catalog entry (`player` on a door gun too). Each weapon needs `muzzles`: nodes of the mod's parts or of the vehicle |
+| `parts` | models hung on the vehicle. Their nodes keep their names, for the mod's guns and `set` to use. `point`: its connect point. `wheel_radius` (and `wheel_width`) instead: a wheel put in place of the vehicle's own, its outer face +X, that many units in radius. `"bike": true`: one for bikes, finished on both sides |
+| `hides` | nodes of the vehicle whose shapes and collision go while it is on |
+| `cost` | `steel`, `rubber`, `oil`, `gears`, `screws`, `circuitry`, or an item as `"Plugin.esm|hex"`; `cost_by_size`: more for a bigger vehicle |
+| `perks` | ranks asked for, as `armorer_2`: `blacksmith_1`..`3`, `armorer_1`..`3`, `gun_nut_1`..`4`, `science_2`..`4`, `nuclear_physicist_1`, `nuclear_physicist_3`, `robotics_expert_3` |
+| `item` | the loose part, a MISC as `"Plugin.esp|hex"`: fitted in place of `cost` and `perks` when the player has it, and given back when the mod comes off. With `cost_by_size` a bigger vehicle takes several. Without `item`, the materials come back. Selling it is up to your plugin. A slot lists its mods cheapest first: by this part's value, or without one by how much scrap `cost` takes |
+
+A connect point is the vehicle model's own (`BSConnectPoint::Parents`, named `P-...`, as a weapon's), and the part's origin goes there.
+For a model you cannot change, the file gives the point: `"points": { "Some.esp|000801": { "P-Bumper": { "node": "", "at": [0, 190, 40], "yaw_deg": 0, "scale": 1 } } }`.
+Such a point's node is named after it, so a mod's `fx.thrusters` or a gun's `muzzles` can name the point.
+A part takes the vehicle's paint when it uses the same materials. It has no collision.
+
+- **Tires:** slot `wheels`. `stats.grip` multiplies the friction every wheel holds the road with (and its limit), `wheel_radius` and
+  `wheel_width` the size; `spring`, `damping`, `mass` and `top_speed` work here too. `"needs": "wheels"` fits them to anything
+  that stands on wheels. A `part` with a `wheel_radius` swaps the model. Give several with their `wheel_width`, and each wheel takes the one
+  whose proportions are nearest its own: a truck's double rear wheels one, its front wheels another. `wheel_width` is that of the wheels
+  it goes in place of, at `wheel_radius`: the catalog's, which counts the hubcap. Model the tire itself at about 0.8 of it, or it goes through the fenders.
+  Bikes (what leans, is pedalled or has a sidecar) take the `"bike": true` ones: a mod without any is not offered to them, nor one with
+  nothing else to a car. `wheel_radius` and `lift_cm` in `stats` only count for `springs` vehicles: a bike, an aircraft or a big rig with its trailer has no
+  room for bigger wheels. Give bigger ones a `lift_cm`: they fill the same arch. A vehicle's paint swaps materials by name, on these wheels too, so give them their own. A wheel the model does not show stays as it is. The finer numbers are the catalog's own, for all wheels at once:
+  `"set": { "physics": { "wheel": { "friction": 1.8, "max_friction": 3.6, "viscosity_friction": 0.2, "slip_angle": 0 } } }`. `grip` multiplies
+  what `set` left. Havok multiplies a tire's friction by the
+  ground material's; a mod cannot give one kind of ground a grip of its own.
+- **Armor:** slot `armor`, one mod a level (Light, Medium, Heavy), each with the `parts` that show it, `fits.vehicles` naming the vehicle it was modelled
+  on, and a `damage_taken`. A vehicle has the slot once a file holds armor for it; the rest do not show it. The loose parts are there for any vehicle's:
+  `B21_Vehicles.esp|000EB5`, `000EC3` and `000EB6`. Never an armor that fits a whole class: it would not be seen. See `Pickup/Armor.json`.
+- **An engine for another fuel** is a `set` of `fuel_type` (and `sounds`): it is not offered to a vehicle that burns that fuel already. What is
+  left in the tank stays, as the new fuel. See `b21_engine_oil` in `Shared/Engines.json`.
+- **A turret** is a part with its muzzle node in it, not `turret.model`. Hang the gun on a point under `C_Head` and it aims
+  with the turret; `hides` takes the old turret's shapes away. A `set` with `"weapons": []` takes the vehicle's own guns off.
+- **A flamethrower:** `{ "weapon": "Fallout4.esm|0E5881", "name": "Flamethrower", "projectile": "B21_Vehicles.esp|000ED1",
+  "stream": "B21_Vehicles.esp|000ED0", "fire_sndr": "Fallout4.esm|0EB267", "shots_per_charge": 60, "recharge_seconds": 6, "muzzles": ["MyNozzle"] }`.
+  A WEAP's own flame (a PROJ of type Flame) would burn at the driver's hands. The flame reaches about 1000 units, and the game
+  draws three at a time.
+- **A trailer** is a `set` of `trailer`, whole: `form` (an ACTI), `kingpin`, `axle`, `wheels`, `physics`. `fold_deg` keeps it from
+  swinging into the vehicle: the two pass through each other. Without `hitch` it is hitched
+  to the vehicle's point named `Hitch`; the pickup, sedan, coupe and van have one, the middle of a tow ball
+  (`B21_Vehicles\Mods\Shared\TowHitch01.nif`, a part for that point). Its brake lamps (`B21Veh_BrakeLens`) light with the vehicle's.
+  A cart for the motorcycles only changes theirs: `form`, `"dog": null` and what it is for, as `b21_hitch_gun` does.
+
+#### A mod for every vehicle
+
+A mod with `"fits": { "points": true }` goes on any vehicle that has all the points its `parts` hang on, whoever's file gives them. So a
+vehicle of yours takes our weapons, jets and saddlebags once a file of yours gives it their points, and no mod has to name it:
+
+```json
+{ "points": { "MyMod.esp|000801": { "RoofGun": { "at": [0, -20, 150], "scale": 0.85 } } } }
+```
+
+| Points | What fits there | Where the origin goes |
+|---|---|---|
+| `FrontGunR`, `FrontGunL` | Machine Guns | on the hood or the front of the roof, under the post |
+| `RoofGun` | Roof Miniguns, Roof Rocket Launchers | the roof, under the middle of a turntable 31 in radius |
+| `LanceR`, `LanceL` | Front Flamethrowers | the nose, the plate's back |
+| `SawArmR`, `SawArmL`, `SawR`, `SawL` | Front Saw Blades | the nose, the plate's back; the blades' hubs 48 ahead of it and 4 up, times the scale |
+| `JetFR`, `JetRR`, `JetFL`, `JetRL` | Jump Jets | the pods' middles, 24 out from the sill; the left ones `"yaw_deg": 180` |
+| `BoosterR`, `BoosterL` | Jet Boosters | the nozzles, 19 out from the flank |
+| `BikeGun` | a motorcycle's Machine Gun | the left of the fork, on the node `Steering` |
+| `BagR`, `BagL`, `MiniBoosterR`, `MiniBoosterL` | Saddlebags, Mini Boosters | beside the rear wheel, on the node `Lean`; a bag by the top of its back |
+
+`tools/fit_weapons.py` found ours (`Mods/<Vehicle>/Mounts.json`).
+
+A roof gun of your own needs `"set": { "turret": { "yaw_deg_per_s": 90, "pitch_deg_per_s": 60, "pitch_deg": [-8, 40] } }` and, in its model, a
+node `B21Veh_TurretAim` that turns with `C_Head` under it that tilts, its muzzles under that.
+
+#### What a trailer is for
+
+All optional, in `trailer`, in game units in the trailer's own frame. See `Mods/Shared/Trailers.json`.
+
+| Key | What it does |
+|---|---|
+| `passengers` | places for companions, taken before the vehicle's own: `[{ "at": [x, y, z], "stand": true }, ...]`. `at` is the floor under the seat, its cushion 36 over it. Who cannot sit (power armor, a robot, a super mutant) takes only a `stand` place |
+| `carry` | room for one motorcycle or bicycle: `{ "front": [x, y, z], "width": 96, "length": 226 }`, where its front end stops, on the deck, and the most it may measure. Riders park on it with the Land key, and the vehicle's menu loads and unloads it |
+| `gunners` | guns as a vehicle's, manned by companions or, with `"player": true`, by you. Everything in them, `facing_deg` too, is the trailer's |
+| `own_wheels` | `true` keeps the trailer's own wheels. Without it the shapes under its wheel nodes make way for the towing vehicle's: those of its wheel mod, else copies of its own in its paint, at the size of the trailer's |
 
 ### A full catalog: the APC
 

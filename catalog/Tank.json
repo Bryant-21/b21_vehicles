@@ -4,7 +4,7 @@
     "B21_Vehicles.esp|000814": {
       "editor_id": "B21_Veh_Tank",
       "build_class": "heavy", "armored": true,
-      "paints": [{ "name": "Standard", "swap": "B21_Vehicles.esp|0009C4" }, { "name": "Enclave", "swap": "B21_Vehicles.esp|0009C5" }, { "name": "Minutemen", "swap": "B21_Vehicles.esp|0009CB" }, { "name": "Brotherhood", "swap": "B21_Vehicles.esp|0009C6" }, { "name": "Gunners", "swap": "B21_Vehicles.esp|0009C7" }, { "name": "Army Olive", "swap": "B21_Vehicles.esp|0009CC" }, { "name": "B21", "swap": "B21_Vehicles.esp|0009C8" }],
+      "paints": [{ "name": "Standard", "swap": "B21_Vehicles.esp|0009C4" }, { "name": "Enclave", "swap": "B21_Vehicles.esp|0009C5" }, { "name": "Minutemen", "swap": "B21_Vehicles.esp|0009CB" }, { "name": "Brotherhood", "swap": "B21_Vehicles.esp|0009C6" }, { "name": "NCR", "swap": "B21_Vehicles.esp|0009D7" }, { "name": "Caesar's Legion", "swap": "B21_Vehicles.esp|0009D9" }, { "name": "Gunners", "swap": "B21_Vehicles.esp|0009C7" }, { "name": "Army Olive", "swap": "B21_Vehicles.esp|0009CC" }, { "name": "B21", "swap": "B21_Vehicles.esp|0009C8" }],
       "reorient": { "strength": 10.0, "damping": 4.0 },
       "trunk": 200,
       "health": 4000, "explosion": "Fallout4.esm|023D3B", "wreck": "B21_Vehicles.esp|000BE8", "fuel_rate": 2.5,

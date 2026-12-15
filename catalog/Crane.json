@@ -29,7 +29,7 @@
           { "node": "B21Veh_HoistRope", "attach": [-7.72, 259.44, 1056.59], "stretch": true }
         ]
       },
-      "hook": { "node": "B21Veh_HookPoint", "reach": 150.0 },
+      "hook": { "node": "B21Veh_HookPoint", "reach": 150.0, "max_load": { "width": 270.0, "height": 250.0 } },
       "sounds": { "horn": { "start_sndr": "B21_Vehicles.esp|000839" }, "motor": { "start_sndr": "B21_Vehicles.esp|00084E", "rtpc": "rpm", "pitch": [1.0, 1.6] }, "reverse": { "start_sndr": "B21_Vehicles.esp|000842" }, "lift": { "start_sndr": "B21_Vehicles.esp|000843", "stop_sndr": "B21_Vehicles.esp|000844" } },
       "physics": {
         "chassis": { "mass": 15000.0, "torque_roll_factor": 0.3 },

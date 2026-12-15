@@ -162,6 +162,10 @@ void Frame(RE::PlayerCharacter& player, float delta)
             continue;
         }
         auto* base = vehicle->GetObjectReference();
+        // A mech's wreck is on its knees, its back where a standing one has its thighs: the fire is on that.
+        const auto* config = Wrecked(*vehicle) ? VehicleConfig(*vehicle) : nullptr;
+        if (config && config->mech && config->wreck)
+            if (auto* lying = fusionframework::forms::LookupForm<RE::TESBoundObject>(config->wreck->local, config->wreck->plugin)) base = lying;
         const Box box = base ? BoundsOf(*base) : Box{};
         if (const auto at = base ? SeatInWorld(*vehicle, box) : std::nullopt) {
             auto* fire = Lookup(it->second.fire);

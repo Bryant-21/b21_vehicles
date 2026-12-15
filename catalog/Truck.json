@@ -5,7 +5,7 @@
       "editor_id": "B21_Veh_Truck",
       "build_class": "big_road",
       "reorient": { "strength": 10.0, "damping": 4.0 },
-      "trunk": 400, "paints": [{ "name": "Blue", "swap": "Fallout4.esm|0A8488" }, { "name": "Red", "swap": "Fallout4.esm|0A8489" }, { "name": "Green", "swap": "Fallout4.esm|0A848A" }],
+      "trunk": 400, "paints": [{ "name": "Blue", "swap": "B21_Vehicles.esp|000EA0" }, { "name": "Red", "swap": "B21_Vehicles.esp|000EA1" }, { "name": "Green", "swap": "B21_Vehicles.esp|000EA2" }],
       "health": 2000, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 1.5, "fuel_type": "coolant",
       "wreck": "B21_Vehicles.esp|000895", "repair": { "steel": 40, "rubber": 16, "oil": 8, "gears": 8, "screws": 16, "circuitry": 3 },
       "hulks": ["Fallout4.esm|0A847F", "Fallout4.esm|0A8485", "Fallout4.esm|0A8482", "Fallout4.esm|09F947", "Fallout4.esm|0A8480", "Fallout4.esm|0A8486", "Fallout4.esm|0A8483", "Fallout4.esm|0A847D", "Fallout4.esm|0A8481", "Fallout4.esm|0A8487", "Fallout4.esm|0A8484", "Fallout4.esm|0A847E",

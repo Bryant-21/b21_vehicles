@@ -47,8 +47,8 @@
       },
       "back": true,
       "wheels": [
-        { "node": "BoatWheelFL", "axle": 0 },
-        { "node": "BoatWheelFR", "axle": 0 },
+        { "node": "BoatWheelFL", "axle": 0, "steers": true },
+        { "node": "BoatWheelFR", "axle": 0, "steers": true },
         { "node": "BoatWheelRL", "axle": 1, "handbrake": true },
         { "node": "BoatWheelRR", "axle": 1, "handbrake": true }
       ],

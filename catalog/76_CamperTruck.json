@@ -20,11 +20,11 @@
           "damping_compression": 7.52, "damping_relaxation": 7.52 }
       ],
       "rider": { "roof": 160.6,
-        "steering": { "node": "SteeringWheel", "axis": [0.034, 0.691, -0.722], "turn_deg": 90.0,
-                      "left_hand": [-12.7, 6.04, 5.18], "right_hand": [13.23, 4.77, 5.18], "grip_radius": 1.21 },
+        "steering": { "node": "SteeringWheel", "axis": [0.001, 0.691, -0.723], "turn_deg": 90.0,
+                      "left_hand": [-12.97, 5.44, 5.18], "right_hand": [12.98, 5.4, 5.18], "grip_radius": 1.21 },
         "lean_deg_per_g": 10.0
       },
-      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[-63.4, 260.0, 69.16], [59.46, 260.0, 74.84]] } },
+      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[-61.19, 260.0, 71.97], [61.8, 260.0, 71.97]] } },
       "sounds": { "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" }, "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" }, "horn": { "start_sndr": "B21_Vehicles.esp|000838" },
         "engine_start": { "start_sndr": "B21_Vehicles.esp|000861", "loops_after": 2.5 },
         "idle": { "start_sndr": "B21_Vehicles.esp|000862", "rtpc": "rpm", "pitch": [1.0, 1.5] },

@@ -28,6 +28,9 @@ inline std::uint32_t Slot(const std::vector<Weapon>& weapons, std::size_t index)
         [&](const Weapon& earlier) { return earlier.form == weapons[index].form; }));
 }
 
+// A door gun's slots start here, so it shares no magazine with one of the vehicle's own guns of the same WEAP.
+inline constexpr std::uint32_t kDoorGunSlot = 1000;
+
 // Saves from before slots kept one magazine per WEAP: the first entry's.
 inline constexpr std::uint32_t kV1Slot = 0;
 

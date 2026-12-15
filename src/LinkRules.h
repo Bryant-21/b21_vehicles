@@ -41,6 +41,13 @@ inline Basis StretchCylinder(Vec3 pivot, Vec3 attach, Vec3 hinge, float armAngle
     return Compose(ArcRotation(Unit(rest), Unit(now)), Stretch(Unit(rest), rest.Length(), now.Length() - rest.Length()));
 }
 
+// A stretching lift part's local rotation at a lift `position` (0..1): `by` is taken along its line to `to`.
+inline Basis StretchSlide(const LiftSlide& slide, float position)
+{
+    const Vec3 axis = Unit(slide.to);
+    return Stretch(axis, slide.to.Length(), Dot(slide.by, axis) * position);
+}
+
 // The local rotation that turns a node from its `rest` one by the shortest turn taking its own unit `along` onto `dir`
 // (its parent's axes): it then points there.
 inline Basis LookAt(const Basis& rest, Vec3 along, Vec3 dir) { return Compose(ArcRotation(rest.Apply(along), Unit(dir)), rest); }

@@ -20,7 +20,7 @@ inline constexpr float kMaxDepthDrafts = 2.0F;
 inline constexpr float kSideDrag = 2.0F, kRudderGain = 1.5F, kRockDamping = 0.5F;
 // Astern the propeller pushes this share of its thrust; the rudder turns fully from this share of the top speed.
 inline constexpr float kAsternShare = 0.4F, kRudderShare = 0.4F;
-// 1/s: the ground under a beached hull holds its slide and its turn.
+// 1/s: the ground under a beached hull holds its slide and its turn, by the share of its weight the water does not carry.
 inline constexpr float kBeachFriction = 3.0F;
 // Game units: a keel this close above the ground is on it.
 inline constexpr float kBeachContact = 20.0F;
@@ -148,7 +148,8 @@ inline Motion Float(const Boat& b, Vec3 unitInertia, const Basis& axes, Vec3 ori
     const Vec3 rock = spin - kUp * yaw;
     spin = kUp * (yaw + (wanted - yaw) * std::min(1.0F, kRudderGain * afloat * dt)) + rock * (1.0F - std::min(1.0F, kRockDamping * afloat * dt));
     if (beached) {
-        const float hold = std::exp(-kBeachFriction * dt);
+        const float carried = surface ? std::clamp((*surface - origin.z) / draft, 0.0F, 1.0F) : 0.0F;
+        const float hold = std::exp(-kBeachFriction * (1.0F - carried) * dt);
         v = {v.x * hold, v.y * hold, v.z};
         spin = spin - kUp * (Dot(spin, kUp) * (1.0F - hold));
     }
@@ -226,6 +227,152 @@ inline std::optional<HoverGround> HoverPlane(const Hover& h, float bottom, const
     return g;
 }
 
+// A submarine (Boat::dive): how far its keel hangs under its floating line (game units), how fast that grows, and the
+// depth its driver left it at, which it goes back to after the ground has brought it up.
+struct Depth {
+    float under = 0, rate = 0, chosen = 0;
+};
+
+// Under this it counts as surfaced: its driver may get out and it may fire.
+inline constexpr float kSurfacedDepth = 30.0F;
+inline bool Submerged(const Depth& at) { return at.under > kSurfacedDepth; }
+
+// Game units: the water it keeps under its keel. Seconds it takes to its full rate; 1/s: how it slows toward the surface
+// and the bottom (under 1 / kDiveSeconds, or it could not slow in time); game units/s: the least it surfaces at.
+inline constexpr float kBottomClearance = 100.0F, kDiveSeconds = 3.0F, kDiveEase = 0.3F, kSurfaceCreep = 20.0F;
+// It clears rising ground at its full climb, slowing only as late as it can stop: this share of the rate it speeds up at.
+inline constexpr float kClearBrake = 0.7F;
+
+// How deep it may go: `bottom` the highest ground under it and ahead, `surface` the water's (heights in one frame).
+inline float DeepestOf(const Boat& b, float surface, float bottom) { return std::max(0.0F, surface - b.draft - bottom - kBottomClearance); }
+
+// One frame of diving: `asked` 1 surfaces, -1 dives, 0 keeps to the depth chosen. It comes up from under `most` (the bottom
+// rose), no further, and goes down again as there is room. Surfaced it forgets the depth.
+inline Depth StepDive(const Boat::Dive& d, Depth at, float asked, float most, float dt)
+{
+    const float climb = d.climb * kHavokToGame, sink = d.sink * kHavokToGame;
+    float wanted = asked > 0 ? -std::min(climb, std::max(kSurfaceCreep, at.under * kDiveEase))
+        : asked < 0          ? std::min(sink, std::max(0.0F, most - at.under) * kDiveEase)
+                             : std::clamp((std::min(at.chosen, most) - at.under) * kDiveEase, 0.0F, sink);
+    if (at.under > most) wanted = std::min(wanted, -std::min(climb, std::max(kSurfaceCreep, std::sqrt(2.0F * kClearBrake * std::max(climb, sink) / kDiveSeconds * (at.under - most)))));
+    const float step = std::max(climb, sink) / kDiveSeconds * dt;
+    at.rate += std::clamp(wanted - at.rate, -step, step);
+    at.under += at.rate * dt;
+    if (at.under <= 0) return {};
+    if (asked != 0) at.chosen = at.under;
+    return at;
+}
+
+// The ground has it well over the depth its driver chose: told once, until it is back there.
+inline constexpr float kLiftedTold = 150.0F, kLiftedOver = 50.0F;
+inline bool Lifted(const Depth& at, bool was) { return at.chosen - at.under > (was ? kLiftedOver : kLiftedTold); }
+
+// The bow dips as it dives and lifts as it rises, up to kDivePitch with way on (`pace`, the speed ahead over the top
+// speed, astern under 0): the rise of the surface it rides level with, per unit ahead. Never so far that an end goes
+// under the depth it may go to.
+inline constexpr float kDivePitch = 0.1F;
+inline float DiveSlope(const Boat& b, const Depth& at, float most, float pace)
+{
+    const float full = (at.rate > 0 ? b.dive->sink : b.dive->climb) * kHavokToGame;
+    const float room = std::max(0.0F, most - at.under) / b.halfLength;
+    return std::clamp(-at.rate / full * kDivePitch * std::clamp(pace, -1.0F, 1.0F), -std::min(room, kDivePitch), std::min(room, kDivePitch));
+}
+
+// The vertical velocity (m/s) that takes the keel to its depth: FO4 pushes up and slows a body whose centre of mass is
+// under water as it likes, so the springs alone (Float) would not hold one. `off` is how far (m) the keel is to go up,
+// `rate` how fast that place moves down (m/s), `pull` the gravity the coming step adds (m/s^2).
+inline constexpr float kDepthGain = 3.0F, kDepthMaxSpeed = 6.0F;
+inline float DepthVelocity(float off, float rate, float pull, float dt)
+{
+    return std::clamp(off * kDepthGain - rate, -kDepthMaxSpeed, kDepthMaxSpeed) + pull * dt;
+}
+
+// Where the bottom is felt for (chassis x and y): either side of the keel from end to end, and on as far as it goes in
+// kDiveLookAhead seconds (`along`, game units/s).
+inline constexpr float kDiveLookAhead = 5.0F;
+inline constexpr int kBottomSamples = 9;
+inline std::array<Vec3, 2 * kBottomSamples> BottomSamples(const Boat& b, float along)
+{
+    const float ahead = b.halfLength + std::max(0.0F, along) * kDiveLookAhead, astern = -b.halfLength + std::min(0.0F, along) * kDiveLookAhead;
+    std::array<Vec3, 2 * kBottomSamples> points;
+    for (int i = 0; i < kBottomSamples; ++i) {
+        const float y = astern + (ahead - astern) * float(i) / float(kBottomSamples - 1);
+        points[2 * i] = {-0.5F * b.halfBeam, y, 0};
+        points[2 * i + 1] = {0.5F * b.halfBeam, y, 0};
+    }
+    return points;
+}
+
+// The chase view's distance from a driver whose eye is `eyeDepth` under the surface, as a share of the player's: the
+// camera, `up` over the eye, comes under water with the eye (all the way from kEyeUnder down), kCameraUnder below the
+// surface, or the submarine would be out of sight under it.
+inline constexpr float kEyeUnder = 600.0F, kCameraUnder = 60.0F;
+inline float ChaseShareUnderWater(float eyeDepth, float up)
+{
+    if (eyeDepth <= 0 || up <= eyeDepth - kCameraUnder) return 1.0F;
+    const float under = std::max(0.0F, eyeDepth - kCameraUnder) / up;
+    return 1.0F - (1.0F - under) * std::min(1.0F, eyeDepth / kEyeUnder);
+}
+
+// A submarine is far longer than the spots round a terminal are apart, so its water is looked for on a coarse grid out
+// past the loaded cells' edge, and turned to each of kHeadings.
+inline constexpr float kSubmarineReach = 14000.0F, kSubmarineStep = 1024.0F;
+inline constexpr int kHeadings = 8;
+
+// A submarine's nearest deep water: where its keel goes, and how far it is turned (radians).
+struct DeepPlace {
+    Vec3 keel;
+    float turn = 0;
+};
+
+// `water(at)` finds the surface at a world x and y, `bottom(at, surface)` the ground under it (none: not found, so not
+// known to be deep: its cell may not be loaded), `clear(keel, turn)` nothing in its way. Round `from`, nearest first, at
+// each spot from the heading it has.
+template <class Water, class Bottom, class Clear>
+std::optional<DeepPlace> ChooseDeepWater(const Box& box, const Boat& b, Vec3 from, float heading, Water&& water, Bottom&& bottom, Clear&& clear)
+{
+    for (const Vec3 offset : RingOffsets(kSubmarineStep, kSubmarineReach)) {
+        const Vec3 at = from + offset;
+        const std::optional<float> surface = water(at);
+        if (!surface) continue;
+        const auto deep = [&](Vec3 p) {
+            const std::optional<float> ground = bottom(p, *surface);
+            return ground && *ground <= *surface - b.draft - kBottomClearance;
+        };
+        if (!deep(at)) continue;
+        const Vec3 keel{at.x, at.y, *surface - b.draft};
+        for (int i = 0; i < kHeadings; ++i) {
+            const float turn = float(i) * 2.0F * std::numbers::pi_v<float> / float(kHeadings);
+            const Basis yaw = RotateZ(-(heading + turn));
+            if (std::ranges::all_of(FootprintSamples(box), [&](Vec3 p) { return deep(at + yaw.Apply({p.x, p.y, 0})); }) && clear(keel, turn))
+                return DeepPlace{keel, turn};
+        }
+    }
+    return std::nullopt;
+}
+
+// Aground: the highest ground under it (`bottom`) is over where its keel floats, the throttle is held and it goes nowhere.
+// Its driver is told once that has lasted kAgroundSeconds, and again every kAgroundAgain.
+inline constexpr float kAgroundSeconds = 1.5F, kAgroundAgain = 12.0F, kAgroundSpeed = 0.7F, kAgroundThrottle = 0.3F;
+inline bool Aground(const Boat& b, float surface, std::optional<float> bottom, float throttle, float speed)
+{
+    return bottom && *bottom > surface - b.draft && std::abs(throttle) >= kAgroundThrottle && speed < kAgroundSpeed;
+}
+
+// The chase view goes round behind a submarine as its driver's eye goes under (seconds, and the look pitch: positive is
+// down), looking along it from a little over it.
+inline constexpr float kBehindSeconds = 1.5F, kBehindPitch = 0.05F;
+
+// How much of the armed vehicles' raise (kChaseRaise) is left with the eye so deep: none from kEyeUnder down.
+inline float RaiseLeft(float eyeDepth)
+{
+    const float s = std::clamp(eyeDepth / kEyeUnder, 0.0F, 1.0F);
+    return 1.0F - s * s * (3.0F - 2.0F * s);
+}
+
+// Past this depth (game units) its deck is under, and it leaves no foam or spray.
+inline constexpr float kWakeDepth = 150.0F;
+
 // A parked boat over water deep enough floats level with its keel at the draft; one in the shallows or on land stays
 // where it is. `ground` is the height of the bottom under it, none past the picks' reach.
 inline std::optional<float> FloatingZ(const Boat& b, std::optional<float> water, std::optional<float> ground)
@@ -251,6 +398,17 @@ std::optional<Vec3> ChooseOpenWater(const Box& box, const Boat& b, Ground&& grou
         if (std::ranges::all_of(FootprintSamples(box), [&](Vec3 at) { return deep(offset, at); })) return Vec3{offset.x, offset.y, water - b.draft};
     return std::nullopt;
 }
+
+// The long pier's one berth, in its frame: a ship lies across its end (tools/make_workshop.py long_pier runs out along
+// +Y), its origin on the pier's line and its side this far off. By the hull: yards and planes may reach over the quay.
+inline constexpr float kLongPierEnd = 4617.0F, kLongPierGap = 40.0F;
+// A ferry lies bow on to it, far enough off for its ramp to reach up onto the pier and lie nearly flat.
+inline constexpr float kFerryPierGap = 225.0F;
+inline Vec3 LongPierBerth(const Boat& b)
+{
+    return {0, kLongPierEnd + (b.ferry && !b.ferry->ramps.empty() ? kFerryPierGap + b.halfLength : kLongPierGap + b.halfBeam), 0};
+}
+inline Box HullBox(const Boat& b) { return {{-b.halfBeam, -b.halfLength, 0}, {b.halfBeam, b.halfLength, b.draft}}; }
 
 // A lone boat terminal's place for a new boat (Vehicles.cpp BuildAtBay): the nearest of `offsets` (x and y round the
 // terminal, its heading's frame, nearest first) where `water(x, y)` finds a surface (its height over the terminal's

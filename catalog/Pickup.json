@@ -26,7 +26,7 @@
         "SeventySix.esm|1B8AA5", "SeventySix.esm|2087DA", "SeventySix.esm|21DBB9", "SeventySix.esm|21DBBA",
         "SeventySix.esm|21DBBB", "SeventySix.esm|21DBBC", "SeventySix.esm|80CF0D"],
       "first_person_eye": [0.0, -14.0, -2.4],
-      "seats": [ { "offset": [0.0, 0.0, 0.0] }, { "offset": [0.543, -1.922, 0.457], "stand": true }, { "offset": [-0.543, -1.922, 0.457], "stand": true }, { "offset": [0.543, -2.707, 0.457], "stand": true }, { "offset": [-0.543, -2.707, 0.457], "stand": true } ],
+      "seats": [ { "offset": [0.0, 0.0, 0.0] }, { "offset": [1.077, -1.921, 0.05], "facing_deg": -90, "footrest": { "left": [31.5, -120.0, 81.5], "right": [31.5, -100.0, 81.5] }, "dog": [25.5, -110.0, 81.5] }, { "offset": [-1.08, -1.921, 0.05], "facing_deg": 90, "footrest": { "left": [-31.5, -100.0, 81.5], "right": [-31.5, -120.0, 81.5] }, "dog": [-25.5, -110.0, 81.5] }, { "offset": [1.077, -2.707, 0.05], "facing_deg": -90, "footrest": { "left": [31.5, -175.0, 81.5], "right": [31.5, -155.0, 81.5] }, "dog": [25.5, -165.0, 81.5] }, { "offset": [-1.08, -2.707, 0.05], "facing_deg": 90, "footrest": { "left": [-31.5, -155.0, 81.5], "right": [-31.5, -175.0, 81.5] }, "dog": [-25.5, -165.0, 81.5] } ],
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0 },
         { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.0 },

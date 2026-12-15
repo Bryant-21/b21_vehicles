@@ -50,6 +50,7 @@
       "trailer": {
         "form": "B21_Vehicles76.esp|000935",
         "editor_id": "B21_Veh76_RaiderTrailer",
+        "own_wheels": true,
         "hitch": [0.0, -233.25, 113.4],
         "kingpin": [-0.26, 16.75, 98.4],
         "axle": [0.0, -620.5, 43.36],

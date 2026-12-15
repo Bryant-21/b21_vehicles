@@ -7,10 +7,12 @@
 
 #include <array>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fusionui::screens::hudlayout {
     namespace hl = core::hudlayout;
+    namespace le = fusionhud::layouteditor;
 
     class Editor {
     public:
@@ -20,39 +22,43 @@ namespace fusionui::screens::hudlayout {
         void Open();
         Result Draw(const hud::Palette& palette = {});
 
-        // For previews and tests: select a component as a click would.
-        void Select(hl::Id id) {
-            selected_ = {id};
-            reveal_ = id;
+        // For previews and tests: select a piece by its key as a click would.
+        void Select(std::string_view key) {
+            selected_ = {std::string(key)};
+            reveal_ = key;
         }
-        void HideWhileEditing(hl::Id id) { editorHidden_[static_cast<std::size_t>(id)] = true; }
+        void HideWhileEditing(std::string_view key) { editorHidden_.emplace(key); }
 
     private:
         void Commit();
         bool Save();
         void LoadPresets();
         void DrawSamples(const hud::Palette& palette) const;
-        void HandleCanvas(const std::array<hl::Rect, hl::kCount>& boxes, float base);
+        void AddMissing();
+        void CollectPieces();
+        void HandleCanvas(float base);
         void HandleKeys(Result& result);
-        void DrawOverlay(const std::array<hl::Rect, hl::kCount>& boxes, float base) const;
-        void DrawPanel(Result& result, float base, const std::array<hl::Rect, hl::kCount>& defaults);
-        void DrawList(const std::vector<fusionhud::layouteditor::Row>& rows);
+        void DrawOverlay(float base) const;
+        void DrawPanel(Result& result, float base);
+        void DrawList(const std::vector<le::Row>& rows);
         void DrawSelection();
-        void Pick(hl::Id id, bool add);
-        bool Selected(hl::Id id) const;
+        void Pick(const std::string& key, bool add);
+        bool Selected(const std::string& key) const;
+        const le::Piece* Find(const std::string& key) const;
+        bool Hideable(const std::string& key) const;
 
         hl::Family family_{};
-        hl::Layout working_, dragOrigin_;
-        hl::History history_;
-        std::vector<hl::Id> selected_;
-        std::array<bool, hl::kCount> editorHidden_{};
+        le::Layout working_, dragOrigin_;
+        le::History history_;
+        std::vector<le::Piece> pieces_;  // as this frame drew them
+        std::vector<std::string> selected_;
+        le::Keys editorHidden_;
         bool grid_ = true, snap_ = true, dragging_ = false, opened_ = false, panelMinimized_ = false, presetsOpen_ = false;
-        std::array<bool, fusionhud::layouteditor::kAreaCount> areaOpen_{};
-        hl::Id reveal_ = hl::Id::None, listHovered_ = hl::Id::None;
+        std::array<bool, le::kAreaCount> areaOpen_{};
+        std::string reveal_, listHovered_, hovered_;
         ImVec2 dragStart_{}, panelSize_{};  // panelSize_: the full panel's size, put back on restore
         hl::Rect dragBox_{}, panel_{};
         float guideX_ = -1, guideY_ = -1;
-        hl::Id hovered_ = hl::Id::None;
         std::vector<std::string> presets_;
         char presetName_[48]{};
         std::string status_;

@@ -95,7 +95,7 @@ inline float ThrottleAsked(float throttle, const Controls& c, bool grounded, boo
 }
 
 // The vehicle bindings plus descend: Ctrl / LB (the survey pulse in a car) put a plane's nose down and take a
-// rotorcraft down. L / B (a loader's lift) land a rotorcraft. A plane's rudder is Z / C and the D-pad's left and right.
+// rotorcraft down. L lands a rotorcraft (the gamepad: ExitTapped). A plane's rudder is Z / C and the D-pad's left and right.
 inline Control MapPlaneButton(Device device, std::uint32_t code, bool rudder = false)
 {
     if (rudder) {
@@ -103,13 +103,19 @@ inline Control MapPlaneButton(Device device, std::uint32_t code, bool rudder = f
         if ((device == Device::kKeyboard && code == codes::kC) || (device == Device::kGamepad && code == codes::kDpadRight)) return Control::kRudderRight;
     }
     const bool descend = (device == Device::kKeyboard && code == codes::kLControl) || (device == Device::kGamepad && code == codes::kLShoulder);
-    const bool land = (device == Device::kKeyboard && code == codes::kL) || (device == Device::kGamepad && code == codes::kBButton);
-    return descend ? Control::kDescend : land ? Control::kLand : MapButton(device, code);
+    return descend ? Control::kDescend : MapButton(device, code);
 }
 
 // World velocity (m/s) and angular velocity (rad/s) of the chassis.
 struct Motion {
     Vec3 velocity, spin;
+};
+
+// What is left of each wing (1 whole, 0 shot off; VatsBridge.h WingsOf): the lift falls with it, and the whole wing rolls
+// the plane over the lost one at kWingLossRoll (rad/s), harder than the trim levels it.
+inline constexpr float kWingLossRoll = 0.6F;
+struct Wings {
+    float left = 1, right = 1;
 };
 
 // The share of the weight the wings carry at `along` m/s along the nose.
@@ -153,7 +159,7 @@ inline Motion Taxi(const Basis& chassis, Motion m, const Controls& c, float thro
 // angle, the load of a turn up to 60 degrees of bank included, and holds it level inverted; the keys pull the nose
 // off the path from there, no further than the pitch rate turns the path.
 // The nose follows the path (the tail), so a stalled plane's drops by itself. Nothing limits the pitch or the bank.
-inline Motion Fly(const Basis& chassis, Motion m, const Controls& c, float throttle, bool grounded, float gravity, float dt, const Tuning& t = {})
+inline Motion Fly(const Basis& chassis, Motion m, const Controls& c, float throttle, bool grounded, float gravity, float dt, const Tuning& t = {}, Wings wings = {})
 {
     if (grounded) return Taxi(chassis, m, c, throttle, gravity, dt, t);
     const Vec3 forward = chassis.c1, right = chassis.c0, up = chassis.c2;
@@ -177,7 +183,7 @@ inline Motion Fly(const Basis& chassis, Motion m, const Controls& c, float throt
     const float room = std::max(kMostPull - std::copysign(trim, c.pitch * trim), 0.1F) * (c.pitch < 0 ? 0.5F : 1.0F);
     const float pull = c.pitch * std::min(room, t.pitchRate * speed / (gravity * some));
     const float angle = trim + attack / kStallAngle;
-    const float lift = most * WingLift(angle);
+    const float lift = most * WingLift(angle) * (wings.left + wings.right) * 0.5F;
 
     Vec3 push = forward * (t.thrust * throttle) + lifting * (gravity * lift) - right * (gravity * most * kSideForce * slip);
     const float drag = t.Drag() * (c.brake ? kAirBrake : 1.0F) * speed * speed + gravity * (kInducedDrag * std::max(lift * lift - 1.0F, 0.0F) / some +
@@ -192,7 +198,8 @@ inline Motion Fly(const Basis& chassis, Motion m, const Controls& c, float throt
     const float pitchRate = Dot(turning, right) + aim(pull * kStallAngle - attack);
     const float yawRate = Dot(turning, up) - aim(slip + c.rudder * kRudderAngle);
     const bool letGo = c.turn == 0 && c.pitch == 0;
-    const float rollRate = (c.turn * t.rollRate + c.rudder * kRudderRoll) * soft - (letGo ? kTrim * BankOf(chassis) * level : 0.0F);
+    const float rollRate = (c.turn * t.rollRate + c.rudder * kRudderRoll) * soft - (letGo ? kTrim * BankOf(chassis) * level : 0.0F) +
+        (wings.left - wings.right) * kWingLossRoll * soft;
     const float lag = std::exp(-kResponse * nimble * dt);
     const auto eased = [&](float rate, Vec3 axis) { return axis * (rate + (std::clamp(Dot(m.spin, axis), -kMostSpin, kMostSpin) - rate) * lag); };
     return {v, eased(pitchRate, right) + eased(rollRate, forward) + eased(yawRate, up)};

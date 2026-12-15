@@ -33,11 +33,8 @@ inline std::uint32_t TrunkFits(float stored, float unitWeight, std::uint32_t cou
     return room <= 0.0 ? 0 : static_cast<std::uint32_t>(std::min<double>(count, std::floor(room / unitWeight)));
 }
 
-// Whether Customize has anything to choose: two paints for the vehicle or its trailer, a horn or a drive layout.
-inline bool Customizable(const Config& c)
-{
-    return c.paints.size() > 1 || (c.trailer && c.trailer->vehicle.paints.size() > 1) || c.sounds.contains("horn") || DriveChoosable(c);
-}
+// Whether Customize has anything to choose: a horn or a drive layout. Paint is a garage's (Repair.cpp).
+inline bool Customizable(const Config& c) { return c.sounds.contains("horn") || DriveChoosable(c); }
 
 // Customize's Drive row: its values in DriveLayout's order, the first naming the catalog's own ("Default (Rear)").
 inline constexpr std::array<std::string_view, 4> kDriveRow{"Default", "Front", "Rear", "All wheels"};
@@ -105,15 +102,32 @@ inline std::optional<std::size_t> CarportPaint(const std::vector<Paint>& paints,
     return worn == paints.end() ? std::nullopt : std::optional{static_cast<std::size_t>(worn - paints.begin())};
 }
 
-// A material path as a swap compares it: lower case, without a leading "data\" or "materials\".
+// A material path as a swap compares it: lower case, without a leading "data\" or "materials\". Our copy of one of the
+// game's materials (tools/own_materials.py) is the game's, so a hulk in the world still matches the paint it wears.
 inline std::string MaterialKey(std::string_view path)
 {
     std::string out(path);
     std::ranges::transform(out, out.begin(), [](unsigned char c) { return c == '/' ? '\\' : static_cast<char>(std::tolower(c)); });
-    for (const std::string_view prefix : {"data\\", "materials\\"})
+    for (const std::string_view prefix : {"data\\", "materials\\", "b21_vehicles\\fo4\\"})
         if (out.starts_with(prefix)) out.erase(0, prefix.size());
     return out;
 }
+
+// Fallout4.esm's and SeventySix.esm's swaps that were paints until our models got their own materials, and ours in their
+// place: saves still hold the old ones.
+struct RetiredPaint {
+    std::string_view plugin;
+    std::uint32_t local;
+    std::string_view ownPlugin;
+    std::uint32_t own;
+};
+inline constexpr std::array<RetiredPaint, 12> kRetiredPaints{{
+    {"Fallout4.esm", 0x0A8488, "B21_Vehicles.esp", 0xEA0}, {"Fallout4.esm", 0x0A8489, "B21_Vehicles.esp", 0xEA1},
+    {"Fallout4.esm", 0x0A848A, "B21_Vehicles.esp", 0xEA2}, {"Fallout4.esm", 0x0A848B, "B21_Vehicles.esp", 0xEA3},
+    {"Fallout4.esm", 0x0A848C, "B21_Vehicles.esp", 0xEA4}, {"Fallout4.esm", 0x0A848D, "B21_Vehicles.esp", 0xEA5},
+    {"Fallout4.esm", 0x0A848E, "B21_Vehicles.esp", 0xEA6}, {"Fallout4.esm", 0x127359, "B21_Vehicles.esp", 0xEA7},
+    {"Fallout4.esm", 0x1CFDC9, "B21_Vehicles.esp", 0xEA8}, {"Fallout4.esm", 0x1A6398, "B21_Vehicles.esp", 0xEA9},
+    {"SeventySix.esm", 0x2A91BA, "B21_Vehicles76.esp", 0x8E3}, {"SeventySix.esm", 0x2A91D5, "B21_Vehicles76.esp", 0x8E4}}};
 
 // Whether any paint's look (`looks[i]`, as HulkPaint takes them) has a material of `hulk`.
 inline bool SharesAny(const std::vector<std::vector<std::string>>& looks, const std::vector<std::string>& hulk)
@@ -140,9 +154,7 @@ inline std::optional<std::size_t> HulkPaint(const std::vector<Paint>& paints, co
     return postwar == paints.end() ? std::nullopt : std::optional{static_cast<std::size_t>(postwar - paints.begin())};
 }
 
-// Repainting (Customize's Paint and Trailer Paint rows) costs a little adhesive and oil, scrapped from junk as repairs
-// are: once a visit to the menu, on the first step away from the paint it opened with. Stepping back to that paint, any
-// step after the bill is paid, [Vehicles] bPaintCost off and god mode cost nothing.
+// A coat of paint at a garage costs a little adhesive and oil, scrapped from junk as repairs are; nothing with [Vehicles]
+// bPaintCost off or in god mode.
 inline constexpr std::uint32_t kPaintAdhesive = 2, kPaintOil = 2;
-inline bool PaintCharges(bool enabled, bool godMode, bool paid, bool backToOpened) { return enabled && !godMode && !paid && !backToOpened; }
 }

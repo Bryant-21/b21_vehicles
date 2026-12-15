@@ -15,9 +15,9 @@
       "first_person_eye": [0.0, -7.0, -1.8],
       "seats": [ { "marker": "DriverSeat", "offset": [-0.643, 1.33, 1.6] }, { "marker": "PassengerSeat", "offset": [0.643, 1.33, 1.6] } ],
       "wheels": [
-        { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0, "width": 0.121, "suspension_strength": 39.9,
+        { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0, "width": 0.54, "suspension_strength": 39.9,
           "damping_compression": 5.75, "damping_relaxation": 5.75 },
-        { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.0, "width": 0.121, "suspension_strength": 39.9,
+        { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.0, "width": 0.54, "suspension_strength": 39.9,
           "damping_compression": 5.75, "damping_relaxation": 5.75 },
         { "node": "WheelML", "axle": 1, "torque_ratio": 0.25 },
         { "node": "WheelMR", "axle": 1, "torque_ratio": 0.25 },

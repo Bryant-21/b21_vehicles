@@ -36,6 +36,15 @@ inline float HitchPitch(Vec3 hitch, Vec3 kingpin, Vec3 axle)
 // (FO4's heading sense): positive swings its nose to the truck's right.
 inline float Articulation(const Basis& truck, const Basis& trailer) { return Heading(truck.ApplyInverse(trailer.c1)); }
 
+// The rate (rad/s, as Articulation grows) a trailer turned `articulation` from straight behind may keep of `rate`, held
+// within `limit` (radians): slower the nearer it gets, and past it back in. Away from the limit it is `rate`.
+inline float FoldRate(float articulation, float rate, float limit)
+{
+    constexpr float kSlowing = 8.0F, kFastestBack = 1.0F;
+    const float side = articulation < 0 ? -1.0F : 1.0F;
+    return side * std::min(side * rate, std::max((limit - std::abs(articulation)) * kSlowing, -kFastestBack));
+}
+
 // The trailer hitched to a truck at `truck`: turned `articulation` from straight behind it, kingpin on the hitch,
 // pitched about the kingpin so its wheels' middle (`axle`) stands at its own height.
 inline Pose HitchedPose(const Pose& truck, const Trailer& t, float articulation)
@@ -75,6 +84,30 @@ inline float HitchGap(Vec3 truck, float truckHeading, Vec3 trailer, float traile
 {
     const Vec3 d = trailer + RotateZ(-trailerHeading).Apply(t.kingpin) - truck - RotateZ(-truckHeading).Apply(t.hitch);
     return std::hypot(d.x, d.y);
+}
+
+// The place on a trailer the next companion takes, one that sits a seat before a standing place: `fits` a person or a dog, as for
+// RideOf; a super mutant, a robot or power armor only stands.
+template <class Taken>
+std::optional<std::size_t> PlaceOnTrailer(const Trailer& t, bool fits, Taken&& taken)
+{
+    for (const bool stand : {false, true})
+        for (std::size_t i = 0; i < t.seats.size(); ++i)
+            if (t.seats[i].stand == stand && (stand || fits) && !taken(i)) return i;
+    return std::nullopt;
+}
+
+// Whether a vehicle of `box` bounds may be parked on it: one that stands on its wheels, with nothing behind it but a dog's cart.
+inline bool Takes(const Trailer::Carry& carry, const Config& c, const Box& box)
+{
+    return !c.boat && !c.airship && !c.mech && !c.plane && !c.rotor && !c.hover && (!c.trailer || c.trailer->dog) && box.max.x - box.min.x <= carry.width &&
+           box.max.y - box.min.y <= carry.length;
+}
+
+// Where its origin goes, the trailer's frame: its front end against the stop, between the rails, on its wheels.
+inline Vec3 StandsOn(const Trailer::Carry& carry, const Config& c, const Box& box)
+{
+    return carry.front + Vec3{-0.5F * (box.min.x + box.max.x), -box.max.y, c.stance};
 }
 
 // What becomes of a vehicle's trailer: placed (or kept, put back behind if adrift), kept as it is (none placed), or

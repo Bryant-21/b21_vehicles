@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles.esp|000E10": {
+      "editor_id": "B21_Veh_Ferry",
+      "build_class": "big_boat",
+      "trunk": 400,
+      "health": 5000, "explosion": "Fallout4.esm|023D3B", "wreck": "B21_Vehicles.esp|000E11", "fuel_rate": 1.2, "fuel_type": "coolant",
+      "repair": { "steel": 120, "rubber": 10, "oil": 20, "gears": 16, "screws": 40, "circuitry": 4 },
+      "paints": [ { "name": "White and Blue", "swap": "B21_Vehicles.esp|000E1C" }, { "name": "White and Red", "swap": "B21_Vehicles.esp|000E12" }, { "name": "Harbor Green", "swap": "B21_Vehicles.esp|000E13" },
+                  { "name": "Red and White", "swap": "B21_Vehicles.esp|000E14" }, { "name": "Orange and Black", "swap": "B21_Vehicles.esp|000E15" },
+                  { "name": "Yellow and Black", "swap": "B21_Vehicles.esp|000E16" }, { "name": "Blue and White", "swap": "B21_Vehicles.esp|000E17" },
+                  { "name": "Sky Blue and Navy", "swap": "B21_Vehicles.esp|000E18" }, { "name": "Grey", "swap": "B21_Vehicles.esp|000E19" },
+                  { "name": "Army Green", "swap": "B21_Vehicles.esp|000E1A" }, { "name": "Black and Red", "swap": "B21_Vehicles.esp|000E1B" } ],
+      "first_person_eye": [0.0, -20.0, 3.0], "first_person_pitch": 8.0,
+      "chase_distance": 3200.0,
+      "boat": { "draft": 48.0, "half_beam": 615.0, "half_length": 1005.0, "propeller": [0.0, -900.0, 10.0],
+                "thrust": 0.5, "top_speed_kmh": 20.0, "turn_deg_per_s": 6.0, "smoke": "B21Veh_Smoke",
+                "ferry": { "deck_min": [-510.0, -1000.0, 100.0], "deck_max": [480.0, 1000.0, 100.0], "house_min": [300.0, -178.0, 100.0], "house_max": [600.0, 178.0, 315.0],
+                           "exit": [430.0, -75.0, 324.0], "flat_length": 880.0, "end_rise": 34.0,
+                           "ramps": { "length": 280.0, "half_width": 480.0,
+                                      "hinges": [ { "node": "B21Veh_RampFore", "at": [-15.0, 985.0, 100.0] }, { "node": "B21Veh_RampAft", "at": [-15.0, -985.0, 100.0] } ] } } },
+      "seats": [ { "marker": "Helm", "offset": [0.0, 0.0, 0.0] }, { "offset": [0.643, -0.885, -0.453], "stand": true }, { "offset": [-0.857, -0.6, -0.453], "stand": true },
+                 { "offset": [1.143, -1.457, -0.453], "stand": true }, { "offset": [-0.286, -1.6, -0.453], "stand": true },
+                 { "offset": [2.0, -1.314, -0.553], "stand": true }, { "offset": [2.0, 0.972, -0.553], "stand": true } ],
+      "rider": { "lean_deg_per_g": 0.0, "roof": 618.0,
+                 "feet": { "left": [393.0, -1.1, 322.0], "right": [417.0, -1.1, 322.0] },
+                 "steering": { "node": "Steering", "axis": [0.0, 1.0, 0.0], "turn_deg": 120.0,
+                               "left_hand": [-18.2, 0.0, 10.5], "right_hand": [18.2, 0.0, 10.5], "grip_radius": 1.25 } },
+      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[330.0, 190.4, 636.0], [470.0, 190.4, 636.0]] } },
+      "sounds": {
+        "water_idle": { "start_sndr": "B21_Vehicles.esp|000C60", "rtpc": "speed", "throttle_db": [-40, 40] },
+        "water": { "start_sndr": "B21_Vehicles.esp|000C61", "rtpc": "speed", "pitch": [0.8, 1.2], "throttle_db": [40, -40] },
+        "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" }, "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" },
+        "horn": { "start_sndr": "B21_Vehicles.esp|000836" },
+        "engine_start": { "start_sndr": "B21_Vehicles.esp|000E1D", "loops_after": 0.7 },
+        "idle": { "start_sndr": "B21_Vehicles.esp|000E1E", "rtpc": "throttle", "pitch": [0.8, 1.0] },
+        "motor": { "start_sndr": "B21_Vehicles.esp|000E1F", "stop_sndr": "B21_Vehicles.esp|000E20", "rtpc": "throttle", "pitch": [0.75, 1.1] },
+        "lift": { "start_sndr": "B21_Vehicles.esp|000843", "stop_sndr": "B21_Vehicles.esp|000844" }
+      },
+      "back": true,
+      "physics": {
+        "chassis": { "mass": 300000.0, "unit_inertia_yaw": 100.0, "unit_inertia_roll": 28.0, "unit_inertia_pitch": 75.0 },
+        "driver_input": { "steer_seconds": 0.6 },
+        "transmission": { "gear_ratios": [1.0], "top_speed_kmh": 20.0 }
+      }
+    }
+  }
+}

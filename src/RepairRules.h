@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -172,8 +173,8 @@ inline menu::Option Describe(const Way& way, float condition, bool wreck, bool p
 
 // A burned-out vanilla hulk (a catalog's `hulks`) restored into that vehicle costs this many of its full repairs, times
 // [Vehicles] fRestoreCost, and its catalog's `restore_items`; a wreck of its own is rebuilt for kRebuildFactor. The
-// tank, the costliest, takes 200 steel.
-inline constexpr float kRestoreFactor = 2.5F;
+// tank, the costliest, takes 160 steel. 2.5 until the user found it steep (2026-12-14).
+inline constexpr float kRestoreFactor = 2.0F;
 // fRestoreCost's range.
 inline constexpr float kMinRestoreScale = 0.1F, kMaxRestoreScale = 10.0F;
 
@@ -332,15 +333,39 @@ struct BuiltSound {
 inline BuiltSound BuiltSoundOf(bool boat, float distance) { return {boat ? 0x16EB60U : 0x020A53U, distance <= kBuiltEarshot}; }
 
 
+// The compass word for a way (dx east, dy north).
+inline std::string_view CompassWay(float dx, float dy)
+{
+    static constexpr std::array<std::string_view, 8> kWays{"north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"};
+    const float bearing = std::atan2(dx, dy) * 180.0F / 3.14159265F;  // clockwise from north
+    return kWays[static_cast<std::size_t>(std::lround((bearing < 0 ? bearing + 360.0F : bearing) / 45.0F)) % kWays.size()];
+}
+
+// How far and which way (dx east, dy north, game units: 70 a metre): "49 m north-west".
+inline std::string FarAndWay(float dx, float dy, bool imperial)
+{
+    const float metres = std::hypot(dx, dy) / 70.0F;
+    const auto way = CompassWay(dx, dy);
+    return imperial ? i18n::Format("{:.0f} ft {}", metres * 3.28084F, i18n::Text(way)) : i18n::Format("{:.0f} m {}", metres, i18n::Text(way));
+}
+
+// Why a submarine will not move, or could not be moved: `deep` is the way to the nearest water deep enough for it (east,
+// north), none if there is none in reach. `driven`: the unstuck key takes it there.
+inline std::string ShallowNotice(std::string_view name, std::optional<std::array<float, 2>> deep, bool driven, bool imperial)
+{
+    if (!deep) return i18n::Format("The water here is too shallow for {}, and there is none deep enough nearby.", name);
+    const auto where = FarAndWay((*deep)[0], (*deep)[1], imperial);
+    return driven ? i18n::Format("The water here is too shallow for {}. Deep water is {}: hold U (D-pad down) to move there.", name, where)
+                  : i18n::Format("The water here is too shallow for {}. Deep water is {}.", name, where);
+}
+
 // What a terminal says when it has built a vehicle, since a boat can be placed out of sight: its name, how far and
 // which way from the player (dx east, dy north, game units: 70 a metre).
 inline std::string BuiltNotice(std::string_view name, float dx, float dy, bool imperial)
 {
     const float metres = std::hypot(dx, dy) / 70.0F;
     if (metres < 5.0F) return i18n::Format("{} built.", name);
-    static constexpr std::array<std::string_view, 8> kWays{"north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"};
-    const float bearing = std::atan2(dx, dy) * 180.0F / 3.14159265F;  // clockwise from north
-    const auto way = kWays[static_cast<std::size_t>(std::lround((bearing < 0 ? bearing + 360.0F : bearing) / 45.0F)) % kWays.size()];
+    const auto way = CompassWay(dx, dy);
     return imperial ? i18n::Format("{} built {:.0f} ft {}.", name, metres * 3.28084F, i18n::Text(way))
                     : i18n::Format("{} built {:.0f} m {}.", name, metres, i18n::Text(way));
 }

@@ -28,8 +28,111 @@ inline constexpr std::array<std::array<float, 2>, 13> kPath{{{459, -1339}, {432,
 // away from the boarding deck, and is there at kGrip; the arm only lifts clear of it, by this share of its way down.
 inline constexpr float kLevelAhead = 2000.0F, kLevelAside = 900.0F, kLevelLift = -0.15F;
 
+// One that stands on top of the ship (`roof`) comes down onto its wheels from this far astern and up, and takes off ahead.
+inline constexpr float kRoofAlong = 1800.0F, kRoofUp = 1200.0F;
+
+// One that stands on a carrier's deck does the same, steeper, so it clears the one parked behind or ahead of it.
+inline constexpr float kDeckAlong = 900.0F;
+
 // What the raised arm grips, from the dock.
 inline constexpr Vec3 kGripPoint{0, -640, 430};
+
+// Why the shipyard cannot hang an owned aircraft in a dock at once (Vehicles.cpp HangInDock); kNotListed: it is none of
+// its business (a car, a boat, an airship, or one that already hangs in a dock).
+enum class Refusal : std::uint8_t { kNone, kNotListed, kNoModel, kNoFit, kWrecked, kRidden, kNoBay, kTooLow, kDocked, kHeld, kOnFerry, kLaden, kWrongPlace };
+
+// What it stands for of one owned vehicle: `room` is whether a free dock has the height its path needs (RoomUnder).
+struct Away {
+    bool aircraft = false, docked = false, model = true, fits = false, wrecked = false, ridden = false;
+    std::size_t freeDocks = 0;
+    bool room = false;
+};
+
+// An airship docks at a ramp, and a rocket ship lands only on water.
+inline bool IsAircraft(const Config& c) { return (c.plane || c.rotor) && !c.airship && !RocketShip(c); }
+
+inline Refusal RefusalOf(const Away& a)
+{
+    if (!a.aircraft || a.docked) return Refusal::kNotListed;
+    if (!a.model) return Refusal::kNoModel;
+    if (!a.fits) return Refusal::kNoFit;
+    if (a.wrecked) return Refusal::kWrecked;
+    if (a.ridden) return Refusal::kRidden;
+    if (a.freeDocks == 0) return Refusal::kNoBay;
+    return a.room ? Refusal::kNone : Refusal::kTooLow;
+}
+
+// The same for a workshop bay's terminal (Vehicles.cpp RecallToBay). `listed`: the player's.
+struct FromBay {
+    bool listed = false, wrecked = false, ridden = false, docked = false, held = false, onFerry = false, laden = false, wrongPlace = false, room = true;
+};
+
+inline Refusal RefusalOf(const FromBay& a)
+{
+    if (!a.listed) return Refusal::kNotListed;
+    if (a.wrongPlace) return Refusal::kWrongPlace;
+    if (a.wrecked) return Refusal::kWrecked;
+    if (a.ridden) return Refusal::kRidden;
+    if (a.docked) return Refusal::kDocked;
+    if (a.held) return Refusal::kHeld;
+    if (a.onFerry) return Refusal::kOnFerry;
+    if (a.laden) return Refusal::kLaden;
+    return a.room ? Refusal::kNone : Refusal::kNoBay;
+}
+
+// The workshop items that take a vehicle of `box` bounds (Builds), for the terminal of one that does not.
+inline std::string PlacesFor(const Config& config, const Box& box)
+{
+    if (config.airship) return i18n::Text("Needs a mooring tower");
+    if (config.boat) return i18n::Text("Needs a pier");
+    if (config.rotor) return i18n::Text("Needs a helipad or landing strip");
+    if (config.plane) return i18n::Text("Needs a landing strip");
+    const bool garage = Builds(kLargeGarage, config, box);
+    if (Builds(kCarport, config, box)) return i18n::Text(garage ? "Needs a carport, garage or motor pool" : "Needs a carport or motor pool");
+    return i18n::Text(garage ? "Needs a large garage or motor pool" : "Needs a motor pool");
+}
+
+// Why an owned vehicle cannot come now; empty when it can, or for what hangs on the vehicle (Repair.cpp WhyNot).
+inline std::string RefusalText(Refusal why)
+{
+    switch (why) {
+    case Refusal::kNoModel: return i18n::Text("Model not installed");
+    case Refusal::kNoFit: return i18n::Text("Does not fit the docks");
+    case Refusal::kWrecked: return i18n::Text("Wrecked");
+    case Refusal::kRidden: return i18n::Text("In use");
+    case Refusal::kNoBay: return i18n::Text("No free docking bay");
+    case Refusal::kTooLow: return i18n::Text("Airship too low");
+    case Refusal::kDocked: return i18n::Text("Already docked");
+    case Refusal::kHeld: return i18n::Text("Held by a crane or the UFO");
+    case Refusal::kOnFerry: return i18n::Text("Aboard a ship");
+    case Refusal::kLaden: return i18n::Text("Vehicles aboard");
+    default: return {};
+    }
+}
+
+// How far off it is, game units in, as the driving HUD's units go.
+inline std::string DistanceText(float units, bool imperial)
+{
+    const float metres = units / 70.0F;
+    if (imperial) {
+        const float feet = metres * 3.28084F;
+        return feet < 1000.0F ? i18n::Format("{:.0f} ft", feet) : i18n::Format("{:.1f} mi", feet / 5280.0F);
+    }
+    return metres < 1000.0F ? i18n::Format("{:.0f} m", metres) : i18n::Format("{:.1f} km", metres / 1000.0F);
+}
+
+// An owned vehicle's row: where it is, or why it cannot come.
+inline menu::Option DescribeRecall(std::string name, std::string where, Refusal why)
+{
+    if (why == Refusal::kNone) return {.label = std::move(name), .cost = std::move(where)};
+    return {.label = std::move(name), .cost = RefusalText(why), .note = i18n::Format("Where it is: {}", where), .enabled = false};
+}
+
+// The last row: the owned vehicles out of the game's memory (Owned.cpp Keep), which nothing can name or move.
+inline menu::Option DescribeOutOfReach(std::size_t count)
+{
+    return {.label = i18n::Format("Other vehicles out of reach: {}", count), .note = i18n::Text("Go near a vehicle once to recall it later."), .enabled = false};
+}
 
 inline float Ease(float x)
 {
@@ -87,10 +190,26 @@ inline float SpinLeft(float time, float rate)
     return rate * left * left / (2.0F * kFoldFrom);
 }
 
+// Whether the dock is of the vehicle's kind: an arm beside the deck, or the top of the ship. A flight deck takes both.
+inline bool Takes(const Dock& dock, const Docking& docking) { return dock.deck || dock.roof == docking.roof; }
+
+// A ship's docks: an airship's, or those on a carrier's deck.
+inline std::span<const Dock> DocksOf(const Config& c)
+{
+    if (c.airship) return c.airship->docks;
+    if (IsCarrier(c)) return c.boat->ferry->docks;
+    return {};
+}
+
+// Whether a vehicle stands on the dock on its wheels, landing from astern and leaving ahead; and how high over the ship's
+// origin it must then be flown in from, over all that is built on it.
+inline bool Stands(const Dock& dock, const Docking& docking) { return dock.deck || docking.roof; }
+inline float TopOf(const Config& c) { return c.airship ? c.airship->hullMax.z : c.boat->ferry->houseMax.z; }
+
 // The side (1 right, -1 left, from its nose-out heading) a level vehicle comes in from; 0 for one that comes up from below.
 inline float SideOf(const Dock& dock, const Docking& docking)
 {
-    if (!docking.level) return 0.0F;
+    if (!docking.level || dock.deck) return 0.0F;
     return RotateZ(-dock.at.heading).ApplyInverse(dock.exit - dock.at.at).x > 0 ? -1.0F : 1.0F;
 }
 
@@ -98,9 +217,13 @@ inline float SideOf(const Dock& dock, const Docking& docking)
 inline float HeadingOf(const Dock& dock, const Docking& docking) { return dock.at.heading + SideOf(dock, docking) * docking.splayDeg * kDegToRad; }
 
 // Where a vehicle whose model point `mark` sits on the dock has its origin, in the airship's frame. A level one's mark is
-// that of one coming in from the right.
-inline Vec3 Place(const Dock& dock, const Docking& docking, float time)
+// that of one coming in from the right. `leaving` is a roof one's take-off.
+inline Vec3 Place(const Dock& dock, const Docking& docking, float time, bool leaving = false)
 {
+    if (Stands(dock, docking)) {
+        const float left = 1.0F - Ease(time / kDocked), along = dock.deck ? kDeckAlong : kRoofAlong;
+        return dock.at.at + RotateZ(-dock.at.heading).Apply(Vec3{0, (leaving ? along : -along) * left * left, kRoofUp * left} - (dock.deck ? Vec3{} : docking.mark));
+    }
     const float side = SideOf(dock, docking);
     Vec3 mark = docking.mark, path = PathAt(time);
     if (side != 0) {

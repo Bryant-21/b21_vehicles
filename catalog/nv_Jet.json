@@ -4,6 +4,7 @@
     "B21_VehiclesNV.esp|000923": {
       "editor_id": "B21_VehNV_Jet",
       "build_class": "advanced_aircraft",
+      "vats": [ { "node": "WingL", "kind": "wing", "with": ["AileronL"] }, { "node": "WingR", "kind": "wing", "with": ["AileronR"] } ],
       "trunk": 10,
       "health": 1500, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 2.5,
       "dock_build": { "Fallout4.esm|00000F": 5000, "Fallout4.esm|075FE4": 4 },

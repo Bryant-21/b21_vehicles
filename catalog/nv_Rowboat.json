@@ -21,7 +21,7 @@
       "rider": { "lean_deg_per_g": 0.0,
                  "feet": { "left": [10.0, -23.0, 6.0], "right": [-10.0, -23.0, 6.0] },
                  "oars": { "left": "B21Veh_OarL", "right": "B21Veh_OarR", "handle": 43.0, "grip_radius": 2.5,
-                           "catch_deg": 18.0, "finish_deg": -18.0, "dip_deg": 26.0, "lift_deg": 15.0, "feather_deg": 80.0,
+                           "catch_deg": 18.0, "finish_deg": -18.0, "dip_deg": 26.0, "lift_deg": 3.0, "feather_deg": 80.0,
                            "min_strokes_per_min": 16.0, "max_strokes_per_min": 30.0, "lean_deg": 25.0 } },
       "wheels": [
         { "node": "BoatWheelFL", "axle": 0 },

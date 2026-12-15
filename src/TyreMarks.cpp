@@ -6,6 +6,7 @@
 #include "NiBasis.h"
 
 #include <RE/B/BSModelDB.h>
+#include <RE/B/BSPrecomputedVisibility.h>
 #include <RE/N/NiCloningProcess.h>
 #include <RE/N/NiUpdateData.h>
 
@@ -18,10 +19,10 @@ namespace vehicles::marks {
 namespace {
 // Meshes\B21_Vehicles\TyreMark.nif (in B21_Vehicles - Main.ba2): one BSTriShape in the strips' vertex format with an
 // alpha-blended effect shader whose texture (in B21_Vehicles - Textures.ba2) is the tread (white, its alpha the pattern).
-// WakeFoam.nif is the same with the foam's texture.
-enum class Kind : std::uint8_t { kTyre, kFoam };
-constexpr std::array<const char*, 2> kTemplates{"B21_Vehicles\\TyreMark.nif", "B21_Vehicles\\WakeFoam.nif"};
-constexpr std::array<const char*, 2> kNames{"tyre marks", "wake foam"};
+// WakeFoam.nif is the same with the foam's texture, TrackMark.nif with a tank track's links.
+enum class Kind : std::uint8_t { kTyre, kFoam, kTrack };
+constexpr std::array<const char*, 3> kTemplates{"B21_Vehicles\\TyreMark.nif", "B21_Vehicles\\WakeFoam.nif", "B21_Vehicles\\TrackMark.nif"};
+constexpr std::array<const char*, 3> kNames{"tyre marks", "wake foam", "track marks"};
 // A vehicle laid nothing for this long (no longer driven): its strips end, so they age and fade.
 constexpr double kStaleSeconds = 1.0;
 // A drifting chunk moves whole between rebuilds; it is rebuilt once a point may have strayed this far (game units) from
@@ -34,8 +35,8 @@ using CreateIndexBufferFn = RE::BSGraphics::IndexBuffer* (*)(RE::BSGraphics::Ren
 
 bool enabled = true;
 // A template could not be used: logged once, none of that kind this session.
-std::array<bool, 2> broken{};
-std::array<RE::NiPointer<RE::NiNode>, 2> sources;
+std::array<bool, 3> broken{};
+std::array<RE::NiPointer<RE::NiNode>, 3> sources;
 RE::BSGraphics::IndexBuffer* indexBuffer = nullptr;
 
 struct Chunk {
@@ -138,13 +139,29 @@ RE::NiPointer<RE::NiNode> Clone(Kind kind)
     cloning.scale = {1.0F, 1.0F, 1.0F};
     RE::NiPointer<RE::NiObject> copy{source->CreateClone(cloning)};
     source->ProcessClone(cloning);
-    return RE::NiPointer<RE::NiNode>(copy ? copy->IsNode() : nullptr);
+    RE::NiPointer<RE::NiNode> root(copy ? copy->IsNode() : nullptr);
+    // A cloned fade node starts faded out (BSFadeNode::Init), and the shape is registered without it (ShowInWorld), so
+    // nothing would fade it in: SetIgnoreFade(true) and TurnFadeNodeOn's writes, the same on OG and AE.
+    if (auto* fade = root ? root->IsFadeNode() : nullptr) {
+        fade->currentFade = fade->currentDecalFade = fade->previousMaxA = 1.0F;
+        fade->flags.flags |= 0x8000 | 0x2000000000;
+    }
+    return root;
 }
 
 void UpdateNode(RE::NiAVObject* node)
 {
     RE::NiUpdateData update;
     node->Update(update);
+}
+
+// FO4 draws nothing merely attached under a cell's 3D: what is no reference's has to join the dynamic visibility query.
+void ShowInWorld(RE::BSTriShape* shape, bool shown)
+{
+    using Fn = void (*)(RE::BSPrecomputedVisibility::MultiCellVisibilityData*, RE::NiAVObject*);
+    static REL::Relocation<Fn> add{ids::RegisterDynamicObject};
+    static REL::Relocation<Fn> remove{ids::UnregisterDynamicObject};
+    if (auto* visibility = RE::BSPrecomputedVisibility::MultiCellVisibilityData::GetSingleton()) (shown ? add : remove)(visibility, shape);
 }
 
 RE::TESObjectCELL* CellOf(const Chunk& c) { return c.cell ? RE::TESForm::GetFormByID<RE::TESObjectCELL>(c.cell) : nullptr; }
@@ -159,6 +176,8 @@ bool Attached(const Chunk& c)
 void Empty(Chunk& c)
 {
     if (c.root) {
+        // With no parent too: an unloaded cell's 3D clears it, and the renderer keeps the bare pointer past the shape (a crash).
+        ShowInWorld(c.shape, false);
         if (Attached(c)) c.parent->DetachChild(c.root.get());
         // Its cell unloaded, and that 3D with it: the parent it still names is gone.
         else c.root->parent = nullptr;
@@ -210,6 +229,7 @@ void Draw(Chunk& c)
         if (!cell || !cell->loadedData || !cell->loadedData->cell3D) return;
         c.parent = cell->loadedData->cell3D.get();
         c.parent->AttachChild(c.root.get(), true);
+        ShowInWorld(c.shape, true);
     }
     Place(c);
 
@@ -300,33 +320,34 @@ void SetEnabled(bool on)
     enabled = on;
     if (on) return;
     std::erase_if(vehicles, [](VehicleMarks& m) {
-        if (m.kind != Kind::kTyre) return false;
+        if (m.kind == Kind::kFoam) return false;
         for (auto& c : m.chunks) Empty(c);
         return true;
     });
 }
 
-bool Enabled() { return enabled && !broken[std::to_underlying(Kind::kTyre)]; }
+bool Enabled() { return enabled; }
 
-void Lay(std::uint32_t vehicle, RE::TESObjectCELL* cell, const std::vector<skid::Lane>& lanes, const std::vector<Contact>& contacts)
+void Lay(std::uint32_t vehicle, RE::TESObjectCELL* cell, const std::vector<skid::Lane>& lanes, const std::vector<Contact>& contacts, bool tracked)
 {
-    if (!enabled || !cell || lanes.size() != contacts.size()) return;
-    auto& m = MarksOf(vehicle, Kind::kTyre);
+    const auto kind = tracked ? Kind::kTrack : Kind::kTyre;
+    if (!enabled || broken[std::to_underlying(kind)] || !cell || lanes.size() != contacts.size()) return;
+    auto& m = MarksOf(vehicle, kind);
     if (m.lanes.size() != lanes.size()) m.lanes.assign(lanes.size(), {});
     for (std::size_t i = 0; i < lanes.size(); ++i) {
         const auto& at = contacts[i];
         auto& lane = m.lanes[i];
         const auto style = at.down ? skid::StyleOf(at.surface) : std::nullopt;
-        const float alpha = style ? at.intensity * style->opacity : 0.0F;
+        const float alpha = at.down ? skid::MarkAlpha(at.surface, at.intensity, tracked) : 0.0F;
         if (lane.chunk && (!at.down || (at.at - lane.last).Length() > skid::kJump)) lane.chunk.reset();
         if (alpha <= 0.0F) {
-            // The strip ends where the skid did, faded out over its last stretch.
+            // The strip ends where the marking did, faded out over its last stretch.
             if (lane.chunk && style && skid::NextPoint(lane.last, at.at, skid::kSpacing * 0.5F))
                 Append(m, lane, cell, {at.at, at.normal, style->colour, 0.0F});
             lane.chunk.reset();
             continue;
         }
-        if (!Ready(Kind::kTyre)) return;
+        if (!Ready(kind)) return;
         m.laid = clock;
         if (!lane.chunk) {
             // A new strip fades in over its first stretch.

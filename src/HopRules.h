@@ -6,7 +6,8 @@
 // kicks the chassis' pitch up about its rear wheels, as a rider pulling a wheelie, so the front axle rises `hop_height`
 // and comes back down on its wheels. The kick is a velocity change, so the mass never enters; it is found by running the
 // pivot forward under gravity, Havok's spin damper and the roll-over assist (RollRules.h), which would otherwise eat
-// most of a short vehicle's hop. Pure math in Havok units (metres, seconds, radians).
+// most of a short vehicle's hop. A two-wheeler (`lean_node`) goes up whole instead, both wheels off the ground (Leap).
+// Pure math in Havok units (metres, seconds, radians).
 namespace vehicles::hop {
 
 // From one hop until the next may start: it is back on its wheels by then, so hops cannot climb on each other.
@@ -91,6 +92,13 @@ inline std::optional<Kick> KickFor(float height, const Pivot& p, const Body& b)
         (Run(mid, p, b).peak < target ? lo : hi) = mid;
     }
     return Kick{hi, hi * p.ahead};
+}
+
+// A two-wheeler's hop: the climb (m/s) to add to `climbing`, what it already climbs at, for it to rise `height` under
+// `gravity`. One thrown up by a bump gets only the rest.
+inline float Leap(float height, float gravity, float climbing)
+{
+    return height > 0 && gravity > 0 ? std::max(0.0F, std::sqrt(2.0F * gravity * height) - std::max(0.0F, climbing)) : 0.0F;
 }
 
 }

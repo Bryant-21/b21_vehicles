@@ -35,7 +35,8 @@
         "suspension": { "suspension_length": 0.1, "suspension_sag": 0.05, "suspension_strength": 81.38,
                         "damping_compression": 3.29, "damping_relaxation": 3.29 }
       },
-      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[-35.77, 274.26, 99.84], [35.77, 274.26, 99.84], [-35.77, 274.26, 110.09], [35.77, 274.26, 110.09]] } },
+      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[-35.77, 274.26, 99.84], [35.77, 274.26, 99.84], [-35.77, 274.26, 110.09], [35.77, 274.26, 110.09]] },
+        "exhaust": "B21_Vehicles.esp|000DF4", "exhausts": [{ "at": [-28.4, 76.2, 193.9], "along": [-0.7, 0, 0.7] }] },
       "sounds": { "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" }, "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" }, "horn": { "start_sndr": "B21_Vehicles.esp|000832" }, "engine_start": { "start_sndr": "B21_Vehicles.esp|0008BD", "loops_after": 0.9 }, "idle": { "start_sndr": "B21_Vehicles.esp|0008BE", "rtpc": "rpm", "pitch": [1.0, 1.5] }, "motor": { "start_sndr": "B21_Vehicles.esp|00084D", "stop_sndr": "B21_Vehicles.esp|0008BF", "rtpc": "rpm", "pitch": [0.9, 1.5] }, "shift": { "start_sndr": "Fallout4.esm|2489E3" } }
     }
   }

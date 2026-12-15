@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles.esp|000E00": {
+      "editor_id": "B21_Veh_LibertyPrime",
+      "build_class": "flagship",
+      "paints": [ { "name": "Standard", "swap": "B21_Vehicles.esp|000E40" }, { "name": "Enclave", "swap": "B21_Vehicles.esp|000E41" }, { "name": "Enclave President", "swap": "B21_Vehicles.esp|000E42" },
+                  { "name": "Minutemen", "swap": "B21_Vehicles.esp|000E43" }, { "name": "Brotherhood", "swap": "B21_Vehicles.esp|000E44" }, { "name": "NCR", "swap": "B21_Vehicles.esp|000E45" },
+                  { "name": "Caesar's Legion", "swap": "B21_Vehicles.esp|000E46" }, { "name": "Institute", "swap": "B21_Vehicles.esp|000E47" }, { "name": "Gunners", "swap": "B21_Vehicles.esp|000E48" },
+                  { "name": "Atom Cats", "swap": "B21_Vehicles.esp|000E49" }, { "name": "Army Olive", "swap": "B21_Vehicles.esp|000E4A" }, { "name": "Air Force", "swap": "B21_Vehicles.esp|000E4B" },
+                  { "name": "B21", "swap": "B21_Vehicles.esp|000E4C" }, { "name": "Steel", "swap": "B21_Vehicles.esp|000E4D" }, { "name": "White", "swap": "B21_Vehicles.esp|000E4E" },
+                  { "name": "Red", "swap": "B21_Vehicles.esp|000E4F" }, { "name": "Orange", "swap": "B21_Vehicles.esp|000E50" }, { "name": "Yellow", "swap": "B21_Vehicles.esp|000E51" },
+                  { "name": "Green", "swap": "B21_Vehicles.esp|000E52" }, { "name": "Blue", "swap": "B21_Vehicles.esp|000E53" }, { "name": "Sky Blue", "swap": "B21_Vehicles.esp|000E54" },
+                  { "name": "Grey", "swap": "B21_Vehicles.esp|000E55" }, { "name": "Black", "swap": "B21_Vehicles.esp|000E56" } ],
+      "health": 20000, "explosion": "Fallout4.esm|023D3B", "wreck": "B21_Vehicles.esp|000E02", "fuel_rate": 4.0,
+      "repair": { "steel": 250, "rubber": 20, "oil": 40, "gears": 60, "screws": 60, "circuitry": 60 },
+      "dock_build": { "Fallout4.esm|00000F": 100000, "Fallout4.esm|075FE4": 20 },
+      "trunk": 200,
+      "hide_driver": true,
+      "chase_distance": 1800.0,
+      "flood_depth": 100000.0,
+      "physics": { "chassis": { "mass": 90000.0 }, "transmission": { "top_speed_kmh": 16.0 } },
+      "sounds": {
+        "foot_left": { "start_sndr": "Fallout4.esm|0D2A97" },
+        "foot_right": { "start_sndr": "Fallout4.esm|0D2A9D" },
+        "foot_up": { "start_sndr": "Fallout4.esm|10C970" },
+        "stomp": { "start_sndr": "Fallout4.esm|20F111" },
+        "throw": { "start_sndr": "Fallout4.esm|20F10E" }
+      },
+      "weapons": [
+        { "weapon": "Fallout4.esm|110414", "name": "Eye laser", "muzzles": [ "HEAD" ], "fire_sndr": "Fallout4.esm|1FEFAC",
+          "ammo": "Fallout4.esm|0C1897", "projectile": "Fallout4.esm|18558D", "shot_seconds": 0.25, "shots_per_charge": 100, "recharge_seconds": 5.0 },
+        { "weapon": "Fallout4.esm|17D52A", "name": "Nuke", "hurled": true, "muzzles": [ "weapon" ],
+          "ammo": "Fallout4.esm|0E6B2E", "projectile": "B21_Vehicles.esp|000E05", "shot_seconds": 0.1, "shots_per_charge": 1, "recharge_seconds": 10.0 }
+      ],
+      "mech": {
+        "rig": "LibertyPrime.clips",
+        "spine": "SPINE1", "neck": "Neck", "head": "HEAD",
+        "legs": [ [ "LLeg_Thigh", "LLeg_Knee", "LLeg_Ankle" ], [ "RLeg_Thigh", "RLeg_Knee", "RLeg_Ankle" ] ],
+        "eye": [ 0.0, 44.0, 5.0 ],
+        "head_shapes": [ "Internals:2", "Externals:3" ],
+        "turn_deg_per_s": 25.0, "torso_deg_per_s": 70.0, "run": 1.5,
+        "reach": 200.0, "wade": 560.0,
+        "trunk_min": [ -239.0, -164.0, 436.0 ], "trunk_max": [ 239.0, 129.0, 784.0 ],
+        "tread": { "damage": 150.0, "radius": 110.0 },
+        "stomp": { "damage": 500.0, "radius": 500.0 },
+        "voice": {
+          "folder": "Fallout4.esm\\RobotLibertyPrime", "output": "Fallout4.esm|1FDDF1",
+          "lines": [
+            "000C16DC_1", "000C16DD_1", "000C16DE_1", "000C16DF_1", "000C16E0_1", "000C16E1_1", "000C16E2_1", "000C16E3_1",
+            "000C16E4_1", "000C16E5_1", "000C16E6_1", "000C16E7_1", "000C16E8_1", "000C16E9_1", "000C16EA_1", "000C16EB_1",
+            "000C16EC_1", "000C16ED_1", "000C16EE_1", "000C16EF_1", "000C16F0_1", "000C16F1_1", "000C16F2_1", "0020940A_1",
+            "0020940B_1", "0020940C_1", "0020940D_1", "0020940E_1", "0020940F_1", "00209410_1", "00209411_1", "00209412_1",
+            "00209413_1", "00209414_1", "00209415_1", "00209416_1", "00209417_1", "00209418_1", "00209419_1", "0020941A_1",
+            "0020941B_1", "0020941C_1", "0020941D_1", "0020941E_1"
+          ]
+        }
+      }
+    }
+  }
+}

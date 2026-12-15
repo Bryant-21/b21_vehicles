@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles.esp|000C70": {
+      "editor_id": "B21_Veh_Yangtze",
+      "build_class": "flagship",
+      "dock_build": { "Fallout4.esm|00000F": 10000, "Fallout4.esm|075FE4": 4 },
+      "trunk": 2000,
+      "health": 12000, "explosion": "Fallout4.esm|023D3B", "wreck": "B21_Vehicles.esp|000C72", "fuel_rate": 3.0,
+      "repair": {"steel": 240, "rubber": 12, "oil": 40, "gears": 32, "screws": 80, "circuitry": 24},
+      "chase_distance": 9000.0,
+      "first_person": false, "back": true,
+      "boat": { "draft": 1500.0, "half_beam": 700.0, "half_length": 4600.0, "propeller": [0.0, 90.0, 800.0],
+                "propeller_spin": {"nodes": ["B21Veh_Propeller1", "B21Veh_Propeller2", "B21Veh_Propeller3", "B21Veh_Propeller4"], "axis": [0.0, 1.0, 0.0], "rpm": 90.0},
+                "rudders": {"seconds": 2.0, "parts": [{"node": "B21Veh_Rudder", "axis": [0.0, 0.0, 1.0], "deg": 30.0}]}, "smoke": "AddOnNode84",
+                "elevators": {"seconds": 2.0, "parts": [{"node": "B21Veh_Planes1", "axis": [-1.0, 0.0, 0.0], "deg": -15.0},
+                                                        {"node": "B21Veh_Planes2", "axis": [-1.0, 0.0, 0.0], "deg": -15.0},
+                                                        {"node": "B21Veh_Planes3", "axis": [-1.0, 0.0, 0.0], "deg": 12.0}]},
+                "thrust": 0.8, "top_speed_kmh": 45.0, "turn_deg_per_s": 5.0,
+                "dive": { "climb": 4.0, "sink": 4.0, "exit": [0.0, 600.0, 1730.0] } },
+      "seats": [ { "marker": "Tower", "offset": [0.0, 0.0, 0.0] } ],
+      "rider": { "lean_deg_per_g": 0.0 },
+      "weapons": [
+        { "weapon": "Fallout4.esm|0BD56F", "name": "Nuclear missiles", "lob": true,
+          "muzzles": [ { "node": "B21Veh_Silo1", "hatch": "B21Veh_Hatch1" },
+                       { "node": "B21Veh_Silo2", "hatch": "B21Veh_Hatch2" },
+                       { "node": "B21Veh_Silo3", "hatch": "B21Veh_Hatch3" },
+                       { "node": "B21Veh_Silo4", "hatch": "B21Veh_Hatch4" },
+                       { "node": "B21Veh_Silo5", "hatch": "B21Veh_Hatch5" },
+                       { "node": "B21Veh_Silo6", "hatch": "B21Veh_Hatch6" } ],
+          "shots_per_charge": 6, "recharge_seconds": 36, "ammo": "Fallout4.esm|0E6B2E",
+          "projectile": "B21_Vehicles.esp|000C74",
+          "warheads": [ { "name": "Fat Man", "explosion": "B21_Vehicles.esp|000C7D" },
+                        { "name": "Mini", "explosion": "B21_Vehicles.esp|000C1C" } ],
+          "fire_sndr": "B21_Vehicles.esp|000C7C" }
+      ],
+      "sounds": {
+        "motor": { "start_sndr": "B21_Vehicles.esp|000C75", "rtpc": "rpm" },
+        "water_idle": { "start_sndr": "B21_Vehicles.esp|000C78", "rtpc": "speed", "throttle_db": [-40, 40] },
+        "water": { "start_sndr": "B21_Vehicles.esp|000C79", "rtpc": "speed", "pitch": [0.8, 1.2], "throttle_db": [40, -40] },
+        "creak": { "start_sndr": "B21_Vehicles.esp|000C76" },
+        "horn": { "start_sndr": "B21_Vehicles.esp|000C77" },
+        "hatch_open": { "start_sndr": "B21_Vehicles.esp|000C7A" },
+        "hatch_close": { "start_sndr": "B21_Vehicles.esp|000C7B" }
+      },
+      "wheels": [
+        { "node": "BoatWheelFL", "axle": 0 },
+        { "node": "BoatWheelFR", "axle": 0 },
+        { "node": "BoatWheelRL", "axle": 1 },
+        { "node": "BoatWheelRR", "axle": 1 }
+      ],
+      "physics": {
+        "chassis": { "mass": 4000000.0, "unit_inertia_yaw": 1690.0, "unit_inertia_roll": 105.0, "unit_inertia_pitch": 1680.0 },
+        "transmission": { "gear_ratios": [1.0] },
+        "wheel": { "radius": 0.3, "width": 0.2, "mass": 20.0 },
+        "suspension": { "suspension_length": 0.2 },
+        "aerodynamics": { "drag_coefficient": 0.0, "lift_coefficient": 0.0, "extra_gravity": [0.0, 0.0, 0.0] },
+        "velocity_damper": { "normal_spin_damping": 0.0, "collision_threshold": 100.0 }
+      }
+    }
+  }
+}

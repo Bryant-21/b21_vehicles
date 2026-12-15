@@ -13,6 +13,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -101,6 +102,9 @@ inline constexpr std::size_t kMaxWheels = 16;
 // The vehicle instance's gear ratios (HavokVehicle.h) are held as many.
 inline constexpr std::size_t kMaxGears = 16;
 
+// The models' wheel wells sit 0-2 units over the tyre tops.
+inline constexpr float kArchRise = 0.02F;
+
 struct Wheel {
     std::string node;
     std::string ikDriver;
@@ -117,6 +121,8 @@ struct Wheel {
     // Suspension compression in the modelled pose (vanilla cars are modelled standing on their wheels), so how far
     // the wheel droops with nothing under it (ForCast); 0 = modelled fully extended.
     float suspensionSag = 0.0F;
+    // How far over the modelled pose its arch stop is (ArchStop); more where nothing stands over the wheel.
+    float archRise = kArchRise;
     // The physics wheel sits this far to the right of its node (metres). Two entries on one node, one each
     // side, are the unseen pair that holds a two-wheeler up.
     float trackOffset = 0.0F;
@@ -130,12 +136,37 @@ struct Wheel {
     bool driven = true;
 };
 
+// Where a person on a seat may point their own pistol, degrees from the way the seat faces, right positive.
+struct SeatGun {
+    float fromDeg = 0, toDeg = 0;
+};
+
 struct Seat {
     std::string marker;
     std::string keyword;
     Vec3 offset;
     // A deck or cabin floor: a person stands there.
     bool stand = false;
+    // A pillion seat: a person sits astride behind the driver, hands on the driver's waist (PillionPose), the soles
+    // over these points (chassis axes, game units, as Rider::feet).
+    std::optional<std::array<Vec3, 2>> feet;
+    // Not a pillion's: a person sitting here puts their soles on these points (as `feet`), where the chair's sit would
+    // hang them through the floor. None = the sit's own.
+    std::optional<std::array<Vec3, 2>> footrest;
+    // Which way whoever rides here faces: degrees right of ahead (180 looks out over the tail).
+    float facingDeg = 0;
+    // Where a dog's origin goes on it (chassis space, game units): the seat is kept for a dog that comes along (DogSeat).
+    std::optional<Vec3> dog;
+    // An open seat a person may shoot from (PassengerGunRules.h); none = they only ride.
+    std::optional<SeatGun> gun;
+    // A boat's tiller: whoever sits here steers with it, the right hand on it (RiderPose.h HoldTiller). Its node hangs
+    // directly under the NIF root and turns about its own Z, at most `deg` either way; `grip` is in the node's frame.
+    struct Tiller {
+        std::string node;
+        Vec3 grip;
+        float gripRadius = 1.0F, deg = 12.0F;
+    };
+    std::optional<Tiller> tiller;
 };
 
 struct Physics {
@@ -180,6 +211,10 @@ struct Physics {
     float normalSpinDamping = 0.0F, collisionSpinDamping = 4.0F, collisionThreshold = 1.0F;
 };
 
+// Turret yaw is free; pitch is limited like a roof mount's unless the catalog says less (`pitch_deg`), low enough to reach
+// the ground a few metres out.
+inline constexpr float kTurretPitchMinDeg = -25.0F, kTurretPitchMaxDeg = 60.0F;
+
 // The turret's model and mount (VCTT).
 struct Turret {
     // Meshes-relative NIF; empty = the weapon's own model.
@@ -190,6 +225,7 @@ struct Turret {
     float pitchDeg = 0, yawDeg = 0, rollDeg = 0, scale = 1.0F;
     // How fast it turns at most (StepAim); a pitch rate of 0 keeps it level (a crane's cab, which only slews).
     float yawDegPerS = 60.0F, pitchDegPerS = 40.0F;
+    float pitchMinDeg = kTurretPitchMinDeg, pitchMaxDeg = kTurretPitchMaxDeg;
     // The driver sits in it (a crane's cab) and turns with it about its pivot (OnTurret).
     bool carriesDriver = false;
 };
@@ -199,6 +235,10 @@ struct Turret {
 struct Muzzle {
     std::string node, recoil;
     float travel = 0;
+    // A missile tube's lid, opened before it fires (MissileRules.h); its node's parent has +X on the hinge.
+    std::string hatch;
+    // A hull gun's: the node that turns to where it aims, within its gun's `arc`, and the one that spins about its +Y as it fires.
+    std::string aims, spins;
     bool operator==(const Muzzle&) const = default;
 };
 
@@ -228,15 +268,29 @@ struct Weapon {
     std::optional<FormKey> ammo;
     // The PROJ it fires in place of its ammo's (the cannons' tank shell); none = the WEAP's own.
     std::optional<FormKey> projectile;
+    // The ARTO on every muzzle while it fires, +Y out: a flamethrower's flame.
+    std::optional<FormKey> stream;
     // A bomb: each shot leaves its muzzle (a bomb bay) with the vehicle's velocity and falls (PlaneRules.h DropOf); the
     // reticle is where it lands.
     bool drop = false;
+    // A mech's: thrown from this muzzle, a bone of its rig, by the aim key rather than the trigger (MechRules.h).
+    bool hurled = false;
+    // Seconds between shots in place of the WEAP's attack delay; 0 = the WEAP's.
+    float shotSeconds = 0;
+    // Missiles lobbed from upright tubes onto the aim point (MissileRules.h).
+    bool lob = false;
+    // What its missiles may go off with: the weapon switch steps through them, the first on getting in.
+    struct Warhead {
+        std::string name;
+        FormKey explosion;
+    };
+    std::vector<Warhead> warheads;
     // A broadside battery: its muzzles all fire out of this side, rippling in turn, when the view looks to it.
     std::optional<Side> broadside;
     float rippleSeconds = 1.5F;
 };
 
-// A door gun a companion mans (GunnerRules.h): its weapon (one muzzle; `arc` off its door's line), the nodes that
+// A door gun a companion mans (GunnerRules.h), and the player too with `player`: its weapon (one muzzle; `arc` off its door's line), the nodes that
 // turn, tilt and spin, the way its door faces (degrees, right of the nose), how far it looks for enemies, and the gunner:
 // the grips' middles in the tilt node's frame, how far behind them they stand and the floor's height (chassis frame).
 struct DoorGun {
@@ -248,6 +302,9 @@ struct DoorGun {
     float gripRadius = 1.3F;
     float stand = 30.0F;
     float floor = 0;
+    bool player = false;
+    // On the trailer (its JSON's `gunners`): its nodes and numbers are the trailer's.
+    bool onTrailer = false;
 };
 
 // A VWWD event as FO4 sounds: start plays (a loop for motor/tires), stop plays when it ends.
@@ -300,12 +357,30 @@ inline Vec3 LampsCentre(const Lamps& lamps)
     return sum * (1.0F / static_cast<float>(lamps.at.size()));
 }
 
+// Where an exhaust smokes: a `node` of the model, blowing along its +Z, or with no name a place in the model's frame
+// (`at`, game units) blowing `along`, for a model without such a node; it leans with the bike.
+struct ExhaustPipe {
+    std::string node;
+    Vec3 at, along;
+};
+
 struct Effects {
     std::optional<FormKey> headlight, boost, verticalBoost;
     Lamps lamps;
     // Nodes the boost effects sit on; names containing "Vertical" carry the vertical boost, as do the
     // `vertical_thrusters` (a model whose jets' nodes are named otherwise: the hover car's pads).
     std::vector<std::string> thrusters, verticalThrusters;
+    // The art object (ARTO) at each of these while the engine runs.
+    std::optional<FormKey> exhaust;
+    std::vector<ExhaustPipe> exhausts;
+};
+
+// A monowheel's frame: `node`, its origin at the wheel's hub, hangs there with the seat, engine and rider, and swings
+// as the wheel rolls round it (RiderRules.h SwingTarget). `gear` (under it) meshes with the wheel's inner teeth and
+// turns `gearRatio` times for each turn of the wheel round the frame.
+struct Swing {
+    std::string node, gear;
+    float degPerG = 10.0F, gearRatio = 1.0F;
 };
 
 // VMRT: the first pattern (`*` glob, any case) matching the wheel's FO4 material name picks the dust.
@@ -334,6 +409,9 @@ struct Rider {
     Vec3 grips[2];
     // That tube's radius, game units (a wheel's rim by default).
     float gripRadius = 1.2F;
+    // The rider fires the pistol in their own right hand (RideGun.h): that hand leaves its grip to aim, the left keeps
+    // its grip and steers. Only with a steering node to hold.
+    bool gun = false;
     // Spine lean per g of acceleration felt in the seat; negative leans into a turn.
     float leanDegPerG = 10.0F;
     // How loosely the body rides the seat, 0..1 (RiderRules.h Sway): 0 stiff, 1 a lively spring that lags, overshoots
@@ -427,23 +505,52 @@ struct LiftCylinder {
     bool stretch = false;
 };
 
+// A part of a lift that goes straight (a forklift's mast and carriage): `node` moves `by` (its parent's axes, game
+// units) as the lift runs to its top. Its origin in the model is its parent's, so how far it has gone is its own
+// translation. With `to`, the node stays and stretches instead, along the line from its origin to `to`, and that far
+// end moves `by` (a lift ram's rod, a chain's straight run).
+struct LiftSlide {
+    std::string node;
+    Vec3 by, to;
+};
+
 // A loader's arms: `node` (under the root, its origin at the hinge) turns about the chassis X axis from the model's
 // pose to `maxDeg` (right-handed: positive raises what is ahead of the hinge) over `seconds`; `levelNode` (under it,
 // at the carriage's hinge) turns back by as much, so the forks stay level. Every lift node has its parent's axes in
-// the model.
+// the model. With `slides` nothing turns: they all go together, and `node` is the first one's.
 struct Lift {
     std::string node, levelNode;
     float maxDeg = 0, seconds = 3.0F;
     std::vector<LiftCylinder> cylinders;
+    std::vector<LiftSlide> slides;
 };
 
 // A crane's hook (HookRules.h): `node` is where it takes hold, under the lift's level node so it hangs plumb; the fire
 // key takes the loose object under it within `reach` (game units) and lets it go again. Only on a vehicle with no weapon.
-// `beam` (the UFO's): it reels what it took up under the node (hook::Reeled) and says "beam".
+// `beam` (the UFO's): it reels what it took up under the node (hook::Reeled) and says "beam". It takes parked vehicles too
+// (LiftRules.h), none wider (its shorter side) or higher than `max_load` says: what would hang into a crane.
 struct Hook {
     std::string node;
     float reach = 150.0F;
     bool beam = false;
+    float maxWidth = std::numeric_limits<float>::infinity(), maxHeight = maxWidth;
+    float maxMechHeight = 0.0F;
+};
+
+// A sweeper's vacuum (VacuumRules.h): its `mouth` (the vehicle's frame, game units) and how far that is wide to either
+// side; the fire key switches it, and loose items within `reach` go into the trunk. Only on a vehicle with a trunk and
+// neither weapon nor hook. `reach` 0: none.
+struct Vacuum {
+    Vec3 mouth;
+    float halfWidth = 0, reach = 0;
+};
+
+// Blades that spin and cut while fire is held (catalog `saws`): each a node of the vehicle's or a mod's connect point, its
+// blade lying about the node's Z. Damage a second to whoever is within `radius` (game units) of one, however many blades are:
+// a bare Ripper's, 4 a hit and 5 hits a second, raised as a held one is by the player's Strength and melee perks. No nodes: none.
+struct Saws {
+    std::vector<std::string> nodes;
+    float rpm = 500.0F, radius = 26.0F, damage = 20.0F;
 };
 
 // A catalog vehicle without `health` (the REV-8's converted catalog has none) gets this much.
@@ -513,6 +620,44 @@ struct Link {
 
 struct Trailer;
 
+// A place on a vehicle in its model's frame (game units), facing `heading` (radians, clockwise from the bow).
+struct Spot {
+    Vec3 at;
+    float heading = 0;
+};
+
+// One of an airship's docks (DockRules.h): the `at` a docked vehicle's mark sits on, the deck spot its riders step off to
+// (`exit`), and its arm's joints, each turned about `axis` (its parent's axes) by `deg` with the arm down.
+struct ArmJoint {
+    std::string node;
+    Vec3 axis{0, 1, 0};
+    float deg = 0;
+};
+struct Dock {
+    Spot at;
+    Vec3 exit;
+    std::vector<ArmJoint> arm;
+    // On top of the hull, for the vehicles too big for the arms (Docking::roof); only those take it.
+    bool roof = false;
+    // On a carrier's flight deck (Ferry::docks): any aircraft that docks stands there on its wheels, wings spread.
+    bool deck = false;
+};
+
+// A car ferry (a boat's `ferry`, FerryRules.h): its deck's box (its top `deckMax.z`) and the block of it that is built over, how far
+// out its flat bottom goes and how high over it the hull's ends are, its two ramps, flat in the model on the hinge each `node`
+// is at, and where its pilot leaves the helm to. An aircraft carrier has `docks` on its deck and no ramps.
+struct FerryRamp {
+    std::string node;
+    Vec3 hinge;
+};
+struct Ferry {
+    Vec3 deckMin, deckMax, houseMin, houseMax, exit;
+    float flatLength = 0, endRise = 0;
+    std::vector<FerryRamp> ramps;
+    float rampLength = 0, rampHalfWidth = 0;
+    std::vector<Dock> docks;
+};
+
 // A boat (BoatRules.h): floated, pushed and steered by the plugin; its Havok vehicle's wheels never touch anything.
 // Game units in the NIF root's frame, the origin on the keel.
 struct Boat {
@@ -532,6 +677,15 @@ struct Boat {
     float trimDeg = 0;
     // A boat heels into its turns (BoatRules.h Heel); a hover car rides level.
     bool heels = true;
+    // A submarine (catalog `dive`, BoatRules.h StepDive): m/s up and down, and where its driver gets out, on its deck.
+    struct Dive {
+        float climb = 4.0F, sink = 4.0F;
+        Vec3 exit;
+    };
+    std::optional<Dive> dive;
+    std::optional<Ferry> ferry;
+    // The model's add-on node whose particles are its smoke (catalog `smoke`), shown while its engine runs on the surface.
+    std::string smoke;
 };
 
 // A rotorcraft's handling (`rotor.flight`, RotorRules.h; m/s, m/s^2, rad/s): the defaults are those the NPC vertibird flew at.
@@ -565,15 +719,9 @@ struct Rotorcraft {
     float hoverDeg = 0, cruiseDeg = 0;
 };
 
-// A place on a vehicle in its model's frame (game units), facing `heading` (radians, clockwise from the bow).
-struct Spot {
-    Vec3 at;
-    float heading = 0;
-};
-
 // The player's home aboard (Vehicles.cpp: the home aboard): its deck `door`, the `deck` spot that door lands them on
 // coming out, and the `arrival` fast travel to the ship sets them down at; each [x, y, z, heading in degrees]. A second
-// way out has its own two (`fore_door`, `fore_deck`). `fixtures` are B21_Vehicles.esp references carried on the ship; a
+// way out has its own two (`fore_door`, `fore_deck`), and so has the door in the nose (`nose_door`, `nose_deck`). `fixtures` are B21_Vehicles.esp references carried on the ship; a
 // `loose` one (a power armor frame) only until the player takes it elsewhere.
 struct ShipFixture {
     std::uint32_t local = 0;
@@ -582,21 +730,8 @@ struct ShipFixture {
 };
 struct Home {
     Spot door, deck, arrival;
-    std::optional<Spot> foreDoor, foreDeck;
+    std::optional<Spot> foreDoor, foreDeck, noseDoor, noseDeck;
     std::vector<ShipFixture> fixtures;
-};
-
-// One of an airship's docks (DockRules.h): the `at` a docked vehicle's mark sits on, the deck spot its riders step off to
-// (`exit`), and its arm's joints, each turned about `axis` (its parent's axes) by `deg` with the arm down.
-struct ArmJoint {
-    std::string node;
-    Vec3 axis{0, 1, 0};
-    float deg = 0;
-};
-struct Dock {
-    Spot at;
-    Vec3 exit;
-    std::vector<ArmJoint> arm;
 };
 
 // A rotorcraft or plane that docks (`dock`): the model point set on the dock's, what folds (`nodes`, turned about
@@ -622,6 +757,7 @@ struct Docking {
     float rotorDeg = 0;
     bool level = false;
     float splayDeg = 0;
+    bool roof = false;
 };
 
 // An airship (`airship`, AirshipRules.h): no wheels and no Havok vehicle. The plugin moves it (FlyAirship) and the
@@ -645,11 +781,38 @@ struct Airship {
     std::vector<Dock> docks;
 };
 
+// A mech (`mech`, MechRules.h): no wheels and no Havok vehicle either. The plugin walks it (WalkMech) and poses its bones
+// from the clips in `rig`, a file beside the catalog.
+struct Mech {
+    std::string rig;
+    // Bones: the waist the torso turns at, the neck the head does, the head the first-person eye rides, and each leg's.
+    std::string spine, neck, head;
+    std::vector<std::array<std::string, 3>> legs;
+    // From the head's bone, its own turn left out: to its eyes. And the shapes first person leaves out: the head itself.
+    Vec3 eye;
+    std::vector<std::string> headShapes;
+    float turnRate = 0.4F, torsoRate = 1.0F, run = 1.5F;  // radians a second; times the walk
+    float reach = 200.0F, wade = 500.0F;                  // game units: its middle to its front, and the water it walks in
+    // The box of its body's collision above the waist: its own shots start past it.
+    Vec3 trunkLo, trunkHi;
+    // What a foot does where it lands: `tread` under a step, `stomp` the whole attack (damage at its middle, radius).
+    struct Foot {
+        float damage = 0, radius = 0;
+    };
+    Foot tread, stomp;
+    // Its voice on the horn key: files of `folder` (under Sound\\Voice, without their type) through the SOPM `output`.
+    std::string voiceFolder;
+    std::optional<FormKey> voiceOutput;
+    std::vector<std::string> voice;
+};
+
 // A hover car (BoatRules.h HoverAsBoat): the boat's model floats it `height` game units (its bottom, the NIF origin) over
 // the ground or water under it and ahead, on a box of `half_beam` x `half_length`; its wheels cast on nothing.
+// With a `flight` the land key takes it off as a rotorcraft, and landing puts it back on its cushion (FlightOf).
 struct Hover {
     float height = 0, halfBeam = 0, halfLength = 0;
     float thrust = 1.0F, topSpeedKmh = 60.0F, turnDegPerS = 40.0F;
+    std::optional<RotorFlight> flight;
 };
 
 // Starfield's boost tuning (the FURN's VCCD, `boost_tuning`; SFBGS004's REV-8 values by default): forces in newtons
@@ -664,6 +827,19 @@ struct BoostTuning {
 // (1/s^2, whatever its mass and inertia) and the damping on its roll and pitch rates (1/s). Strength 0: none.
 struct Reorient {
     float strength = 10.0F, damping = 4.0F;
+};
+
+// A part VATS can target and a shot can take off (catalog `vats`, PartRules.h): a node of the model, what it is, its
+// VATS to-hit chance (0..100) and the share of the vehicle's health that takes it off. Negative: the kind's default.
+struct VatsPart {
+    enum class Kind : std::uint8_t { kBody, kWheel, kWing, kRotor };
+    std::string node;
+    Kind kind = Kind::kBody;
+    float chance = -1, health = -1;
+    // Nodes of their own that go with it: a vertibird's nacelle hangs on its wing.
+    std::vector<std::string> with;
+    // What goes off where it was (an EXPL), as a fuel tank does.
+    std::optional<FormKey> explosion{};
 };
 
 // A paint job: a vanilla material swap (MSWP) for the model, or none for the model's own look.
@@ -682,6 +858,8 @@ inline bool UseRayCast(WheelCollide catalog, bool setting) { return catalog == W
 
 // A two-wheeler's riders sit in the open: it takes this share of their damage unless its catalog says (`armor`).
 inline constexpr float kTwoWheelerArmor = 0.25F;
+// Metres (`hop_height`).
+inline constexpr float kTwoWheelerHop = 0.8F;
 
 struct RiderDamage {
     float vehicle = 0, rider = 0;
@@ -730,9 +908,13 @@ struct Config {
     // vanilla's car nuke, CarNukeLargeVehicles, by default.
     std::uint32_t health = kDefaultHealth;
     FormKey explosion{"Fallout4.esm", 0x023D3B};
+    // Offered only with this plugin loaded (`needs_plugin`): the vehicle belongs to a DLC our plugin does not master.
+    std::string needsPlugin;
     // The model it is swapped to when destroyed (a STAT; the destroying stage's replacement model). None: it keeps
     // its own model, charred.
     std::optional<FormKey> wreck;
+    // The rest of a `wreck` list: each reference is wrecked into one of them all. Forms with a DEST of their own (MSTT).
+    std::vector<FormKey> moreWrecks;
     // Vanilla wreck bases (burned-out hulk statics) a placed one of which the player can restore into this vehicle
     // (Restore.cpp, HulkTable).
     std::vector<FormKey> hulks;
@@ -775,13 +957,14 @@ struct Config {
     bool skidSteer = false;
     Lift lift;
     Hook hook;
+    Vacuum vacuum;
     // Flown with PlaneRules.h on top of the Havok vehicle, which only taxis it.
     bool plane = false;
     // The airframe's axes in the model's frame (`plane.trim`): a model parked nose-up and banked is flown level.
     Basis airframe;
     LandingGear landingGear;
     // A plane's flaps (`deg` down), and its ailerons and rudders (`deg` at full right) and elevators (`deg` at full nose
-    // up), hinged as gear parts are. A part in several turns by them all.
+    // up; a boat's are a submarine's diving planes), hinged as gear parts are. A part in several turns by them all.
     LandingGear flaps, ailerons, elevators, rudders;
     PlaneFlight flight;
     JetFlames flames;
@@ -790,6 +973,7 @@ struct Config {
     std::optional<Hover> hover;
     std::optional<Rotorcraft> rotor;
     std::optional<Airship> airship;
+    std::optional<Mech> mech;
     std::optional<Docking> dock;
     std::vector<Wheel> wheels;
     std::vector<Link> links;
@@ -814,7 +998,8 @@ struct Config {
     bool boost = false, survey = false;
     BoostTuning boostTuning;
     Reorient reorient;
-    // How far the front-wheel hop lifts the front axle (metres, `hop_height`; HopRules.h); 0: it does not hop.
+    // How far the hop lifts the front axle, or all of a two-wheeler (metres, `hop_height`; HopRules.h); 0: it does not hop.
+    // Absent: kTwoWheelerHop on a two-wheeler (`lean_node`), else this.
     float hopHeight = 0.3F;
     // Off for a vehicle with no interior to look out of: it is driven from the chase view only.
     bool firstPerson = true;
@@ -823,6 +1008,12 @@ struct Config {
     // A node under the NIF root, at its origin, that everything drawn hangs under: a two-wheeler leans into its
     // turns by it, rider and all. The chassis body itself stays upright.
     std::string leanNode;
+    // A monowheel's frame, under `lean_node`; none for the rest.
+    std::optional<Swing> swing;
+    // Whether a build terminal lists it (`buildable`).
+    bool buildable = true;
+    // The player may own only one (`one`).
+    bool one = false;
     // How far behind the driver the chase view starts (game units).
     float chaseDistance = 650.0F;
     // Water this far above the origin (game units) floods it (FloodDepth): where its engine breathes. None = half
@@ -841,21 +1032,53 @@ struct Config {
     // The share of its riders' damage it takes on its own health (SplitRiderDamage): 1 an enclosed cab, less for an
     // open seat. Absent: kTwoWheelerArmor on a two-wheeler (`lean_node`), else 1.
     float armor = 1.0F;
+    // What it does to the actors it runs over, over what its mass alone would (`ram_damage`: spikes).
+    float ramDamage = 1.0F;
+    Saws saws;
     // The paint jobs Customize offers, its own first; fewer than two: no choice.
     std::vector<Paint> paints;
     WheelCollide wheelCollide = WheelCollide::kSetting;
     std::optional<Interior> interior;
+    // The catalog's `vats` parts, besides those every vehicle gets (PartRules.h PartsOf).
+    std::vector<VatsPart> vats;
+    // What its mods do (ModRules.h Fit): the share of damage it takes, how far its wheels hang below where the model has
+    // them and how far it stands over the ground it was modelled on (game units; under 0 lower).
+    float damageTaken = 1.0F, wheelDrop = 0, stance = 0;
+    // Its base form and its catalog entry, for a mod to fit and to change (Mod::set).
+    FormKey key;
+    std::string source;
 };
+
+// An aircraft carrier: a ferry with docks on its deck.
+inline bool IsCarrier(const Config& c) { return c.boat && c.boat->ferry && !c.boat->ferry->docks.empty(); }
+inline bool HasRamps(const Config& c) { return c.boat && c.boat->ferry && !c.boat->ferry->ramps.empty(); }
 
 // A towed vehicle: its own base form (an activator with a chassis body), its own Havok vehicle (wheels and physics,
 // no engine of its own), joined to the truck's chassis by a ball joint from `hitch` (truck frame) to `kingpin` (its
 // frame), game units; `axle` (its frame) is the middle of its wheels, where it stands on its tyres. With `dog` (its
 // frame, where a dog's origin goes) it is a dog cart: there only while a dog companion rides in it or follows (FateOf).
+// `foldDeg`: the most it turns from straight behind (TrailerRules.h FoldRate), as the two bodies pass through each other; 0: any.
+// `seats` and `carry`: in its frame too.
 struct Trailer {
+    // A companion's place: where their origin goes, for one who sits the floor under the seat.
+    struct Seat {
+        Vec3 at;
+        bool stand = false;
+    };
+    // The room for one vehicle parked on it: where its front end goes, on the deck, and the most it measures across and along.
+    struct Carry {
+        Vec3 front;
+        float width = 0, length = 0;
+    };
     FormKey form;
     Vec3 hitch, kingpin, axle;
     Config vehicle;
     std::optional<Vec3> dog;
+    float foldDeg = 0;
+    std::vector<Seat> seats;
+    std::optional<Carry> carry;
+    // It keeps its own wheels behind a vehicle with none but its stock ones; any other gets copies of those (Mods.cpp).
+    bool ownWheels = false;
 };
 
 struct VehicleData {
@@ -942,6 +1165,7 @@ inline std::optional<Wheel> ParseWheel(const Json& entry, const Json& shared)
     Read(w, "hardpoint_up_offset", hardpointUpOffset);
     out.suspensionSag = -hardpointUpOffset;
     Read(w, "suspension_sag", out.suspensionSag);
+    Read(w, "arch_rise", out.archRise);
     Read(w, "track_offset", out.trackOffset);
     Read(w, "ahead_offset", out.aheadOffset);
     Read(w, "suspension_strength", out.suspensionStrength);
@@ -953,7 +1177,7 @@ inline std::optional<Wheel> ParseWheel(const Json& entry, const Json& shared)
     Read(w, "driven", out.driven);
     if (!out.driven) out.torqueRatio = 0.0F;
     // The spring's strength divides the bump stop's reading; a negative sag puts the arch stop past full droop (WheelLift).
-    if (out.radius <= 0 || out.mass <= 0 || out.suspensionLength <= 0 || out.suspensionStrength <= 0 || out.suspensionSag < 0) return std::nullopt;
+    if (out.radius <= 0 || out.mass <= 0 || out.suspensionLength <= 0 || out.suspensionStrength <= 0 || out.suspensionSag < 0 || out.archRise < 0) return std::nullopt;
     return out;
 }
 
@@ -988,7 +1212,18 @@ inline Weapon ParseWeapon(FormKey form, const Json& j)
     out.fireSound = Key(j, "fire_sndr");
     out.ammo = Key(j, "ammo");
     out.projectile = Key(j, "projectile");
+    out.stream = Key(j, "stream");
     Read(j, "drop", out.drop);
+    Read(j, "lob", out.lob);
+    Read(j, "hurled", out.hurled);
+    Read(j, "shot_seconds", out.shotSeconds);
+    out.shotSeconds = std::max(0.0F, out.shotSeconds);
+    if (const auto it = j.find("warheads"); it != j.end() && it->is_array())
+        for (const auto& entry : *it)
+            if (const auto explosion = entry.is_object() ? Key(entry, "explosion") : std::nullopt) {
+                out.warheads.push_back({{}, *explosion});
+                Read(entry, "name", out.warheads.back().name);
+            }
     std::string side;
     Read(j, "broadside", side);
     if (side == "port") out.broadside = Side::kPort;
@@ -1004,7 +1239,7 @@ inline Weapon ParseWeapon(FormKey form, const Json& j)
     }
     if (out.rechargeSeconds <= 0) out.rechargeSeconds = 2.0F;
     if (out.shotsPerCharge < 1) out.shotsPerCharge = 10.0F;
-    // An entry is the muzzle node's name, or {node, recoil, travel}; one without a node is dropped.
+    // An entry is the muzzle node's name, or {node, recoil, travel, aims, spins}; one without a node is dropped.
     if (const auto it = j.find("muzzles"); it != j.end() && it->is_array())
         for (const auto& entry : *it) {
             Muzzle muzzle;
@@ -1015,6 +1250,9 @@ inline Weapon ParseWeapon(FormKey form, const Json& j)
                 Read(entry, "recoil", muzzle.recoil);
                 Read(entry, "travel", muzzle.travel);
                 muzzle.travel = std::max(0.0F, muzzle.travel);
+                Read(entry, "hatch", muzzle.hatch);
+                Read(entry, "aims", muzzle.aims);
+                Read(entry, "spins", muzzle.spins);
             }
             if (!muzzle.node.empty()) out.muzzles.push_back(std::move(muzzle));
         }
@@ -1052,9 +1290,27 @@ inline void ParseGunners(const Json& v, Config& out)
         Read(entry, "grip_radius", gun.gripRadius);
         Read(entry, "stand", gun.stand);
         Read(entry, "floor", gun.floor);
+        Read(entry, "player", gun.player);
         if (!gun.weapon.muzzles.empty() && !gun.yaw.empty() && !gun.tilt.empty() && entry.contains("left_grip") && entry.contains("right_grip"))
             out.gunners.push_back(std::move(gun));
     }
+}
+
+// A `flight` that cannot fly skips the vehicle.
+inline std::optional<RotorFlight> ParseRotorFlight(const Json& flight)
+{
+    RotorFlight f;
+    float cruiseKmh = f.cruise * 3.6F, boostKmh = f.boost * 3.6F, turnDeg = f.yawRate * 180.0F / std::numbers::pi_v<float>;
+    Read(flight, "cruise_kmh", cruiseKmh);
+    Read(flight, "boost_kmh", boostKmh);
+    Read(flight, "climb", f.climb);
+    Read(flight, "sink", f.sink);
+    Read(flight, "turn_deg_per_s", turnDeg);
+    Read(flight, "cruise_lean_deg", f.cruiseLean);
+    f.cruiseLean *= std::numbers::pi_v<float> / 180.0F;
+    f.cruise = cruiseKmh / 3.6F, f.boost = std::max(boostKmh / 3.6F, f.cruise), f.yawRate = turnDeg * std::numbers::pi_v<float> / 180.0F;
+    if (f.cruise <= 0 || f.climb <= 0 || f.sink <= 0 || f.yawRate <= 0) return std::nullopt;
+    return f;
 }
 
 // Optional presentation data: anything missing or malformed leaves that feature off, never the vehicle.
@@ -1103,6 +1359,18 @@ inline Propeller ParsePropeller(const Json& group)
     return out;
 }
 
+// Where a rider's feet go: `feet`, with a left and a right.
+inline std::optional<std::array<Vec3, 2>> ParseFeet(const Json& of, const char* key = "feet")
+{
+    const auto& feet = Group(of, key);
+    constexpr float kUnset = std::numeric_limits<float>::quiet_NaN();
+    std::array<Vec3, 2> pegs{Vec3{kUnset, kUnset, kUnset}, Vec3{kUnset, kUnset, kUnset}};
+    Read(feet, "left", pegs[0]);
+    Read(feet, "right", pegs[1]);
+    if (std::isnan(pegs[0].x) || std::isnan(pegs[1].x)) return std::nullopt;
+    return pegs;
+}
+
 inline void ParseExtras(const Json& v, Config& out)
 {
     Read(v, "boost", out.boost);
@@ -1110,6 +1378,12 @@ inline void ParseExtras(const Json& v, Config& out)
         auto& t = out.boostTuning;
         Read(*it, "vertical_force", t.verticalForce);
         Read(*it, "forward_force", t.forwardForce);
+        // In m/s^2 in place of the forces, for one mod on vehicles of any mass.
+        float up = 0, ahead = 0;
+        Read(*it, "vertical_accel", up);
+        Read(*it, "forward_accel", ahead);
+        if (up > 0) t.verticalForce = up * out.physics.mass;
+        if (ahead > 0) t.forwardForce = ahead * out.physics.mass;
         Read(*it, "forward_max_speed", t.forwardMaxSpeed);
         Read(*it, "forward_seconds", t.forwardSeconds);
         Read(*it, "vertical_seconds", t.verticalSeconds);
@@ -1134,6 +1408,26 @@ inline void ParseExtras(const Json& v, Config& out)
     Read(v, "first_person_eye", out.firstPersonEye);
     Read(v, "first_person_pitch", out.firstPersonPitch);
     Read(v, "lean_node", out.leanNode);
+    if (!v.contains("hop_height") && !out.leanNode.empty()) out.hopHeight = kTwoWheelerHop;
+    if (const auto& s = Group(v, "swing"); !s.empty()) {
+        Swing swing;
+        Read(s, "node", swing.node);
+        Read(s, "gear", swing.gear);
+        Read(s, "deg_per_g", swing.degPerG);
+        Read(s, "gear_ratio", swing.gearRatio);
+        if (!swing.node.empty() && !out.leanNode.empty()) out.swing = std::move(swing);
+    }
+    Read(v, "buildable", out.buildable);
+    Read(v, "one", out.one);
+    Read(v, "ram_damage", out.ramDamage);
+    out.ramDamage = std::max(0.0F, out.ramDamage);
+    const auto& saws = Group(v, "saws");
+    if (const auto nodes = saws.find("nodes"); nodes != saws.end() && nodes->is_array())
+        for (const auto& node : *nodes)
+            if (node.is_string()) out.saws.nodes.push_back(node.get<std::string>());
+    Read(saws, "rpm", out.saws.rpm);
+    Read(saws, "radius", out.saws.radius);
+    Read(saws, "damage", out.saws.damage);
     Read(v, "chase_distance", out.chaseDistance);
     if (const auto trunk = v.find("trunk"); trunk != v.end() && trunk->is_number() && trunk->get<double>() > 0.0)
         out.trunk = static_cast<float>(std::min(trunk->get<double>(), 1e6));
@@ -1153,6 +1447,10 @@ inline void ParseExtras(const Json& v, Config& out)
             for (const auto& entry : *list)
                 if (const auto key = entry.is_string() ? ParseKey(entry.get<std::string>()) : std::nullopt) into.push_back(*key);
     };
+    if (std::vector<FormKey> list; keys("wreck", list), !list.empty()) {
+        out.wreck = list.front();
+        out.moreWrecks.assign(list.begin() + 1, list.end());
+    }
     keys("hulks", out.hulks);
     keys("kept_wrecks", out.keptWrecks);
     const auto items = [&](const char* group, std::vector<std::pair<FormKey, std::uint32_t>>& into) {
@@ -1205,6 +1503,8 @@ inline void ParseExtras(const Json& v, Config& out)
         Read(steering, "grip_radius", out.rider.gripRadius);
         // No axis to turn about: the hands stay the animation's.
         if (out.rider.steeringAxis.Length() < 1e-3F) out.rider.steeringNode.clear();
+        Read(*rider, "gun", out.rider.gun);
+        out.rider.gun &= !out.rider.steeringNode.empty();
         const auto& pedals = Group(*rider, "pedals");
         Rider::Pedals p;
         Read(pedals, "crank", p.crank);
@@ -1212,12 +1512,7 @@ inline void ParseExtras(const Json& v, Config& out)
         Read(pedals, "right", p.pedals[1]);
         Read(pedals, "metres_per_turn", p.metresPerTurn);
         if (!p.crank.empty() && !p.pedals[0].empty() && !p.pedals[1].empty() && p.metresPerTurn > 0) out.rider.pedals = p;
-        const auto& feet = Group(*rider, "feet");
-        constexpr float kUnset = std::numeric_limits<float>::quiet_NaN();
-        std::array<Vec3, 2> pegs{Vec3{kUnset, kUnset, kUnset}, Vec3{kUnset, kUnset, kUnset}};
-        Read(feet, "left", pegs[0]);
-        Read(feet, "right", pegs[1]);
-        if (!std::isnan(pegs[0].x) && !std::isnan(pegs[1].x)) out.rider.feet = pegs;
+        out.rider.feet = ParseFeet(*rider);
         const auto& oars = Group(*rider, "oars");
         Rider::Oars o;
         Read(oars, "left", o.nodes[0]);
@@ -1261,6 +1556,10 @@ inline void ParseExtras(const Json& v, Config& out)
     if (out.turret.scale <= 0) out.turret.scale = 1.0F;
     Read(turret, "yaw_deg_per_s", out.turret.yawDegPerS);
     Read(turret, "pitch_deg_per_s", out.turret.pitchDegPerS);
+    // A number is VCTT's mount angle (`pitch`, above); this pair is how far down and up the gun goes.
+    if (const auto arc = turret.find("pitch_deg"); arc != turret.end() && arc->is_array() && arc->size() == 2 && (*arc)[0].is_number() &&
+        (*arc)[1].is_number() && (*arc)[0].get<float>() <= 0 && (*arc)[1].get<float>() >= 0)
+        out.turret.pitchMinDeg = (*arc)[0].get<float>(), out.turret.pitchMaxDeg = (*arc)[1].get<float>();
     Read(turret, "carries_driver", out.turret.carriesDriver);
     if (out.turret.yawDegPerS <= 0) out.turret.yawDegPerS = Turret{}.yawDegPerS;
     if (out.turret.pitchDegPerS < 0) out.turret.pitchDegPerS = Turret{}.pitchDegPerS;
@@ -1289,9 +1588,21 @@ inline void ParseExtras(const Json& v, Config& out)
                 out.fx.lamps.at.push_back({row[0].get<float>(), row[1].get<float>(), row[2].get<float>()});
     out.fx.boost = Key(fx, "boost");
     out.fx.verticalBoost = Key(fx, "vertical_boost");
+    out.fx.exhaust = Key(fx, "exhaust");
     for (const auto& [key, nodes] : {std::pair{"thrusters", &out.fx.thrusters}, std::pair{"vertical_thrusters", &out.fx.verticalThrusters}})
         if (const auto it = fx.find(key); it != fx.end() && it->is_array())
             for (const auto& node : *it) if (node.is_string()) nodes->push_back(node.get<std::string>());
+    if (const auto it = fx.find("exhausts"); it != fx.end() && it->is_array())
+        for (const auto& pipe : *it) {
+            ExhaustPipe p;
+            if (pipe.is_string()) p.node = pipe.get<std::string>();
+            else if (pipe.is_object()) {
+                Read(pipe, "at", p.at);
+                Read(pipe, "along", p.along);
+            }
+            if (p.node.empty() && Dot(p.along, p.along) == 0.0F) continue;
+            out.fx.exhausts.push_back(std::move(p));
+        }
     const auto& surfaces = Group(v, "surfaces");
     if (const auto it = surfaces.find("dust"); it != surfaces.end() && it->is_array()) {
         for (const auto& row : *it) {
@@ -1374,12 +1685,34 @@ inline void ParseExtras(const Json& v, Config& out)
             if (!cylinder.node.empty()) out.lift.cylinders.push_back(std::move(cylinder));
         }
     }
-    if (out.lift.maxDeg == 0 || out.lift.seconds <= 0) out.lift = {};
+    if (const auto it = lift.find("slides"); it != lift.end() && it->is_array()) {
+        for (const auto& row : *it) {
+            if (!row.is_object()) continue;
+            LiftSlide slide;
+            Read(row, "node", slide.node);
+            Read(row, "by", slide.by);
+            Read(row, "to", slide.to);
+            if (!slide.node.empty() && slide.by.Length() > 0) out.lift.slides.push_back(std::move(slide));
+        }
+        // The first is read for where the lift is, which a stretching one does not tell.
+        if (!out.lift.slides.empty() && out.lift.slides.front().to.Length() > 0) out.lift.slides.clear();
+        if (!out.lift.slides.empty()) out.lift.node = out.lift.slides.front().node;
+    }
+    if ((out.lift.maxDeg == 0 && out.lift.slides.empty()) || out.lift.seconds <= 0) out.lift = {};
     const auto& hook = Group(v, "hook");
     Read(hook, "node", out.hook.node);
     Read(hook, "reach", out.hook.reach);
     Read(hook, "beam", out.hook.beam);
+    const auto& load = Group(hook, "max_load");
+    Read(load, "width", out.hook.maxWidth);
+    Read(load, "height", out.hook.maxHeight);
+    Read(load, "mech_height", out.hook.maxMechHeight);
     if (out.hook.reach <= 0 || !out.weapons.empty()) out.hook = {};
+    const auto& vacuum = Group(v, "vacuum");
+    Read(vacuum, "mouth", out.vacuum.mouth);
+    Read(vacuum, "half_width", out.vacuum.halfWidth);
+    Read(vacuum, "reach", out.vacuum.reach);
+    if (out.vacuum.reach <= 0 || out.vacuum.halfWidth < 0 || out.trunk <= 0 || !out.weapons.empty() || !out.hook.node.empty()) out.vacuum = {};
     if (const auto it = v.find("links"); it != v.end() && it->is_array()) {
         static const std::map<std::string, LinkKind> kinds{{"arm", LinkKind::Arm}, {"steer", LinkKind::Steer}, {"strut", LinkKind::Strut},
                                                            {"axle", LinkKind::Axle}};
@@ -1512,11 +1845,20 @@ inline bool PhysicsUsable(const Physics& p)
            (p.primaryTransmissionRatio > 0 || p.topSpeedKmh > 0) && p.gearRatios.size() <= kMaxGears;
 }
 
+// A catalog's [x, y, z, heading in degrees].
+inline std::optional<Spot> ParseSpot(const Json& in, const char* key)
+{
+    const auto it = in.is_object() ? in.find(key) : in.end();
+    if (it == in.end() || !it->is_array() || it->size() != 4 || !std::ranges::all_of(*it, [](const Json& n) { return n.is_number(); })) return std::nullopt;
+    return Spot{{(*it)[0].get<float>(), (*it)[1].get<float>(), (*it)[2].get<float>()}, (*it)[3].get<float>() * std::numbers::pi_v<float> / 180.0F};
+}
+
 inline std::optional<Config> ParseVehicle(const Json& v)
 {
     if (!v.is_object()) return std::nullopt;
     Config out;
     Read(v, "editor_id", out.editorId);
+    Read(v, "needs_plugin", out.needsPlugin);
     if (const auto airship = v.find("airship"); airship != v.end()) {
         // Nothing else may write its motion, and it has no wheels to drive on.
         if (!airship->is_object() || v.contains("wheels") || v.contains("boat") || v.contains("hover") || v.contains("rotor") || v.contains("plane"))
@@ -1556,18 +1898,13 @@ inline std::optional<Config> ParseVehicle(const Json& v)
         if (const auto it = airship->find("spotlights"); it != airship->end() && it->is_array())
             for (const auto& name : *it)
                 if (name.is_string()) a.spotlights.push_back(name.get<std::string>());
-        const auto spot = [&](const Json& in, const char* key) -> std::optional<Spot> {
-            const auto it = in.is_object() ? in.find(key) : in.end();
-            if (it == in.end() || !it->is_array() || it->size() != 4 || !std::ranges::all_of(*it, [](const Json& n) { return n.is_number(); }))
-                return std::nullopt;
-            return Spot{{(*it)[0].get<float>(), (*it)[1].get<float>(), (*it)[2].get<float>()}, (*it)[3].get<float>() * kDeg};
-        };
         if (const auto docks = airship->find("docks"); docks != airship->end() && docks->is_array())
             for (const auto& row : *docks) {
-                const auto at = spot(row, "at");
+                const auto at = ParseSpot(row, "at");
                 if (!at) return std::nullopt;
                 Dock one{*at};
                 Read(row, "exit", one.exit);
+                Read(row, "roof", one.roof);
                 if (const auto arm = row.find("arm"); arm != row.end() && arm->is_array())
                     for (const auto& part : *arm) {
                         if (!part.is_object()) continue;
@@ -1580,13 +1917,13 @@ inline std::optional<Config> ParseVehicle(const Json& v)
                 a.docks.push_back(std::move(one));
             }
         if (const auto home = airship->find("home"); home != airship->end()) {
-            const auto door = spot(*home, "door"), deck = spot(*home, "deck"), arrival = spot(*home, "arrival");
+            const auto door = ParseSpot(*home, "door"), deck = ParseSpot(*home, "deck"), arrival = ParseSpot(*home, "arrival");
             if (!door || !deck || !arrival) return std::nullopt;
-            a.home = Home{*door, *deck, *arrival, spot(*home, "fore_door"), spot(*home, "fore_deck")};
+            a.home = Home{*door, *deck, *arrival, ParseSpot(*home, "fore_door"), ParseSpot(*home, "fore_deck"), ParseSpot(*home, "nose_door"), ParseSpot(*home, "nose_deck")};
             if (const auto fixtures = home->find("fixtures"); fixtures != home->end() && fixtures->is_array())
                 for (const auto& row : *fixtures) {
                     std::string ref;
-                    const auto at = spot(row, "at");
+                    const auto at = ParseSpot(row, "at");
                     if (row.is_object()) Read(row, "ref", ref);
                     const auto key = ParseKey(ref);
                     if (!at || !key) continue;
@@ -1601,6 +1938,48 @@ inline std::optional<Config> ParseVehicle(const Json& v)
             return std::nullopt;
         out.airship = std::move(a);
     }
+    if (const auto mech = v.find("mech"); mech != v.end()) {
+        if (!mech->is_object() || v.contains("airship") || v.contains("wheels") || v.contains("boat") || v.contains("hover") || v.contains("rotor") || v.contains("plane"))
+            return std::nullopt;
+        Mech m;
+        constexpr float kDeg = std::numbers::pi_v<float> / 180.0F;
+        float turnDeg = m.turnRate / kDeg, torsoDeg = m.torsoRate / kDeg;
+        Read(*mech, "rig", m.rig);
+        Read(*mech, "spine", m.spine);
+        Read(*mech, "neck", m.neck);
+        Read(*mech, "head", m.head);
+        Read(*mech, "eye", m.eye);
+        Read(*mech, "turn_deg_per_s", turnDeg);
+        Read(*mech, "torso_deg_per_s", torsoDeg);
+        Read(*mech, "run", m.run);
+        Read(*mech, "reach", m.reach);
+        Read(*mech, "wade", m.wade);
+        Read(*mech, "trunk_min", m.trunkLo);
+        Read(*mech, "trunk_max", m.trunkHi);
+        for (const auto& [name, foot] : {std::pair{"tread", &m.tread}, std::pair{"stomp", &m.stomp}})
+            if (const auto it = mech->find(name); it != mech->end() && it->is_object()) {
+                Read(*it, "damage", foot->damage);
+                Read(*it, "radius", foot->radius);
+            }
+        if (const auto voice = mech->find("voice"); voice != mech->end() && voice->is_object()) {
+            Read(*voice, "folder", m.voiceFolder);
+            m.voiceOutput = Key(*voice, "output");
+            if (const auto lines = voice->find("lines"); lines != voice->end() && lines->is_array())
+                for (const auto& line : *lines)
+                    if (line.is_string()) m.voice.push_back(line.get<std::string>());
+        }
+        m.turnRate = turnDeg * kDeg, m.torsoRate = torsoDeg * kDeg;
+        if (const auto shapes = mech->find("head_shapes"); shapes != mech->end() && shapes->is_array())
+            for (const auto& name : *shapes)
+                if (name.is_string()) m.headShapes.push_back(name.get<std::string>());
+        if (const auto legs = mech->find("legs"); legs != mech->end() && legs->is_array())
+            for (const auto& leg : *legs) {
+                if (!leg.is_array() || leg.size() != 3 || !std::ranges::all_of(leg, [](const Json& n) { return n.is_string(); })) return std::nullopt;
+                m.legs.push_back({leg[0].get<std::string>(), leg[1].get<std::string>(), leg[2].get<std::string>()});
+            }
+        if (m.rig.empty() || m.legs.size() != 2 || m.turnRate <= 0 || m.torsoRate <= 0 || m.run < 1.0F || m.reach <= 0 || m.wade <= 0) return std::nullopt;
+        out.mech = std::move(m);
+    }
     const auto physics = v.find("physics");
     const auto& physicsJson = physics != v.end() && physics->is_object() ? *physics : Group(v, "physics");
     out.physics = ParsePhysics(physicsJson);
@@ -1609,7 +1988,10 @@ inline std::optional<Config> ParseVehicle(const Json& v)
     shared.update(Group(physicsJson, "suspension"));
     shared.update(Group(physicsJson, "brake"));
     shared.erase("wheels_min_time_to_block");
-    if (!out.airship) {
+    // Moved by the plugin as an airship is, a ferry has no Havok vehicle to need wheels.
+    const bool ferry = Group(v, "boat").contains("ferry");
+    if (ferry && (v.contains("wheels") || v.contains("rotor"))) return std::nullopt;
+    if (!out.airship && !out.mech && !ferry) {
         const auto wheels = v.find("wheels");
         if (wheels == v.end() || !wheels->is_array()) return std::nullopt;
         bool axles[2]{};
@@ -1640,6 +2022,55 @@ inline std::optional<Config> ParseVehicle(const Json& v)
             Read(*boat, "turns_at_rest", b.turnsAtRest);
             Read(*boat, "spray", b.spray);
             Read(*boat, "trim_deg", b.trimDeg);
+            if (const auto dive = boat->find("dive"); dive != boat->end()) {
+                b.dive.emplace();
+                if (!dive->is_object() || !dive->contains("exit")) return std::nullopt;
+                Read(*dive, "climb", b.dive->climb);
+                Read(*dive, "sink", b.dive->sink);
+                Read(*dive, "exit", b.dive->exit);
+                // A rocket ship's keys up and down are its flight's.
+                if (b.dive->climb <= 0 || b.dive->sink <= 0 || v.contains("rotor")) return std::nullopt;
+            }
+            if (const auto it = boat->find("ferry"); it != boat->end()) {
+                if (!it->is_object() || b.dive) return std::nullopt;
+                Ferry f;
+                Read(*it, "deck_min", f.deckMin);
+                Read(*it, "deck_max", f.deckMax);
+                Read(*it, "house_min", f.houseMin);
+                Read(*it, "house_max", f.houseMax);
+                Read(*it, "exit", f.exit);
+                Read(*it, "flat_length", f.flatLength);
+                Read(*it, "end_rise", f.endRise);
+                const auto& ramps = Group(*it, "ramps");
+                Read(ramps, "length", f.rampLength);
+                Read(ramps, "half_width", f.rampHalfWidth);
+                if (const auto hinges = ramps.find("hinges"); hinges != ramps.end() && hinges->is_array())
+                    for (const auto& row : *hinges) {
+                        FerryRamp ramp;
+                        if (row.is_object()) {
+                            Read(row, "node", ramp.node);
+                            Read(row, "at", ramp.hinge);
+                        }
+                        if (!ramp.node.empty() && ramp.hinge.y != 0) f.ramps.push_back(std::move(ramp));
+                    }
+                if (const auto docks = it->find("docks"); docks != it->end() && docks->is_array())
+                    for (const auto& row : *docks) {
+                        const auto at = ParseSpot(row, "at");
+                        if (!at) return std::nullopt;
+                        Dock one{*at};
+                        Read(row, "exit", one.exit);
+                        one.deck = true;
+                        f.docks.push_back(std::move(one));
+                    }
+                const bool ramped = f.ramps.size() == 2 && f.rampLength > 0 && f.rampHalfWidth > 0;
+                if (!(ramped || (f.ramps.empty() && !f.docks.empty())) || f.flatLength <= 0 || f.deckMax.x <= f.deckMin.x ||
+                    f.deckMax.y <= f.deckMin.y || f.deckMax.z <= 0 || b.turnDegPerS <= 0)
+                    return std::nullopt;
+                b.ferry = std::move(f);
+            }
+            Read(*boat, "smoke", b.smoke);
+            out.rudders = ParseGear(Group(*boat, "rudders"));
+            out.elevators = ParseGear(Group(*boat, "elevators"));
             // `propeller` is the push's point; the screws that are drawn turning are `propeller_spin`.
             if (auto spin = ParsePropeller(Group(*boat, "propeller_spin")); spin.rpm > 0) out.propeller = std::move(spin);
         }
@@ -1655,6 +2086,10 @@ inline std::optional<Config> ParseVehicle(const Json& v)
             Read(*hover, "thrust", h.thrust);
             Read(*hover, "top_speed_kmh", h.topSpeedKmh);
             Read(*hover, "turn_deg_per_s", h.turnDegPerS);
+            if (hover->contains("flight")) {
+                h.flight = ParseRotorFlight(Group(*hover, "flight"));
+                if (!h.flight) return std::nullopt;
+            }
         }
         // A boat or a plane writes the chassis' velocity too: one of them would undo the other every frame.
         if (out.boat || v.contains("plane") || h.height <= 0 || h.halfBeam <= 0 || h.halfLength <= 0 || h.thrust <= 0 || h.topSpeedKmh <= 0 ||
@@ -1666,18 +2101,9 @@ inline std::optional<Config> ParseVehicle(const Json& v)
         // A hover car or a plane writes the chassis' velocity too; a boat floats only while it does not fly.
         if (!rotor->is_object() || out.hover || v.contains("plane")) return std::nullopt;
         Rotorcraft r;
-        auto& f = r.flight;
-        const auto& flight = Group(*rotor, "flight");
-        float cruiseKmh = f.cruise * 3.6F, boostKmh = f.boost * 3.6F, turnDeg = f.yawRate * 180.0F / std::numbers::pi_v<float>;
-        Read(flight, "cruise_kmh", cruiseKmh);
-        Read(flight, "boost_kmh", boostKmh);
-        Read(flight, "climb", f.climb);
-        Read(flight, "sink", f.sink);
-        Read(flight, "turn_deg_per_s", turnDeg);
-        Read(flight, "cruise_lean_deg", f.cruiseLean);
-        f.cruiseLean *= std::numbers::pi_v<float> / 180.0F;
-        f.cruise = cruiseKmh / 3.6F, f.boost = std::max(boostKmh / 3.6F, f.cruise), f.yawRate = turnDeg * std::numbers::pi_v<float> / 180.0F;
-        if (f.cruise <= 0 || f.climb <= 0 || f.sink <= 0 || f.yawRate <= 0) return std::nullopt;
+        const auto flight = ParseRotorFlight(Group(*rotor, "flight"));
+        if (!flight) return std::nullopt;
+        r.flight = *flight;
         const auto& rotors = Group(*rotor, "rotors");
         Read(rotors, "rpm", r.rpm);
         if (const auto it = rotors.find("nodes"); it != rotors.end() && it->is_array())
@@ -1711,6 +2137,7 @@ inline std::optional<Config> ParseVehicle(const Json& v)
         Read(*dock, "rotor_deg", d.rotorDeg);
         Read(*dock, "level", d.level);
         Read(*dock, "splay_deg", d.splayDeg);
+        Read(*dock, "roof", d.roof);
         if (const auto folds = dock->find("fold"); folds != dock->end() && folds->is_array())
             for (const auto& row : *folds) {
                 if (!row.is_object()) continue;
@@ -1745,6 +2172,22 @@ inline std::optional<Config> ParseVehicle(const Json& v)
             Read(s, "keyword", seat.keyword);
             Read(s, "offset", seat.offset);
             Read(s, "stand", seat.stand);
+            seat.feet = ParseFeet(s);
+            seat.footrest = ParseFeet(s, "footrest");
+            bool back = false;
+            Read(s, "faces_back", back);
+            seat.facingDeg = back ? 180.0F : 0.0F;
+            Read(s, "facing_deg", seat.facingDeg);
+            if (s.contains("dog")) Read(s, "dog", seat.dog.emplace());
+            if (const auto gun = s.find("gun"); gun != s.end() && gun->is_array() && gun->size() == 2 && (*gun)[0].is_number() && (*gun)[1].is_number())
+                seat.gun = {(*gun)[0].get<float>(), (*gun)[1].get<float>()};
+            const auto& tiller = Group(s, "tiller");
+            Seat::Tiller t;
+            Read(tiller, "node", t.node);
+            Read(tiller, "grip", t.grip);
+            Read(tiller, "grip_radius", t.gripRadius);
+            Read(tiller, "deg", t.deg);
+            if (!t.node.empty()) seat.tiller = std::move(t);
             out.seats.push_back(std::move(seat));
         }
     }
@@ -1780,6 +2223,28 @@ inline std::optional<Config> ParseVehicle(const Json& v)
         }
         out.interior = std::move(interior);
     }
+    // A malformed part is left out; the vehicle still loads.
+    if (const auto vats = v.find("vats"); vats != v.end() && vats->is_array())
+        for (const auto& row : *vats) {
+            static const std::map<std::string, VatsPart::Kind> kinds{
+                {"body", VatsPart::Kind::kBody}, {"wheel", VatsPart::Kind::kWheel}, {"wing", VatsPart::Kind::kWing}, {"rotor", VatsPart::Kind::kRotor}};
+            VatsPart part;
+            std::string kind;
+            if (row.is_object()) {
+                Read(row, "node", part.node);
+                Read(row, "kind", kind);
+                Read(row, "chance", part.chance);
+                Read(row, "health", part.health);
+                part.explosion = Key(row, "explosion");
+                if (const auto with = row.find("with"); with != row.end() && with->is_array())
+                    for (const auto& node : *with)
+                        if (node.is_string()) part.with.push_back(node.get<std::string>());
+            }
+            if (const auto k = kinds.find(kind); !part.node.empty() && k != kinds.end()) {
+                part.kind = k->second;
+                out.vats.push_back(std::move(part));
+            }
+        }
     ParseWeapons(v, out);
     ParseGunners(v, out);
     ParseExtras(v, out);
@@ -1793,6 +2258,25 @@ inline std::optional<Config> ParseVehicle(const Json& v)
             Read(*t, "kingpin", trailer.kingpin);
             Read(*t, "axle", trailer.axle);
             if (t->contains("dog")) Read(*t, "dog", trailer.dog.emplace());
+            Read(*t, "fold_deg", trailer.foldDeg);
+            if (const auto seats = t->find("passengers"); seats != t->end() && seats->is_array())
+                for (const auto& s : *seats) {
+                    if (!s.is_object() || !s.contains("at")) continue;
+                    auto& seat = trailer.seats.emplace_back();
+                    Read(s, "at", seat.at);
+                    Read(s, "stand", seat.stand);
+                }
+            if (const auto& carry = Group(*t, "carry"); carry.contains("front")) {
+                Read(carry, "front", trailer.carry.emplace().front);
+                Read(carry, "width", trailer.carry->width);
+                Read(carry, "length", trailer.carry->length);
+            }
+            Read(*t, "own_wheels", trailer.ownWheels);
+            for (auto& gun : trailer.vehicle.gunners) {
+                gun.onTrailer = true;
+                out.gunners.push_back(std::move(gun));
+            }
+            trailer.vehicle.gunners.clear();
             out.trailer = std::make_shared<const Trailer>(std::move(trailer));
         }
     }
@@ -1809,8 +2293,11 @@ inline VehicleData ParseVehicleData(const nlohmann::json& document)
         for (const auto& [key, value] : vehicles->items()) {
             const auto form = ParseKey(key);
             auto config = detail::ParseVehicle(value);
-            if (form && config) out.vehicles[*form] = std::move(*config);
-            else ++out.skipped;
+            if (form && config) {
+                config->key = *form;
+                config->source = value.dump();
+                out.vehicles[*form] = std::move(*config);
+            } else ++out.skipped;
         }
     }
     if (const auto paints = document.find("paints"); paints != document.end() && paints->is_object()) {
@@ -1905,11 +2392,11 @@ inline CastSuspension ForCast(const Wheel& w, bool rayCast)
 }
 
 // The models' wheel wells sit 0-2 units over the tyre tops, but the catalogs let a wheel rise 7-16 units to its
-// hardpoint, so a tyre on a kerb would clip into the bodywork. A ray-cast ground wheel gets a bump stop kArchRise over
+// hardpoint, so a tyre on a kerb would clip into the bodywork. A ray-cast ground wheel gets a bump stop `archRise` over
 // the modelled pose (`ArchStop`, a reading below the hardpoint; 0 = none): past it the spring is kArchStopStiffness
 // times stiffer, so the corner lifts instead, and the wheel is never drawn higher.
-inline constexpr float kArchRise = 0.02F, kArchStopStiffness = 8.0F;
-inline float ArchStop(const Wheel& w) { return std::max(0.0F, w.suspensionLength - w.suspensionSag - kArchRise); }
+inline constexpr float kArchStopStiffness = 8.0F;
+inline float ArchStop(const Wheel& w) { return std::max(0.0F, w.suspensionLength - w.suspensionSag - w.archRise); }
 
 // The reading Havok's spring gets for a ray's `reading`: from the arch stop to the hardpoint it moves
 // kArchStopStiffness times as fast, then past the hardpoint (BumpStopReading's range) as the ray's.
@@ -1923,9 +2410,10 @@ inline float ArchStopReading(float reading, float stop)
 // droop (-sag) with nothing under it, up to the hardpoint (length - sag) at most, or its arch stop (`stop`, a ray
 // cast's) when it has one. The drawn wheel and the suspension links (UpdateLinks) both ride on it. A ray that hits
 // within a radius of the hardpoint reads down to -r; the wheel is still drawn at the hardpoint.
-inline float WheelLift(const Wheel& w, float reported, bool rayCast, float stop = 0.0F)
+// `raise`: how much longer than the catalog's a ray cast's suspension is (the ride height setting).
+inline float WheelLift(const Wheel& w, float reported, bool rayCast, float stop = 0.0F, float raise = 0.0F)
 {
-    const float below = rayCast ? std::clamp(reported, stop, w.suspensionLength)
+    const float below = rayCast ? std::clamp(reported, stop, w.suspensionLength + raise)
                                 : CastCentreLength(std::clamp(reported, -w.radius, w.suspensionLength), w.suspensionLength, w.radius);
     return ForCast(w, rayCast).restBelowHardpoint - below;
 }
@@ -1979,12 +2467,13 @@ enum class Control {
     kRoute,
     kThrottle,  // the triggers layout's pedals (MapTriggerButton), analog
     kBrake,
+    kGunSeat,  // the keyboard's; a gamepad holds kTogglePov (kGunSeatHoldSeconds)
 };
 
 // Button codes as RE::ButtonEvent::GetBSButtonCode() reports them (keyboard = Windows virtual keys, mouse
 // buttons 0-2, gamepad = 0x10000 | XInput mask; LT/RT are FO4's 0x10009/0x1000A).
 namespace codes {
-inline constexpr std::uint32_t kW = 0x57, kA = 0x41, kS = 0x53, kD = 0x44, kE = 0x45, kQ = 0x51, kF = 0x46, kR = 0x52, kH = 0x48, kV = 0x56, kC = 0x43, kZ = 0x5A, kU = 0x55, kL = 0x4C, kP = 0x50;
+inline constexpr std::uint32_t kW = 0x57, kA = 0x41, kS = 0x53, kD = 0x44, kE = 0x45, kQ = 0x51, kF = 0x46, kR = 0x52, kH = 0x48, kV = 0x56, kC = 0x43, kZ = 0x5A, kU = 0x55, kL = 0x4C, kP = 0x50, kG = 0x47;
 inline constexpr std::uint32_t kLShift = 0xA0, kLControl = 0xA2, kSpace = 0x20;
 inline constexpr std::uint32_t kMouseLeft = 0, kMouseRight = 1, kMouseMiddle = 2;
 // BSPCMouseDevice::Poll sends a wheel turn as these buttons.
@@ -1994,10 +2483,11 @@ inline constexpr std::uint32_t kLTrigger = 0x10009, kRTrigger = 0x1000A, kBack =
 inline constexpr std::uint32_t kLShoulder = 0x10100, kRShoulder = 0x10200, kAButton = 0x11000, kBButton = 0x12000, kXButton = 0x14000, kYButton = 0x18000;
 }
 
-// E / A enter through the vanilla furniture activation and, held, get out (A as power armor's exit is held Activate;
-// B until 2026-12-11). Seated, B works a loader's lift (as Z does). Headlights (R / X), horn (H / right-stick click),
-// the lift and unstuck (U / D-pad down) are this port's own binds: Starfield's table has none for them. L parks in a
-// workshop bay, as it lands an aircraft; on the gamepad B does while the prompt shows (Vehicles.cpp Press).
+// E / A enter through the vanilla furniture activation and, held, get out (A as power armor's exit is held Activate).
+// Headlights (R / X), horn (H / right-stick click), the lift (Z / MapLiftButton) and unstuck (U / D-pad down) are this
+// port's own binds: Starfield's table has none for them. L lands an aircraft, docks it and parks in a workshop bay; on
+// the gamepad a tap of A does (ExitTapped). B has nothing: it opens the Pip-Boy, whose handler is MenuControls' and
+// sees the button whatever the vehicle does with it.
 inline Control MapButton(Device device, std::uint32_t code)
 {
     using namespace codes;
@@ -2018,6 +2508,7 @@ inline Control MapButton(Device device, std::uint32_t code)
         case kZ: return Control::kLift;
         case kU: return Control::kUnstuck;
         case kL: return Control::kLand;
+        case kG: return Control::kGunSeat;
         // FO4's own Toggle POV key: the driving input hook keeps it from the game's handler.
         case kV: return Control::kTogglePov;
         default: return Control::kNone;
@@ -2047,7 +2538,6 @@ inline Control MapButton(Device device, std::uint32_t code)
         case kLShoulder: return Control::kSurvey;
         case kXButton: return Control::kHeadlights;
         case kRStick: return Control::kHorn;
-        case kBButton: return Control::kLift;
         default: return Control::kNone;
         }
     }
@@ -2090,6 +2580,15 @@ inline constexpr std::array<PadBind, 9> kTriggerBinds{{
     {codes::kDpadLeft, Control::kChangeWeapon, "D-pad left / right"},
     {codes::kDpadRight, Control::kChangeWeapon, "D-pad left / right"},
 }};
+// A submarine's: the ground's, with X (no submarine has headlights) to dive beside Y to surface, as LB aims.
+inline constexpr std::array<PadBind, 6> kDiveTriggerBinds{{
+    {codes::kRTrigger, Control::kThrottle, "RT"},
+    {codes::kLTrigger, Control::kBrake, "LT"},
+    {codes::kRShoulder, Control::kFire, "RB"},
+    {codes::kLShoulder, Control::kAimDownSights, "LB"},
+    {codes::kYButton, Control::kVerticalBoost, "Y"},
+    {codes::kXButton, Control::kDescend, "X"},
+}};
 inline constexpr std::array<PadBind, 5> kRotorTriggerBinds{{
     {codes::kRTrigger, Control::kVerticalBoost, "RT"},
     {codes::kLTrigger, Control::kDescend, "LT"},
@@ -2110,6 +2609,7 @@ inline std::span<const PadBind> TriggerBinds(const C& c)
 {
     if (c.plane) return kPlaneTriggerBinds;
     if (c.rotor || c.airship) return kRotorTriggerBinds;
+    if (c.boat && c.boat->dive) return kDiveTriggerBinds;
     return kTriggerBinds;
 }
 
@@ -2120,6 +2620,13 @@ inline Control MapTriggerButton(Device device, std::uint32_t code, Control mappe
     for (const auto& bind : binds)
         if (bind.code == code) return bind.control;
     return mapped;
+}
+
+// Over every other gamepad mapping: the D-pad's left and right, held, work the lift of a vehicle that has one.
+inline Control MapLiftButton(Device device, std::uint32_t code, Control mapped, const Config& c)
+{
+    const bool sideways = device == Device::kGamepad && (code == codes::kDpadLeft || code == codes::kDpadRight);
+    return sideways && (!c.lift.node.empty() || HasRamps(c)) ? Control::kLift : mapped;
 }
 
 // The gamepad key of `control` in `layout`; `standard` is the standard layout's.
@@ -2152,6 +2659,10 @@ inline SpeedReading SpeedShown(float kmh, bool imperial)
     return imperial ? SpeedReading{kmh / kKmPerMile, "MPH"} : SpeedReading{kmh, "KM/H"};
 }
 
+// The ways a vehicle with `boost` pushes: a force of 0 leaves that way out, and its key free.
+inline bool BoostsAhead(const Config& c) { return c.boost && c.boostTuning.forwardForce > 0; }
+inline bool BoostsUp(const Config& c) { return c.boost && c.boostTuning.verticalForce > 0; }
+
 // The fastest the vehicle goes under its own power (km/h): what the speedometer's scale has to reach.
 inline float TopSpeedKmh(const Config& c)
 {
@@ -2160,7 +2671,7 @@ inline float TopSpeedKmh(const Config& c)
               : c.boat  ? c.boat->topSpeedKmh
               : c.hover ? c.hover->topSpeedKmh
                         : c.physics.topSpeedKmh;
-    if (c.boost) top = std::max(top, c.boostTuning.forwardMaxSpeed * 3.6F);
+    if (BoostsAhead(c)) top = std::max(top, c.boostTuning.forwardMaxSpeed * 3.6F);
     return top;
 }
 
@@ -2190,16 +2701,25 @@ struct KeyHint {
 // A boat that flies on rockets (the Constitution): it floats while its rockets are cold and flies once they lift it.
 inline bool RocketShip(const Config& c) { return c.rotor && c.boat; }
 
+// A hover car in flight mode: the config it is driven by while it flies, which keeps its `hover` for its water and lamps.
+inline bool FlyingCar(const Config& c) { return c.rotor && c.hover; }
+inline Config FlightOf(Config c)
+{
+    c.rotor = Rotorcraft{.flight = *c.hover->flight};
+    c.boost = false;
+    return c;
+}
+
 // A dead engine leaves the pedal only its brake; a rocket ship's sails need no engine.
 inline bool PedalNeedsPower(const Config& c) { return !RocketShip(c); }
 
 // Space / RB (Control::kVerticalBoost) hold the handbrake on a wheeled ground vehicle; a plane's nose and the REV-8's
 // vertical boost keep the key, and a boat or a hover car has no wheels to lock.
-inline bool HasHandbrakeKey(const Config& c) { return !c.plane && !c.rotor && !c.boat && !c.hover && !c.boost && !c.wheels.empty(); }
+inline bool HasHandbrakeKey(const Config& c) { return !c.plane && !c.rotor && !c.boat && !c.hover && !BoostsUp(c) && !c.wheels.empty(); }
 
 // A vehicle with the handbrake key holds it on a gamepad with RB, a button of its own (Y takes the right thumb off the
-// camera). RB is otherwise only the boost of a vehicle with `boost`, which has no handbrake key;
-// Y keeps the aircraft's climb and the REV-8's vertical boost.
+// camera), unless RB is its boost ahead: then Y holds it. Y keeps the aircraft's climb and the REV-8's vertical boost.
+inline bool HandbrakeOnRB(const Config& c) { return HasHandbrakeKey(c) && !c.boost; }
 inline Control MapHandbrakeButton(Device device, std::uint32_t code, Control mapped)
 {
     if (device != Device::kGamepad) return mapped;
@@ -2207,16 +2727,69 @@ inline Control MapHandbrakeButton(Device device, std::uint32_t code, Control map
     return code == codes::kYButton ? Control::kNone : mapped;
 }
 
+// A submarine dives on Ctrl / LB, as an aircraft sinks; Space / Y (Control::kVerticalBoost) surfaces it.
+inline Control MapDiveButton(Device device, std::uint32_t code, Control mapped)
+{
+    if (device == Device::kKeyboard && code == codes::kLControl) return Control::kDescend;
+    return device == Device::kGamepad && code == codes::kLShoulder ? Control::kDescend : mapped;
+}
+
 // The front-wheel hop (HopRules.h, C / left-stick click) is a wheeled ground vehicle's: not a tracked one's, nor one with the REV-8's
 // boost, whose vertical boost is its jump.
 inline bool Hops(const Config& c) { return HasHandbrakeKey(c) && c.tracks.empty() && c.hopHeight > 0; }
+// The triggers layout has no other button than the hop's for the boost, which takes it.
+inline bool HopsOn(const Config& c, bool gamepad, PadLayout layout) { return Hops(c) && !(c.boost && gamepad && layout == PadLayout::kTriggers); }
+
+// The ride height setting ([Vehicles] fRideHeight, centimetres) raises these: a longer suspension, with the springs and the
+// wheels' rise as they were, so the body stands that much higher over its wheels. Not a two-wheeler, whose chain and forks
+// are drawn on its frame, a tricycle pedalled on its wheel, a tracked vehicle, or one hitched to a trailer.
+inline constexpr float kMaxRideHeightCm = 30.0F;
+// Metres a second it goes up or down.
+inline constexpr float kRideRaiseSpeed = 0.15F;
+inline bool Raisable(const Config& c)
+{
+    return HasHandbrakeKey(c) && c.tracks.empty() && c.chains.empty() && c.leanNode.empty() && !c.swing && !c.trailer && !c.rider.pedals;
+}
 
 // The vehicles the triggers layout puts on analog pedals (RT, LT): all but those that hover (rotorcraft, airships).
 inline bool TriggerPedals(const Config& c) { return !c.rotor && !c.airship; }
 
+// The guns the player may take from the driver's seat and go back (DoorGun::player). A mech's seat is its head, and stays so.
+inline bool HasPlayerGun(const Config& c) { return !c.mech && std::ranges::any_of(c.gunners, &DoorGun::player); }
+// The gamepad's POV key held this long switches to the gun and back: no class leaves a button free in either layout.
+inline constexpr float kGunSeatHoldSeconds = 0.5F;
+
+// The keys that work at the wheel and at a gun alike, but for getting out.
+inline void AddSharedHints(std::vector<KeyHint>& hints, const Config& c, bool gamepad, PadLayout layout)
+{
+    const auto key = [gamepad](const char* keyboard, const char* pad) { return gamepad ? pad : keyboard; };
+    if (c.survey) hints.push_back({key("F", PadKeyFor(layout, TriggerBinds(c), Control::kSurvey, "LB")), "Survey"});
+    if (c.fx.headlight || (c.airship && !c.airship->spotlights.empty())) hints.push_back({key("R", "X"), "Headlights"});
+    if (c.sounds.contains("horn")) hints.push_back({key("H", "R stick click"), "Horn"});
+    if (c.firstPerson) hints.push_back({key("V", "Back"), "First person / chase"});
+    if (HasPlayerGun(c)) hints.push_back({key("G", "Hold Back"), "Driver's seat / gun"});
+    if (!gamepad) hints.push_back({"V + wheel", "Camera distance"});
+}
+
+// The keys while the player is at a mounted gun (gunner::WorksAtGun).
+inline std::vector<KeyHint> GunHints(const Config& c, bool gamepad, PadLayout layout = PadLayout::kStandard)
+{
+    const auto key = [gamepad](const char* keyboard, const char* pad) { return gamepad ? pad : keyboard; };
+    const auto pad = [&](Control control, const char* standard) { return PadKeyFor(layout, TriggerBinds(c), control, standard); };
+    std::vector<KeyHint> hints{
+        {key("Mouse", "R stick"), "Aim"},
+        {key("Right click", pad(Control::kAimDownSights, "LT")), "Zoom"},
+        {key("Left click", pad(Control::kFire, "RT")), "Fire"},
+    };
+    AddSharedHints(hints, c, gamepad, layout);
+    hints.push_back({key("Hold E", "Hold A"), "Get out"});
+    return hints;
+}
+
 // The keys this vehicle answers to (MapButton, plane::MapPlaneButton for a plane), keyboard and mouse or gamepad.
 // `holdToLook`: the view is fixed unless the aim is held (CameraMode::kFixedCam in first person).
-inline std::vector<KeyHint> DriveHints(const Config& c, bool gamepad, PadLayout layout = PadLayout::kStandard, bool holdToLook = false)
+// `rideGun`: riders may fire their own pistol ([Vehicles] bRideGun).
+inline std::vector<KeyHint> DriveHints(const Config& c, bool gamepad, PadLayout layout = PadLayout::kStandard, bool holdToLook = false, bool rideGun = false)
 {
     const bool pedals = layout == PadLayout::kTriggers && TriggerPedals(c);
     const auto key = [gamepad](const char* keyboard, const char* pad) { return gamepad ? pad : keyboard; };
@@ -2239,7 +2812,15 @@ inline std::vector<KeyHint> DriveHints(const Config& c, bool gamepad, PadLayout 
             {key("A / D", "L stick"), "Turn"},
             {key("Space", pad(Control::kVerticalBoost, "Y")), c.boat ? "Fire the rockets / climb" : "Climb / take off"},
             {key("Ctrl", pad(Control::kDescend, "LB")), "Descend"},
-            {key("L", "B"), c.boat ? "Land on water" : "Land"},
+            {key("L", "A"), c.boat ? "Land on water" : "Land"},
+        };
+    else if (c.mech)
+        hints = {
+            {key("W", pedals ? "RT" : "L stick up"), "Walk"},
+            {key("S", pedals ? "LT" : "L stick down"), "Step back"},
+            {key("A / D", "L stick"), "Turn"},
+            {key("Shift", pad(Control::kBoost, "RB")), "Walk fast"},
+            {key("Mouse", "R stick"), "Look / turn the torso"},
         };
     else if (c.boat || c.hover)
         hints = {
@@ -2253,33 +2834,43 @@ inline std::vector<KeyHint> DriveHints(const Config& c, bool gamepad, PadLayout 
             {key("S", pedals ? "LT" : "L stick down"), "Brake, then reverse"},
             {key("A / D", "L stick"), c.pivotDegPerS > 0 ? "Steer / turn on the spot" : "Steer"},
         };
+    if (c.hover && c.hover->flight && !c.rotor) hints.push_back({key("L", "A"), "Flight mode"});
+    if (c.boat && c.boat->dive) {
+        hints.push_back({key("Ctrl", pad(Control::kDescend, "LB")), "Dive"});
+        hints.push_back({key("Space", pad(Control::kVerticalBoost, "Y")), "Surface"});
+    }
     if (c.airship) {
         hints.push_back({key("U", "D-pad down"), "Emergency stop"});
         hints.push_back({key("P", "D-pad up"), "Plan route"});
     }
     if (c.rotor || (c.airship && c.airship->boost > c.airship->cruise)) hints.push_back({key("Shift", pad(Control::kBoost, "RB")), "Fly fast"});
-    if (HasHandbrakeKey(c)) hints.push_back({key("Space", pad(Control::kVerticalBoost, "RB")), "Handbrake"});
-    if (Hops(c)) hints.push_back({key("C", "L stick click"), "Front-wheel hop"});
-    if (c.boost) {
-        hints.push_back({key("Shift", pad(Control::kBoost, "RB")), "Boost"});
-        hints.push_back({key("Space", "Y"), "Vertical boost"});
-    }
-    if (!c.weapons.empty()) {
+    if (HasHandbrakeKey(c)) hints.push_back({key("Space", pad(Control::kVerticalBoost, HandbrakeOnRB(c) ? "RB" : "Y")), "Handbrake"});
+    if (HopsOn(c, gamepad, layout)) hints.push_back({key("C", "L stick click"), c.leanNode.empty() ? "Front-wheel hop" : "Hop"});
+    if (BoostsAhead(c)) hints.push_back({key("Shift", pad(Control::kBoost, "RB")), "Boost"});
+    if (BoostsUp(c)) hints.push_back({key("Space", "Y"), "Vertical boost"});
+    if (c.mech) {
+        const auto has = [&](bool hurled) { return std::ranges::any_of(c.weapons, [&](const Weapon& w) { return w.hurled == hurled; }); };
+        if (has(false)) hints.push_back({key("Left click", pad(Control::kFire, "RT")), "Laser (hold)"});
+        if (has(true)) hints.push_back({key("Right click", pad(Control::kAimDownSights, "LT")), "Throw a nuke"});
+        if (c.mech->stomp.radius > 0) hints.push_back({key("Space", pad(Control::kVerticalBoost, "Y")), "Stomp"});
+        if (!c.mech->voice.empty()) hints.push_back({key("H", "R stick click"), "Speak"});
+    } else if (!c.weapons.empty() || (rideGun && c.rider.gun)) {
         hints.push_back({key("Mouse", "R stick"), "Aim"});
         hints.push_back({key("Right click", pad(Control::kAimDownSights, "LT")), "Zoom"});
         hints.push_back({key("Left click", pad(Control::kFire, "RT")), "Fire"});
         // The view picks a broadside (BroadsideRules.h); the switch steps through the rest.
         if (std::ranges::count_if(c.weapons, [](const Weapon& w) { return !w.broadside; }) > 1)
             hints.push_back({key("Q", c.plane ? "D-pad up" : pad(Control::kChangeWeapon, "D-pad up / left / right")), "Switch weapon"});
+        else if (!c.weapons.empty() && c.weapons.front().warheads.size() > 1)
+            hints.push_back({key("Q", pad(Control::kChangeWeapon, "D-pad up / left / right")), "Switch warhead"});
     }
+    if (!c.saws.nodes.empty()) hints.push_back({key("Left click", pad(Control::kFire, "RT")), "Saw blades (hold)"});
     if (holdToLook) hints.push_back({key("Right click", pad(Control::kAimDownSights, "LT")), "Look around (hold)"});
-    if (!c.lift.node.empty()) hints.push_back({key("Z", "B"), "Lift (hold to move)"});
+    if (!c.lift.node.empty()) hints.push_back({key("Z", "Hold D-pad left / right"), "Lift (hold to move)"});
+    if (HasRamps(c)) hints.push_back({key("Z", "D-pad left / right"), "Ramps"});
     if (!c.hook.node.empty()) hints.push_back({key("Left click", pad(Control::kFire, "RT")), c.hook.beam ? "Beam: grab / drop" : "Hook: grab / drop"});
-    if (c.survey) hints.push_back({key("F", pad(Control::kSurvey, "LB")), "Survey"});
-    if (c.fx.headlight || (c.airship && !c.airship->spotlights.empty())) hints.push_back({key("R", "X"), "Headlights"});
-    if (c.sounds.contains("horn")) hints.push_back({key("H", "R stick click"), "Horn"});
-    if (c.firstPerson) hints.push_back({key("V", "Back"), "First person / chase"});
-    if (!gamepad) hints.push_back({"V + wheel", "Camera distance"});
+    if (c.vacuum.reach > 0) hints.push_back({key("Left click", pad(Control::kFire, "RT")), "Vacuum on / off"});
+    AddSharedHints(hints, c, gamepad, layout);
     // An airship has no unstuck: nothing holds it.
     if (!c.airship) hints.push_back({key("Hold U", "Hold D-pad down"), c.boat ? "Back to open water" : "Reset if stuck"});
     hints.push_back({key("Hold E", "Hold A"), "Get out"});
@@ -2340,6 +2931,42 @@ struct PovKey {
     bool Release() { return std::exchange(held, false) && !zoomed; }
     // Whether a wheel turn zooms (the key is held).
     bool Wheel() { return held && (zoomed = true); }
+};
+
+// A camera mod may draw first person over the engine's third person, its camera at the driver's head instead of where
+// the chase view was put (True First Person does for a player who sat down in first person).
+struct ChaseShot {
+    Vec3 eye, camera;
+};
+inline bool HeldAtHead(const ChaseShot& put, Vec3 shown)
+{
+    // Nearer than this (a wall behind the driver) the two views are too close to tell apart.
+    constexpr float kTellable = 200.0F;
+    const float reach = (put.camera - put.eye).Length();
+    return reach > kTellable && (shown - put.eye).Length() < 0.5F * reach;
+}
+
+// What to do about a view held that way. A player who got in with it wants first person, so the engine's takes over.
+// Otherwise third person was asked for, and a press of the POV key makes the mod let go, as it does in a chair.
+struct HeldView {
+    enum class Step { kNone, kFirstPerson, kPressPov };
+    // Frames for the mod to act on the last step, and steps taken before it is left alone until the next POV key.
+    static constexpr int kFrames = 3, kTries = 3;
+    bool askedThird = false;
+    int frames = 0, tries = 0;
+    void Ask(bool third)
+    {
+        askedThird = third;
+        frames = tries = 0;
+    }
+    Step Next(bool held, bool hasFirstPerson)
+    {
+        frames = held ? frames + 1 : 0;
+        if (frames < kFrames || tries >= kTries) return Step::kNone;
+        frames = 0;
+        ++tries;
+        return hasFirstPerson && !askedThird ? Step::kFirstPerson : Step::kPressPov;
+    }
 };
 
 // Game units behind the driver: each wheel notch moves the chase view by kChaseZoomFactor, between the limits.
@@ -2586,10 +3213,13 @@ inline constexpr float kExitMaxSpeedKmh = 5.0F;
 
 enum class ExitVerdict { kHold, kTooFast, kBlocked, kExit };
 
-// Hold E / hold B: exits once held long enough, the rover is nearly stopped and one side is clear.
+// Hold E / hold A: exits once held long enough, the rover is nearly stopped and one side is clear.
 // The exit key counts as held only from a fresh press: the E or A that got the player in is still down as the drive
 // begins, and held on it would get them out again.
 inline bool ExitDown(bool wasDown, bool down, bool pressed) { return down && (pressed || wasDown); }
+// The exit key let go before its hold was through: the gamepad's land key. `wasDown` (ExitDown) is false for the press
+// that got the player in.
+inline bool ExitTapped(bool wasDown, bool down, float heldSeconds) { return wasDown && !down && heldSeconds < kExitHoldSeconds; }
 
 inline ExitVerdict Exit(float heldSeconds, float speedKmh, bool clear)
 {
@@ -2601,8 +3231,8 @@ inline ExitVerdict Exit(float heldSeconds, float speedKmh, bool clear)
 // Only a two-wheeler (`lean_node`: the bicycle, the dirt bike, the motorcycles) is got on and off with the sit and
 // get-up animations. Anything else seats the player at once (`Activate`) and puts them on the exit spot at once, as a
 // flooded exit is: climbing out of a car's seat with the get-up looks wrong, and so does getting in through the hull
-// with the sit.
-inline bool StepsOff(const Config& config) { return !config.leanNode.empty(); }
+// with the sit. So it does through the side of a monowheel.
+inline bool StepsOff(const Config& config) { return !config.leanNode.empty() && !config.swing; }
 
 // An owned vehicle's icon on Fusion HUD's compass and FusionMap (Owned.cpp): a map-marker key of FusionFramework's
 // icon pack. `fo4_` keys are FO4's traced symbols (the fo76 style swaps in its own); `b21_` ones are our own art.
@@ -2610,6 +3240,7 @@ inline const char* MarkerIcon(const Config& config)
 {
     if (config.airship) return "fo4_Prydwen";
     if (config.boat && config.rotor) return "fo4_USSConstitution";
+    if (IsCarrier(config)) return "b21_Carrier";
     if (config.boat) return "b21_Boat";
     if (config.plane) return "b21_Plane";
     if (config.rotor) return config.hook.beam ? "b21_UFO" : "b21_Helicopter";
@@ -2663,6 +3294,17 @@ inline StandStep NextStandStep(SitPhase phase, float seconds, bool atOnce)
 inline constexpr float kFastLoadingOnKmh = 40.0F, kFastLoadingOffKmh = 25.0F;
 inline bool FastLoading(bool on, float speedKmh) { return speedKmh > (on ? kFastLoadingOffKmh : kFastLoadingOnKmh); }
 
+// A vehicle the game left out of the drawn scene (RejoinScene) is added to its cell again after this long with that cell
+// attached: a cell that has just attached takes in its own.
+inline constexpr float kUnseenSeconds = 0.5F;
+inline bool RejoinsScene(float& unseen, bool inScene, bool cellAttached, float delta)
+{
+    unseen = inScene || !cellAttached ? 0.0F : unseen + delta;
+    if (unseen < kUnseenSeconds) return false;
+    unseen = 0.0F;
+    return true;
+}
+
 // High-speed loading also gives every texture the engine's lowest level (GameIDs.h GetDesiredDegradeLevel), fine
 // under a vertibird but blurry on a vehicle and the road beside it. While a vehicle holds it, the level goes by
 // distance as on foot: one more per degrade distance the object's near side lies past `from`.
@@ -2698,6 +3340,17 @@ inline std::optional<std::size_t> RideOf(const Config& config, std::size_t taken
     return config.back ? std::optional(kInBack) : std::nullopt;
 }
 
+// The seat made for a dog (Seat::dog), which one takes before anyone else is seated; the driver's never is.
+inline std::optional<std::size_t> DogSeat(const Config& config)
+{
+    for (std::size_t i = 1; i < config.seats.size(); ++i)
+        if (config.seats[i].dog) return i;
+    return std::nullopt;
+}
+
+// The way a rider of the seat faces, given the chassis'.
+inline Basis SeatFacing(const Basis& chassis, float facingDeg) { return Compose(chassis, RotateZ(-facingDeg * std::numbers::pi_v<float> / 180.0F)); }
+
 // The vehicle's footprint, chassis space (game units): its FURN's object bounds.
 struct Box {
     Vec3 min, max;
@@ -2707,15 +3360,86 @@ struct Box {
 // A workshop bay's room for one vehicle (game units, Vehicles.cpp Spots): how wide and long, and under a roof how high
 // over its origin, which stands on the floor. The carport's bay lies between its middle and its slanted posts (243), its
 // floor 830 long, its roof 206 over the floor; the motor pool's between its middle and a side's barricades (487), from
-// its back row to its open front (1486).
+// its back row to its open front (1486). A garage's between what stands round its walls, from its back wall's to its shut door, under
+// its open one; a bike rack's between two hoops.
 struct BayRoom {
     float width, length, height = std::numeric_limits<float>::infinity();
 };
-inline constexpr BayRoom kCarportRoom{240.0F, 830.0F, 202.0F}, kMotorPoolRoom{480.0F, 1480.0F};
+inline constexpr BayRoom kCarportRoom{240.0F, 830.0F, 202.0F}, kMotorPoolRoom{480.0F, 1480.0F}, kMechRoom{520.0F, 1480.0F};
+inline constexpr BayRoom kSingleGarageRoom{300.0F, 890.0F, 236.0F}, kLargeGarageRoom{420.0F, 1140.0F, 306.0F}, kBikeRackRoom{92.0F, 240.0F};
+
+// How far off the motor pool's middle a vehicle of `box` stands in its bay: the bay's own middle, or far enough that one as
+// wide beside it leaves both clear.
+inline float MotorPoolBay(const Box& box) { return std::max(244.0F, (box.max.x - box.min.x) * 0.5F + 1.0F); }
 
 inline bool FitsBay(const Box& box, const BayRoom& room)
 {
     return box.max.x - box.min.x <= room.width && box.max.y - box.min.y <= room.length && box.max.z <= room.height;
+}
+
+// The workshop items (B21_Vehicles.esp ACTIs).
+inline constexpr std::uint32_t kMooringTower = 0xC00, kHelipad = 0xC01, kCarport = 0xC02, kPier = 0xC03, kMotorPool = 0xC04, kLongPier = 0xC09;
+inline constexpr std::uint32_t kSingleCarport = 0xEE0, kLandingStrip = 0xEE1, kLargeGarage = 0xEE2, kSingleGarage = 0xEE3, kBikeRack = 0xEE4;
+inline constexpr std::uint32_t kLargeHelipad = 0xEF0;
+// A terminal built on its own builds what its bay does, beside itself.
+inline constexpr std::uint32_t kCarTerminal = 0xC05, kHeavyTerminal = 0xC06, kAircraftTerminal = 0xC07, kBoatTerminal = 0xC08;
+inline std::uint32_t BayOf(std::uint32_t kind)
+{
+    switch (kind) {
+    case kCarTerminal: return kCarport;
+    case kHeavyTerminal: return kMotorPool;
+    case kAircraftTerminal: return kHelipad;
+    case kBoatTerminal: return kPier;
+    default: return kind;
+    }
+}
+
+// Where a vehicle's bounds are centred in each bay of `kind`, in the item's frame.
+inline std::vector<Vec3> BayPlaces(std::uint32_t kind)
+{
+    switch (kind) {
+    case kCarport: return {{-121, 0, 20}, {121, 0, 20}};
+    case kSingleCarport: return {{0, 0, 20}};
+    case kSingleGarage: return {{0, 27, 20}};
+    case kLargeGarage: return {{-320, 27, 20}, {320, 27, 20}};
+    case kBikeRack: return {{-208, 0, 11}, {-104, 0, 11}, {0, 0, 11}, {104, 0, 11}, {208, 0, 11}};
+    default: return {};
+    }
+}
+
+// The bays with a roof, which is never ground (OnCarportRoof).
+inline bool Roofed(std::uint32_t kind) { return kind == kCarport || kind == kSingleCarport || kind == kSingleGarage || kind == kLargeGarage; }
+
+// Whether a bay of `kind` takes the vehicle `box` bounds: the carports, the garages, the bike rack and the motor pool ground vehicles that fit
+// their bays (FitsBay), the carport only those under its roof; the landing strip whatever flies, but the airship.
+inline bool Builds(std::uint32_t kind, const Config& config, const Box& box)
+{
+    // A mech is wider than a bay, but at its arms, over the barricades.
+    if (config.mech) return BayOf(kind) == kMotorPool && FitsBay(box, kMechRoom);
+    // The short pier's berth asks no depth, and a carrier would lie up on the shore there.
+    if (kind == kPier && IsCarrier(config)) return false;
+    const bool ground = !config.plane && !config.rotor && !config.boat && !config.airship && !config.wheels.empty();
+    switch (BayOf(kind)) {
+    case kHelipad:
+    case kLargeHelipad: return config.rotor && !config.airship && !config.boat;
+    case kLandingStrip: return (config.plane || config.rotor) && !config.airship && !config.boat;
+    case kPier:
+    case kLongPier: return config.boat.has_value();
+    case kCarport:
+    case kSingleCarport: return ground && FitsBay(box, kCarportRoom);
+    // A trailer stands behind its truck, where a garage has its back wall.
+    case kSingleGarage: return ground && !config.trailer && FitsBay(box, kSingleGarageRoom);
+    case kLargeGarage: return ground && !config.trailer && FitsBay(box, kLargeGarageRoom);
+    case kBikeRack: return ground && FitsBay(box, kBikeRackRoom);
+    case kMotorPool: return ground && FitsBay(box, kMotorPoolRoom);
+    default: return false;
+    }
+}
+
+// Whether its terminal offers to build one. The motor pool parks what the carport builds, but does not list it.
+inline bool Lists(std::uint32_t kind, const Config& config, const Box& box)
+{
+    return config.buildable && Builds(kind, config, box) && !(BayOf(kind) == kMotorPool && Builds(kCarport, config, box));
 }
 
 // Whether two footprints on the ground, each its Box turned by `heading` (as RotateZ(-heading)) and set at `at`, come
@@ -2745,10 +3469,30 @@ inline bool FootprintsOverlap(const Box& a, Vec3 aAt, float aHeading, const Box&
     return true;
 }
 
+// Whether a vehicle is parked at a workshop item, each its Box turned and set as FootprintsOverlap's: its middle over the item, or, of a
+// boat, its hull alongside (kAlongside: past the ferry's gap at the long pier, kFerryPierGap).
+inline constexpr float kAlongside = 250.0F;
+inline bool ParkedOn(const Box& item, Vec3 itemAt, float itemHeading, const Box& box, Vec3 at, float heading, bool boat)
+{
+    if (boat) return FootprintsOverlap(item, itemAt, itemHeading, box, at, heading, kAlongside);
+    const Vec3 middle = RotateZ(itemHeading).Apply(at + RotateZ(-heading).Apply(box.Middle()) - itemAt);
+    return middle.x >= item.min.x && middle.x <= item.max.x && middle.y >= item.min.y && middle.y <= item.max.y;
+}
+
+// Whether a place for a vehicle is on a carport's or garage's roof: over its bounds, its origin higher than anything in a carport's
+// bay reaches. The roof is level and clear, so every search for ground would take it.
+inline bool OnCarportRoof(const Box& box, Vec3 at, float heading, const Box& carport, Vec3 carportAt, float carportHeading)
+{
+    return at.z - carportAt.z > kCarportRoom.height && FootprintsOverlap(box, at, heading, carport, carportAt, carportHeading, 0.0F);
+}
+
 // The perks a terminal's build of a vehicle needs, all of them: its class's, Gun Nut 4 with mounted weapons (Gun Nut 2
 // for an advanced aircraft's or a bomber's own guns, 4 for door gunners), Nuclear Physicist 1 when it runs on fusion
 // cores. Each rank is a perk of its own (Vehicles.cpp).
-enum class BuildPerk : std::uint8_t { kBlacksmith1, kBlacksmith2, kBlacksmith3, kScience2, kScience3, kScience4, kGunNut2, kGunNut4, kNuclearPhysicist1, kArmorer1, kArmorer2, kArmorer3 };
+enum class BuildPerk : std::uint8_t { kBlacksmith1, kBlacksmith2, kBlacksmith3, kScience2, kScience3, kScience4, kGunNut2, kGunNut4, kNuclearPhysicist1, kArmorer1, kArmorer2, kArmorer3, kNuclearPhysicist3, kRoboticsExpert3, kGunNut1, kGunNut3 };
+
+// The base Intelligence a terminal asks for; 0 none.
+inline int BuildIntelligence(const Config& c) { return c.mech ? 10 : 0; }
 
 inline std::optional<BuildPerk> ClassPerk(BuildClass c)
 {
@@ -2779,7 +3523,10 @@ inline std::vector<BuildPerk> BuildPerksOf(const Config& c)
     }
     if (!c.gunners.empty() || (!c.weapons.empty() && c.buildClass != BuildClass::kAdvancedAircraft && c.buildClass != BuildClass::kBomber)) out.push_back(BuildPerk::kGunNut4);
     else if (!c.weapons.empty()) out.push_back(BuildPerk::kGunNut2);
-    if (c.fuel && c.fuelType == fuel::Type::kCore) out.push_back(BuildPerk::kNuclearPhysicist1);
+    // A submarine and a mech ask its top rank.
+    if (c.fuel && c.fuelType == fuel::Type::kCore)
+        out.push_back(c.mech || (c.boat && c.boat->dive) ? BuildPerk::kNuclearPhysicist3 : BuildPerk::kNuclearPhysicist1);
+    if (c.mech) out.push_back(BuildPerk::kRoboticsExpert3);
     return out;
 }
 
@@ -2832,6 +3579,14 @@ inline DriveLayout OwnLayout(const Config& c)
     for (std::size_t i = 0; i < c.wheels.size(); ++i)
         if (DriveShare(c, i, kOwnDriveKmh) > 0.0F) (c.wheels[i].axle == 0 ? front : rear) = true;
     return front && rear ? DriveLayout::kAll : front ? DriveLayout::kFront : rear ? DriveLayout::kRear : DriveLayout::kOwn;
+}
+
+// All-wheel drive picked on a vehicle that is not all-wheel drive of its own burns this much more fuel (the user, 2026-12-14).
+inline constexpr float kAllWheelFuel = 1.1F;
+
+inline float DriveFuel(const Config& c, DriveLayout picked)
+{
+    return picked == DriveLayout::kAll && DriveChoosable(c) && OwnLayout(c) != DriveLayout::kAll ? kAllWheelFuel : 1.0F;
 }
 
 inline std::string_view LayoutName(DriveLayout layout)
@@ -3330,10 +4085,27 @@ std::optional<TrailPick> ChooseTrail(const Trail& trail, const Box& box, Vec3 st
 // reference loaded on a slope has one end in it. `over`: a hover car's ride height over ground or water.
 inline constexpr float kRestAbove = 8.0F, kRestBelow = 30.0F, kRestTiltCos = 0.9986F;  // 3 degrees
 
+// The ground under the footprint picked from no higher than the vehicle's own top, so a roof it fits under is not taken
+// for it; none where part of it has none, or all of it is further than a resting vehicle's under the bottom (a vehicle
+// sunk whole: FootprintGround's higher picks find what it sank into).
+template <class Ground>
+std::optional<std::vector<Vec3>> GroundUnderRoof(const Box& box, Ground& ground, float over)
+{
+    std::vector<Vec3> hits;
+    for (const auto s : FootprintSamples(box)) {
+        const auto height = ground(s.x, s.y, box.max.z);
+        if (!height) return std::nullopt;
+        hits.push_back({s.x, s.y, *height});
+    }
+    if (std::ranges::max(hits, {}, &Vec3::z).z + over < box.min.z - kRestBelow) return std::nullopt;
+    return hits;
+}
+
 template <class Ground>
 std::optional<UnstuckPlace> ChooseRest(const Box& box, Ground&& ground, float over = 0.0F, Vec3 up = kUp)
 {
-    const auto hits = FootprintGround(box, ground, {});
+    auto hits = GroundUnderRoof(box, ground, over);
+    if (!hits) hits = FootprintGround(box, ground, {});
     if (!hits) return std::nullopt;
     const auto fit = FitGround(*hits);
     const bool fits = std::hypot(fit.slopeX, fit.slopeY) <= kUnstuckMaxSlope && fit.worst <= kUnstuckBump;
@@ -3422,16 +4194,17 @@ inline std::vector<Vec3> DryLandOffsets(float reach = kDryLandReach) { return Ri
 // The nearest of DryLandOffsets where the whole footprint stands on ground above `water` (the surface's height over
 // the origin) that is clear as ChooseUnstuck's and nearly level: a parked vehicle is not simulated, so it is set down
 // level, on the highest of its picks, where it stays. `ground` as ChooseUnstuck's.
-// shortcut: dry is "above this water's surface"; ground beside a higher pond nearby counts as dry.
+// `dry(spot)` says whether a spot is also clear of any other water (a higher pond's); absent, every spot is.
 template <class Ground>
-std::optional<Vec3> ChooseDryLand(const Box& box, Ground&& ground, float water, float reach = kDryLandReach)
+std::optional<Vec3> ChooseDryLand(const Box& box, Ground&& ground, float water, float reach = kDryLandReach, const std::function<bool(Vec3)>& dry = {})
 {
     for (const auto offset : DryLandOffsets(reach)) {
         const auto hits = FootprintGround(box, ground, offset, water);
         if (!hits) continue;
         const auto fit = FitGround(*hits);
         if (std::hypot(fit.slopeX, fit.slopeY) > kDryLandMaxSlope || fit.worst > kUnstuckBump) continue;
-        return Vec3{offset.x, offset.y, std::ranges::max(*hits, {}, &Vec3::z).z};
+        const Vec3 spot{offset.x, offset.y, std::ranges::max(*hits, {}, &Vec3::z).z};
+        if (!dry || dry(spot)) return spot;
     }
     return std::nullopt;
 }
@@ -3527,13 +4300,9 @@ inline float RecoilShare(float sinceShot)
 inline std::string WeaponLabel(std::string_view name, std::size_t barrels, std::size_t shots)
 {
     std::string label(name);
-    if (barrels >= 2) label += (label.empty() ? "barrel " : " - barrel ") + std::to_string(shots % barrels + 1) + "/" + std::to_string(barrels);
+    if (barrels >= 2) label += (label.empty() ? "" : " - ") + i18n::Format("barrel {}/{}", shots % barrels + 1, barrels);
     return label;
 }
-
-// Turret yaw is free; pitch is limited like a roof mount, low enough to reach the ground a few metres out.
-inline constexpr float kTurretPitchMin = -25.0F * kDegToRad;
-inline constexpr float kTurretPitchMax = 60.0F * kDegToRad;
 
 // Starfield power weapon: each shot spends 1 / shotsPerCharge; the meter refills over rechargeSeconds once
 // the trigger has rested for kRechargeDelay. Every weapon has its own, stepped whether selected or not. `endless` (god
@@ -3746,11 +4515,15 @@ inline void Slew(float& angle, float& rate, float target, float maxRate, float d
     if (wraps) angle = std::remainder(angle, 2.0F * kPi);
 }
 
-// Turns toward `target` at up to `maxRate` (rad/s an axis), yaw the short way round, pitch within the mount's limits.
-inline GunAim StepAim(GunAim gun, Aim target, Aim maxRate, float dt)
+// `pitch` held within the mount's limits.
+inline float TurretPitch(float pitch, const Turret& turret) { return std::clamp(pitch, turret.pitchMinDeg * kDegToRad, turret.pitchMaxDeg * kDegToRad); }
+
+// Turns toward `target` at up to the turret's rates, yaw the short way round, pitch within the mount's limits.
+inline GunAim StepAim(GunAim gun, Aim target, const Turret& turret, float dt)
 {
-    Slew(gun.at.yaw, gun.rate.yaw, target.yaw, maxRate.yaw, dt, true);
-    Slew(gun.at.pitch, gun.rate.pitch, std::clamp(target.pitch, kTurretPitchMin, kTurretPitchMax), maxRate.pitch, dt, false);
+    const float pitch = TurretPitch(target.pitch, turret);
+    Slew(gun.at.yaw, gun.rate.yaw, target.yaw, turret.yawDegPerS * kDegToRad, dt, true);
+    Slew(gun.at.pitch, gun.rate.pitch, pitch, turret.pitchDegPerS * kDegToRad, dt, false);
     return gun;
 }
 
@@ -3780,6 +4553,15 @@ inline bool InPath(Vec3 local, Vec3 lo, Vec3 hi, Vec3 sweep, float girth)
 {
     return local.x > lo.x + std::min(0.0F, sweep.x) - girth && local.x < hi.x + std::max(0.0F, sweep.x) + girth &&
            local.y > lo.y + std::min(0.0F, sweep.y) - girth && local.y < hi.y + std::max(0.0F, sweep.y) + girth;
+}
+
+// Whether a blade with its hub at `hub` cuts an actor whose feet are at `feet` (world, game units).
+// shortcut: one girth and height for every actor, as RamActors; tune if a small one is cut from too far.
+inline bool SawCuts(Vec3 hub, float radius, Vec3 feet)
+{
+    constexpr float kGirth = 25.0F, kReachDown = 20.0F, kHeight = 130.0F;
+    const float up = hub.z - feet.z;
+    return std::hypot(hub.x - feet.x, hub.y - feet.y) <= radius + kGirth && up >= -kReachDown && up <= kHeight;
 }
 
 // Camera shake strength (0 = none) for touching down at `fallSpeed` m/s.
@@ -3924,6 +4706,26 @@ inline bool EngineStarting(float sinceStart, float loopsAfter) { return sinceSta
 
 // How far a boat's speed through the water is toward its top speed, 0 to 1 (either way: astern rushes as ahead does).
 inline float WaterShare(float speedKmh, const Boat& boat) { return std::clamp(std::abs(speedKmh) / std::max(1.0F, boat.topSpeedKmh), 0.0F, 1.0F); }
+
+// Under way both water loops drop to half (-6 dB) by a fifth of the top speed; at rest it laps at full.
+inline float UnderWayWaterGain(float share) { return 1.0F - 0.5F * std::min(share / 0.2F, 1.0F); }
+
+// The share of a water loop left `distance` units off: the fade of its SNDRs' output model (SOMMono05000_verb).
+inline float WaterHeard(float distance)
+{
+    constexpr std::array kLeft{1.0F, 0.5F, 0.2F, 0.05F, 0.0F, 0.0F};
+    const float at = std::clamp((distance - 400.0F) / 1150.0F, 0.0F, 4.0F);
+    const auto i = static_cast<std::size_t>(at);
+    return std::lerp(kLeft[i], kLeft[i + 1], at - static_cast<float>(i));
+}
+
+// Closer than its chase view a boat's water is no louder than there: in first person a big boat's, heard from 3,000
+// units behind otherwise, drowned everything. At least kWaterNear is left where the chase view is out of earshot.
+inline constexpr float kWaterNear = 0.12F;
+inline float NearWaterGain(float distance, float chase)
+{
+    return distance >= chase ? 1.0F : std::min(1.0F, std::max(WaterHeard(chase), kWaterNear) / std::max(WaterHeard(distance), 1e-3F));
+}
 
 // A rowed or paddled boat's water loops play only while it is rowed (otherwise they lap at full volume
 // drifting and at rest): as loud as the stroke's eased effort (Rowing::effort, which fades them out
@@ -4231,4 +5033,6 @@ inline CylinderPose AimCylinder(Vec3 pivot, Vec3 attach, Vec3 hinge, float armAn
 
 // The arms' turn read back from their node's rotation about X (its `c1` column), as a lift position.
 inline float LiftPosition(Vec3 forward, float maxDeg) { return std::clamp(std::atan2(forward.z, forward.y) / (maxDeg * kDegToRad), 0.0F, 1.0F); }
+// The same from a sliding part's translation.
+inline float SlidePosition(Vec3 at, Vec3 by) { return std::clamp(Dot(at, by) / Dot(by, by), 0.0F, 1.0F); }
 }

@@ -20,18 +20,19 @@ struct Need {
     std::string icon;  // a Fusion UI icon key before the label (caps, ammo, a fusion core); empty: none
 };
 
-// A Customize row: a value stepped left and right; while it is selected, what a step costs (`needs`) under the rows.
+// A Customize row: a value stepped left and right.
 struct Row {
     std::string label;
     std::vector<std::string> values;
     int index = 0;
-    std::vector<Need> needs;
 };
 
 // A row of an options page (Repair's): `cost` (what it does) right of the label; while it is selected, its `needs` and
 // `note` under the rows. A disabled one is dimmed and not taken.
 struct Option {
     std::string label, cost;
+    // Right of the label in a garage's list: what a slot has, or that an option is the one fitted.
+    std::string detail;
     std::vector<Need> needs;
     std::string note;
     // A perk it asks for (the bay terminal's requirement row), red while the player lacks it.
@@ -88,8 +89,6 @@ void Register(Handlers handlers);
 void Open(View view);
 // Any thread: entry `entry`'s page after an option was taken.
 void SetPage(int entry, Page page);
-// Any thread: Customize's row `row` set to `index` (a step refused: back where it was; -1 keeps it) with `needs`.
-void SetRow(int row, int index, std::vector<Need> needs);
 // Any thread: closes the menu (an entry whose option ended it: Restore, its wreck gone).
 void Close();
 

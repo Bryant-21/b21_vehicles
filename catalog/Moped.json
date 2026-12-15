@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_Vehicles.esp|000BB0": {
       "editor_id": "B21_Veh_Moped",
+      "hulks": ["B21_VehicleWrecks_Commonwealth.esl|000804", "B21_VehicleWrecks_Commonwealth.esl|000805", "B21_VehicleWrecks_Commonwealth.esl|000806", "B21_VehicleWrecks_FarHarbor.esl|000804"],
       "build_class": "small_motor",
       "paints": [{ "name": "Red" }, { "name": "Rusty", "swap": "B21_Vehicles.esp|000BB2" },
         { "name": "White", "swap": "B21_Vehicles.esp|000BB3" }, { "name": "Orange", "swap": "B21_Vehicles.esp|000BB4" }, { "name": "Yellow", "swap": "B21_Vehicles.esp|000BB5" }, { "name": "Green", "swap": "B21_Vehicles.esp|000BB6" }, { "name": "Blue", "swap": "B21_Vehicles.esp|000BB7" }, { "name": "Sky Blue", "swap": "B21_Vehicles.esp|000BB8" }, { "name": "Grey", "swap": "B21_Vehicles.esp|000BB9" }, { "name": "Black", "swap": "B21_Vehicles.esp|000BBA" }, { "name": "Army Olive", "swap": "B21_Vehicles.esp|000BBB" }],
@@ -10,12 +11,12 @@
       "trunk": 15,
       "health": 300, "armor": 0.25, "explosion": "Fallout4.esm|248435", "fuel_rate": 0.3, "fuel_type": "oil",
       "repair": { "steel": 6, "rubber": 2, "oil": 2, "gears": 2, "screws": 3, "circuitry": 1 },
-      "wreck": "B21_Vehicles.esp|000BB1",
+      "wreck": ["B21_Vehicles.esp|000BB1", "B21_Vehicles.esp|000DE2", "B21_Vehicles.esp|000DE3"],
       "lean_node": "Lean",
       "chase_distance": 350.0,
       "flood_depth": 30.0,
       "first_person_eye": [0.0, -16.0, -11.0], "first_person_pitch": 15.0,
-      "seats": [ { "offset": [0.0, 0.0, 0.0] }, { "offset": [0.0, -0.314, 0.0] } ],
+      "seats": [ { "offset": [0.0, 0.0, 0.0] }, { "offset": [0.0, -0.314, 0.0], "feet": {"left": [-16.0, -20.0, 26.0], "right": [16.0, -20.0, 26.0]}, "gun": [40, 150] } ],
       "wheels": [
         { "node": "WheelF", "axle": 0, "steers": true, "track_offset": -0.3, "suspension_strength": 32.56,
           "damping_compression": 3.91, "damping_relaxation": 3.91 },
@@ -24,7 +25,7 @@
         { "node": "WheelR", "axle": 1, "handbrake": true, "track_offset": -0.3 },
         { "node": "WheelR", "axle": 1, "handbrake": true, "track_offset": 0.3 }
       ],
-      "rider": { "arm_reach": 0.98,
+      "rider": { "arm_reach": 0.98, "gun": true,
         "steering": { "node": "Steering", "axis": [0.0, 0.3898, -0.9209], "turn_deg": 30.0,
                       "left_hand": [-16.27, -9.63, 6.57], "right_hand": [16.27, -9.63, 6.57],
                       "left_grip": [-0.885, -0.449, -0.125], "right_grip": [0.885, -0.449, -0.125], "grip_radius": 1.4 },
@@ -47,7 +48,7 @@
                         "damping_compression": 7.19, "damping_relaxation": 7.19 }
       },
       "trailer": { "form": "B21_Vehicles.esp|000BA0", "editor_id": "B21_Veh_DogCart",
-        "hitch": [0.0, -65.27, 34.72], "kingpin": [0.0, 124.29, 53.15], "axle": [0.0, 0.0, 22.28], "dog": [0.0, 31.5, 29.4],
+        "hitch": [0.0, -65.27, 34.72], "kingpin": [0.0, 124.29, 53.15], "axle": [0.0, 0.0, 22.28], "dog": [0.0, 31.5, 29.4], "fold_deg": 60,
         "wheels": [
           { "node": "WheelL", "axle": 0, "ahead_offset": 0.1, "torque_ratio": 0.0 },
           { "node": "WheelR", "axle": 0, "ahead_offset": 0.1, "torque_ratio": 0.0 },
@@ -60,8 +61,8 @@
           "transmission": { "top_speed_kmh": 120.0 },
           "wheel": { "radius": 0.325, "width": 0.11, "mass": 5.0, "friction": 1.2 },
           "suspension": { "suspension_length": 0.1, "suspension_sag": 0.05, "suspension_strength": 74.0,
-                          "damping_compression": 3.0, "damping_relaxation": 1.75 },
-          "brake": { "max_braking_torque": 200.0 }
+                          "damping_compression": 6.0, "damping_relaxation": 6.0 },
+          "brake": { "max_braking_torque": 200.0 }, "velocity_damper": { "normal_spin_damping": 2.0 }
         }
       }
     }

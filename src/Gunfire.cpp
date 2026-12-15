@@ -4,8 +4,84 @@
 #include "GameIDs.h"
 #include "NiBasis.h"
 
+// What BSAudioManager::GetSoundHandle has a sound descriptor fill in, one for each layer of a compound sound (OG and AE).
+class RE::BSISoundDescriptor::Resolution {
+public:
+    std::byte file[0x14];
+    // The low three bits: 1 placed by direction, 2 neither placed nor faded, 4 faded by distance alone.
+    std::uint32_t flags;
+    void* playback;
+    const RE::BSISoundOutputModel* output;
+    std::byte rest[0x30];
+};
+static_assert(sizeof(RE::BSISoundDescriptor::Resolution) == 0x58);
+
 namespace vehicles::gunfire {
+// The copy keeps the distance fade, reverb and level and puts half of every channel of a file in each front speaker: what
+// the original's panning gives a sound dead ahead on two speakers.
+const RE::BSISoundOutputModel* RiddenModel(const RE::BSISoundOutputModel* output)
+{
+    if (!output || !output->DoGetUsesHRTF()) return output;
+    // SpeakerArrays: a mono file's speaker percentages, then a stereo file's left and right channels'.
+    static std::uint8_t both[3][8]{{50, 50}, {50, 50}, {50, 50}};
+    struct alignas(RE::BGSSoundOutput) Copy {
+        std::byte bytes[sizeof(RE::BGSSoundOutput)];
+    };
+    // Sounds keep a pointer to theirs, so none is ever freed.
+    static std::unordered_map<const RE::BSISoundOutputModel*, std::unique_ptr<Copy>> copies;
+    auto& copy = copies[output];
+    if (!copy) {
+        copy = std::make_unique<Copy>();
+        std::memcpy(copy.get(), static_cast<const RE::BGSSoundOutput*>(output), sizeof(Copy));
+        auto* model = reinterpret_cast<RE::BGSSoundOutput*>(copy.get());
+        model->speakerOutputArrays = reinterpret_cast<RE::BGSSoundOutput::SpeakerArrays*>(both);
+        model->mode = static_cast<RE::BGSSoundOutput::SPEAKER_OUTPUT_MODE>(1);  // by the arrays, not by direction
+    }
+    return reinterpret_cast<const RE::BGSSoundOutput*>(copy.get());
+}
+
 namespace {
+// A sound as its own record resolves it, but for the direction. BSSoundHandle::SetOutputModel would do for a plain
+// sound, but gives every layer of a compound one the same model.
+class RiddenSound final : public RE::BSISoundDescriptor {
+public:
+    explicit RiddenSound(const RE::BSISoundDescriptor& sound) : sound(sound) {}
+
+    bool DoResolve(Resolution& resolution, float distance, ExtraResolutionData* data) const override
+    {
+        if (!sound.DoResolve(resolution, distance, data)) return false;
+        Unplace(resolution);
+        return true;
+    }
+    bool DoMultiResolve(RE::BSScrapArray<Resolution>& resolutions, ExtraResolutionData* data) const override
+    {
+        if (!sound.DoMultiResolve(resolutions, data)) return false;
+        for (auto& resolution : resolutions) Unplace(resolution);
+        return true;
+    }
+    bool DoAudibilityTest(float distance) const override { return sound.DoAudibilityTest(distance); }
+    bool DoGetMultiResolves() const override { return sound.DoGetMultiResolves(); }
+
+private:
+    static void Unplace(Resolution& resolution)
+    {
+        if (!(resolution.flags & 1) || !resolution.output) return;
+        resolution.flags = (resolution.flags & ~7U) | 4;
+        resolution.output = RiddenModel(resolution.output);
+    }
+
+    const RE::BSISoundDescriptor& sound;
+};
+
+bool HandleFor(RE::BSSoundHandle& handle, RE::BGSSoundDescriptorForm* sound, bool ridden)
+{
+    auto* audio = RE::BSAudioManager::GetSingleton();
+    if (!sound || !audio) return false;
+    if (!ridden) return audio->GetSoundHandle(handle, sound, 0.0F, 0x10);
+    RiddenSound unplaced{*sound};
+    return audio->GetSoundHandle(handle, &unplaced, 0.0F, 0x10);
+}
+
 // Projectile::Launch's argument (ProjectileLaunchData; the OG and AE Launch bodies read the same offsets).
 // Defaults are ProjectileLaunchData's constructor's.
 struct LaunchData {
@@ -34,7 +110,7 @@ static_assert(offsetof(LaunchData, cell) == 96 && offsetof(LaunchData, area) == 
 static_assert(offsetof(LaunchData, allow3D) == 156 && offsetof(LaunchData, ignoreNearCollisions) == 158);
 }
 
-void Launch(RE::TESObjectWEAP& weapon, RE::BGSProjectile& projectile, RE::TESObjectREFR& shooter, RE::TESObjectCELL* cell, Vec3 origin,
+RE::ObjectRefHandle Launch(RE::TESObjectWEAP& weapon, RE::BGSProjectile& projectile, RE::TESObjectREFR& shooter, RE::TESObjectCELL* cell, Vec3 origin,
     Vec3 direction, std::optional<float> speed)
 {
     auto& data = weapon.weaponData;
@@ -64,6 +140,7 @@ void Launch(RE::TESObjectWEAP& weapon, RE::BGSProjectile& projectile, RE::TESObj
         p->velocity = ToNi(direction * *speed);
     }
     spdlog::debug("vehicles: fired {:08X} (projectile {:X})", projectile.GetFormID(), shot ? shot->GetFormID() : 0);
+    return handle;
 }
 
 Vec3 CameraPoint(float distance)
@@ -72,6 +149,39 @@ Vec3 CameraPoint(float distance)
     if (!camera || !camera->cameraRoot) return kForward * distance;
     const auto& view = camera->cameraRoot->world;
     return ToVec(view.translate) + FromNi(view.rotate).c1 * distance;
+}
+
+namespace {
+struct SpawnExplosionData {
+    RE::BGSExplosion* explosion = nullptr;
+    RE::TESObjectCELL* cell = nullptr;
+    RE::TESObjectREFR* owner = nullptr;
+    RE::TESObjectREFR* exploded = nullptr;
+    RE::TESObjectREFR* spawner = nullptr;
+    void* spell = nullptr;
+    void* effect = nullptr;
+    void* caster = nullptr;
+    RE::NiPoint3 origin;
+    alignas(16) RE::NiMatrix3 rotation;
+    float scale = 1.0F;
+};
+static_assert(offsetof(SpawnExplosionData, origin) == 0x40);
+static_assert(offsetof(SpawnExplosionData, rotation) == 0x50);
+static_assert(offsetof(SpawnExplosionData, scale) == 0x80);
+static_assert(sizeof(SpawnExplosionData) == 0x90);
+}
+
+void Explode(RE::BGSExplosion& explosion, RE::TESObjectCELL& cell, RE::TESObjectREFR* owner, RE::TESObjectREFR* spawner, Vec3 at, const Basis& facing)
+{
+    SpawnExplosionData data;
+    data.explosion = &explosion;
+    data.cell = &cell;
+    data.owner = owner;
+    data.spawner = spawner;
+    data.origin = ToNi(at);
+    data.rotation = ToNi(facing);
+    static REL::Relocation<RE::Explosion* (*)(SpawnExplosionData&)> spawn{ids::SpawnExplosion};
+    spawn(data);
 }
 
 namespace {
@@ -85,7 +195,7 @@ std::optional<float> PickLayers(RE::TESObjectCELL* cell, Vec3 start, Vec3 end, s
 }
 }
 
-std::optional<std::pair<float, std::uint32_t>> PickBody(RE::TESObjectCELL* cell, Vec3 start, Vec3 end, std::uint64_t layers)
+std::optional<std::pair<float, std::uint32_t>> PickBody(RE::TESObjectCELL* cell, Vec3 start, Vec3 end, std::uint64_t layers, Vec3* normal)
 {
     auto* world = cell ? cell->GetbhkWorld() : nullptr;
     auto* np = world ? world->m_worldNP.get() : nullptr;
@@ -109,8 +219,10 @@ std::optional<std::pair<float, std::uint32_t>> PickBody(RE::TESObjectCELL* cell,
         const float along = from + (length - from) * fraction;
         const std::uint32_t id = pick.result.hitBodyInfo.bodyId.m_value;
         const auto& bodies = np->m_bodyManager.m_bodies;
-        if (id >= static_cast<std::uint32_t>(bodies.size()) || LayerIn(layers, bodies[id].m_collisionFilterInfo))
+        if (id >= static_cast<std::uint32_t>(bodies.size()) || LayerIn(layers, bodies[id].m_collisionFilterInfo)) {
+            if (normal) *normal = {pick.result.normal.x, pick.result.normal.y, pick.result.normal.z};
             return std::pair{along / length, id};
+        }
         from = along + kPast;
     }
     return std::nullopt;
@@ -142,25 +254,24 @@ Vec3 SightPoint(RE::TESObjectCELL* cell, Vec3 guns, float range, bool keyframed)
     return SightTarget(line, look, guns, range, hit, ground);
 }
 
-void PlaySoundAt(RE::BGSSoundDescriptorForm* sound, const RE::NiPoint3& at)
+void PlaySoundAt(RE::BGSSoundDescriptorForm* sound, const RE::NiPoint3& at, bool ridden)
 {
-    auto* audio = RE::BSAudioManager::GetSingleton();
     RE::BSSoundHandle handle;
-    if (!sound || !audio || !audio->GetSoundHandle(handle, sound, 0.0F, 0x10)) return;
+    if (!HandleFor(handle, sound, ridden)) return;
     handle.SetPosition(at);
     handle.Play();
 }
 
-RE::BSSoundHandle StartSound(RE::BGSSoundDescriptorForm* sound, RE::NiAVObject* follow)
+RE::BSSoundHandle StartSound(RE::BGSSoundDescriptorForm* sound, RE::NiAVObject* follow, bool ridden, std::uint16_t fadeInMs)
 {
     RE::BSSoundHandle handle;
-    auto* audio = RE::BSAudioManager::GetSingleton();
-    if (!sound || !audio || !audio->GetSoundHandle(handle, sound, 0.0F, 0x10)) return handle;
+    if (!HandleFor(handle, sound, ridden)) return handle;
     if (follow) {
         handle.SetPosition(follow->world.translate);
         handle.SetObjectToFollow(follow);
     }
-    handle.Play();
+    if (fadeInMs) handle.FadeInPlay(fadeInMs);
+    else handle.Play();
     return handle;
 }
 

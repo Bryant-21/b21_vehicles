@@ -10,6 +10,7 @@
       "hulks": ["LondonWorldSpace.esm|0A11FE", "LondonWorldSpace.esm|0A11FF"],
       "first_person": false,
       "hide_driver": true,
+      "dock": { "mark": [0.0, 130.0, -130.0], "level": true, "splay_deg": 18.0 },
       "chase_distance": 1400.0,
       "seats": [ { "marker": "DriverSeat", "offset": [0.0, 1.214, 1.929] } ],
       "plane": {

@@ -12,7 +12,7 @@
       "wreck": "B21_Vehicles76.esp|000A07", "repair": { "steel": 70, "rubber": 24, "oil": 12, "gears": 14, "screws": 24, "circuitry": 3 },
       "chase_distance": 1500.0,
       "first_person_eye": [0.0, 12.0, -3.0], "first_person_pitch": 12,
-      "seats": [ { "marker": "DriverSeat", "offset": [-1.261, 2.318, 2.637] }, { "offset": [1, -0.286, 2.671], "stand": true }, { "offset": [-1, -0.286, 2.671], "stand": true }, { "offset": [1, -1.429, 2.857], "stand": true }, { "offset": [-1, -1.429, 2.857], "stand": true } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-1.261, 2.318, 2.637] }, { "offset": [1.743, -0.428, 2.351], "facing_deg": -90, "footrest": { "left": [78.0, -40.0, 189.9], "right": [78.0, -20.0, 187.1] }, "dog": [52.0, -30.0, 189.2] }, { "offset": [-1.743, -0.428, 2.351], "facing_deg": 90, "footrest": { "left": [-78.0, -20.0, 187.1], "right": [-78.0, -40.0, 189.9] }, "dog": [-52.0, -30.0, 189.2] }, { "offset": [1.743, -1.857, 2.664], "facing_deg": -90, "footrest": { "left": [78.0, -140.0, 207.8], "right": [78.0, -120.0, 203.5] }, "dog": [40.0, -130.0, 206.0] }, { "offset": [-1.743, -1.857, 2.664], "facing_deg": 90, "footrest": { "left": [-78.0, -120.0, 203.5], "right": [-78.0, -140.0, 207.8] }, "dog": [-40.0, -130.0, 206.0] } ],
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0 },
         { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.0 },

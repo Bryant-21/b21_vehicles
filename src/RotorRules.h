@@ -100,10 +100,22 @@ inline Floor RocketFloor(float overGround, std::optional<float> overWater, bool 
 }
 inline bool Afloat(const Floor& f) { return f.water && f.height < kAfloatClearance; }
 // The climb asked (-1..1) with the floor under it: over land never under it, and back up to it as the sink eases down.
-inline float HeldClimb(float climb, const Floor& f, const Tuning& t)
+inline float HeldClimb(float climb, const Floor& f, const Tuning& t, float perMetre = kSinkPerMetre)
 {
     if (f.water || f.height >= 0) return climb;
-    return std::max(climb, std::min(1.0F, -f.height * kSinkPerMetre / t.climb));
+    return std::max(climb, std::min(1.0F, -f.height * perMetre / t.climb));
+}
+// A flying car's floor (FlyingCar) is the cushion it drives on, `hover` metres over the ground or the water: it never
+// sinks under it (kCarHold m/s up per metre under: its belly is only `hover` from a slope it flies at), and coming down
+// onto it is back to driving. Taking off, it climbs kCarTakeoff over it by itself.
+inline constexpr float kCarTakeoff = 3.0F, kCarTouch = 0.1F, kCarHold = 10.0F;
+inline Floor CarFloor(float overGround, std::optional<float> overWater, float hover)
+{
+    return {std::min(overGround, overWater.value_or(overGround)) - hover, false};
+}
+inline bool CarDown(const Floor& f, const Controls& c, float along)
+{
+    return f.height <= kCarTouch && (c.land ? std::abs(along) <= kLandHoverSpeed : c.climb < 0);
 }
 // The rockets: cold afloat or on the legs until Space asks it up with fuel, lit whenever it is off them (dry, they still
 // let it down slowly: Unpowered).

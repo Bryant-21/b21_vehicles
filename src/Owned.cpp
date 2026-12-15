@@ -1,6 +1,8 @@
 #include "pch.h"
 
 #include "Owned.h"
+
+#include "HealthBar.h"
 #include "UiText.h"
 #include "Garage.h"
 #include "RepairRules.h"
@@ -97,6 +99,16 @@ void UpdateMap(const std::vector<std::uint32_t>& ids)
     }
 }
 
+// A temporary reference (a console spawn, one a plugin placed) leaves memory with its cell, where nothing can find or move
+// it. The engine's own promotion keeps it, as it does a linked reference, and is saved with it; the base as its owner, since
+// SetLinkedRef takes back one owned by the reference itself.
+void Keep(RE::TESObjectREFR& vehicle)
+{
+    constexpr std::uint32_t kPersistent = 1U << 10;
+    auto* manager = (vehicle.GetFormFlags() & kPersistent) ? nullptr : RE::BGSDynamicPersistenceManager::GetSingleton();
+    if (manager && manager->PromoteReference(&vehicle, vehicle.GetObjectReference())) spdlog::info("vehicles: {:08X} stays in memory", vehicle.GetFormID());
+}
+
 void Save(const F4SE::SerializationInterface* serial)
 {
     const std::scoped_lock guard(lock);
@@ -146,6 +158,7 @@ void Register()
     FUSIONHUD_Provider provider{};
     provider.size = sizeof(provider);
     provider.name = "B21_Vehicles";
+    provider.actor = &healthbar::Answer;
     provider.compassMarkers = [](void*, FUSIONHUD_CompassPointSink* sink) {
         if (!sink || !sink->add) return;
         const std::scoped_lock guard(lock);
@@ -192,6 +205,11 @@ std::vector<std::uint32_t> Ids()
     return {owners.ids.begin(), owners.ids.end()};
 }
 
+std::size_t OutOfReach()
+{
+    return static_cast<std::size_t>(std::ranges::count_if(Ids(), [](std::uint32_t id) { return !RE::TESForm::GetFormByID(id); }));
+}
+
 void Update(RE::PlayerCharacter& player, const RE::TESObjectREFR* driving, float delta)
 {
     const bool compass = (refresh -= delta) <= 0, map = (mapRefresh -= delta) <= 0;
@@ -218,6 +236,7 @@ void Update(RE::PlayerCharacter& player, const RE::TESObjectREFR* driving, float
             Forget(*ref);
             continue;
         }
+        if (ref) Keep(*ref);
         auto* cell = ref && !ref->IsDisabled() ? ref->GetParentCell() : nullptr;
         if (!cell || !here || !SameSpace(*cell, *here)) continue;
         const auto& at = ref->data.location;

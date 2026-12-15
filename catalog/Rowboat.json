@@ -16,11 +16,13 @@
         "water": { "start_sndr": "B21_Vehicles.esp|000C61", "rtpc": "speed", "pitch": [0.8, 1.2], "throttle_db": [40, -40] },
         "creak": { "start_sndr": "B21_Vehicles.esp|000C62" }
       },
-      "seats": [ { "marker": "Thwart", "offset": [0.0, 0.0, 0.0] }, { "marker": "SternThwart", "offset": [0.0, -0.6215, 0.0] } ],
+      "seats": [ { "marker": "Thwart", "offset": [0.0, 0.0, 0.0] }, { "marker": "SternBench", "offset": [-0.314, -1.743, 0.026],
+                   "footrest": { "left": [-24.0, -84.0, 28.3], "right": [-14.0, -84.0, 28.3] },
+                   "tiller": { "node": "B21Veh_Rudder", "grip": [0.0, 40.0, 1.6], "grip_radius": 1.0, "deg": 12.0 } } ],
       "rider": { "lean_deg_per_g": 0.0,
                  "feet": { "left": [10.0, -42.0, 28.3], "right": [-10.0, -42.0, 28.3] },
                  "oars": { "left": "B21Veh_OarL", "right": "B21Veh_OarR", "handle": 30.0, "grip_radius": 1.8,
-                           "catch_deg": 27.0, "finish_deg": -27.0, "dip_deg": 20.0, "lift_deg": 15.0, "feather_deg": 80.0,
+                           "catch_deg": 27.0, "finish_deg": -27.0, "dip_deg": 20.0, "lift_deg": 10.0, "feather_deg": 80.0,
                            "min_strokes_per_min": 16.0, "max_strokes_per_min": 30.0, "lean_deg": 25.0 } },
       "wheels": [
         { "node": "BoatWheelFL", "axle": 0 },

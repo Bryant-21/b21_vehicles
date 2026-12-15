@@ -33,9 +33,10 @@ void SetRestoreWrecks(std::string_view which);
 RE::TESFurniture* Wreck(RE::TESObjectREFR& wreck);
 // Its Wreck, when sRestoreWrecks lets that vehicle be restored.
 RE::TESFurniture* Restorable(RE::TESObjectREFR& wreck);
-// A workshop bay's terminal (helipad, carport, pier), on E: the build menu of the vehicles it builds (BayMenu.h).
+// A workshop bay's terminal (helipad, carport, pier), on E: the garage menu (BayMenu.h): the vehicles it builds, those parked
+// near to modify and those it recalls. A mooring tower's: the airship moored there to modify.
 void OpenBayTerminal(RE::TESObjectREFR& bay);
-// Each frame (main thread): the bay terminal's selected vehicle in 3D beside its list, while the menu is open.
+// Each frame (main thread): the garage menu's selected vehicle, as its option has it, in 3D beside the list, while the menu is open.
 void UpdateBayModel();
 // Its health as a share of full (0 a wreck), for a bar; 1 with health off or for anything but a vehicle.
 float Condition(const RE::TESObjectREFR& vehicle);
@@ -45,11 +46,6 @@ menu::Page Page(RE::TESObjectREFR& vehicle);
 // Repairs with Page(vehicle).options[option]: takes what it costs and restores the health. False, with nothing taken, when it
 // is not possible (any more).
 bool Apply(RE::TESObjectREFR& vehicle, std::size_t option);
-// Customize's repaint bill (GarageRules.h kPaintAdhesive, kPaintOil): its lines with what the player holds, junk
-// counting for what it scraps into.
-std::vector<menu::Need> PaintNeeds();
-// Takes that bill from the player, as a workbench takes scrap. False, with nothing taken, when the player is short.
-bool PayPaint();
 // Scrap vehicle's refund: ScrapRefund of what restoring or building it costs now (RestoreBill at fRestoreCost).
 Bill ScrapRefundOf(const RE::TESFurniture& vehicle);
 // Gives `bill` to the player as the parts' scrap items.

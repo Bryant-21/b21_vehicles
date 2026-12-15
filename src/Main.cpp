@@ -5,12 +5,14 @@
 #include "Fuel.h"
 #include "Garage.h"
 #include "Loot.h"
+#include "Mods.h"
 #include "Owned.h"
 #include "Pump.h"
 #include "Repair.h"
 #include "Settings.h"
 #include "Trajectory.h"
 #include "UiText.h"
+#include "VatsBridge.h"
 #include "Vehicles.h"
 
 #include "fusionframework/CoSave.h"
@@ -28,45 +30,13 @@ namespace
 
     vehicles::Settings settings;
 
-    void InitLog(std::string_view level)
-    {
-        // from_str answers off for a name it does not know.
-        const auto parsed = spdlog::level::from_str(std::string(level));
-        fusionframework::log::Init(kName, parsed == spdlog::level::off && level != "off" ? spdlog::level::info : parsed);
-    }
-
     void ReadSettings()
     {
         // The level comes from the file itself, so its load is logged at info first.
-        InitLog("info");
+        fusionframework::log::Init(kName);
         const auto document = fusionframework::config::LoadPluginToml(kName);
-        // TOML has nan and inf, which std::clamp passes through.
-        const auto within = [&](const char* key, double fallback, double lo, double hi) {
-            const double value = document.GetFloat("Vehicles", key, fallback);
-            return static_cast<float>(std::isfinite(value) ? std::clamp(value, lo, hi) : fallback);
-        };
-        settings.passengers = document.GetBool("Vehicles", "bPassengers", true);
-        settings.health = document.GetBool("Vehicles", "bHealth", true);
-        settings.durability = static_cast<float>(document.GetFloat("Vehicles", "fDurability", 1.0));
-        settings.absorb = document.GetBool("Vehicles", "bAbsorbDamage", true);
-        settings.fuel = document.GetBool("Vehicles", "bFuel", true);
-        settings.fuelUse = static_cast<float>(document.GetFloat("Vehicles", "fFuelUse", 1.0));
-        settings.ammo = document.GetBool("Vehicles", "bAmmo", true);
-        settings.rollAssist = document.GetBool("Vehicles", "bRollAssist", true);
-        settings.tyreMarks = document.GetBool("Vehicles", "bTyreMarks", true);
-        settings.criticalFire = within("fCriticalFire", 0.25, 0.0, 1.0);
-        settings.hornAlert = document.GetString("Vehicles", "sHornAlert", "loud");
-        settings.riderLooseness = within("fRiderLooseness", 1.0, 0.0, 2.0);
-        settings.headSway = document.GetBool("Vehicles", "bHeadSway", true);
-        settings.camera = document.GetString("Vehicles", "sCamera", "free_look");
-        settings.smoothCamera = document.GetBool("Vehicles", "bSmoothCamera", true);
-        settings.gamepadLayout = document.GetString("Vehicles", "sGamepadLayout", "triggers");
-        settings.ramDamage = within("fRamDamage", 1.0, 0.0, 5.0);
-        settings.restoreCost = static_cast<float>(document.GetFloat("Vehicles", "fRestoreCost", 1.0));
-        settings.precombinedWrecks = document.GetBool("Vehicles", "bPrecombinedWrecks", true);
-        settings.restoreWrecks = document.GetString("Vehicles", "sRestoreWrecks", "all");
-        settings.lootWrecks = document.GetBool("Vehicles", "bLootWrecks", true);
-        InitLog(document.GetString("General", "sLogLevel", "info"));
+        settings = vehicles::settings::Read(document);
+        vehicles::settings::SetLogLevel(document);
     }
 
     void OnMessage(F4SE::MessagingInterface::Message* a_message)
@@ -118,7 +88,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
     // Nothing else is registered when FusionFramework.dll is missing or too old.
     if (const auto missing = fusionframework::require::Check("Fusion Vehicles", {fusionframework::require::kFramework});
         !missing.empty()) {
-        InitLog("info");
+        fusionframework::log::Init(kName);
         spdlog::error("{}", missing);
         return true;
     }
@@ -131,13 +101,17 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
     fusionframework::cosave::Add(vehicles::VoyageCoSave());
     fusionframework::cosave::Add(vehicles::AirshipCoSave());
     fusionframework::cosave::Add(vehicles::InsideCoSave());
+    fusionframework::cosave::Add(vehicles::GangCoSave());
     fusionframework::cosave::Add(vehicles::MooringsCoSave());
+    fusionframework::cosave::Add(vehicles::FerriesCoSave());
     fusionframework::cosave::Add(vehicles::BerthsCoSave());
     fusionframework::cosave::Add(vehicles::owned::CoSave());
     fusionframework::cosave::Add(vehicles::garage::CoSave());
+    fusionframework::cosave::Add(vehicles::mods::CoSave());
     fusionframework::cosave::Add(vehicles::fire::CoSave());
     fusionframework::cosave::Add(vehicles::pump::CoSave());
     fusionframework::cosave::Add(vehicles::loot::CoSave());
+    fusionframework::cosave::Add(vehicles::vats::CoSave());
     if (!fusionframework::cosave::Register('BVEH')) spdlog::error("no co-save: vehicles' fusion cores and paint jobs are not saved");
     auto* messaging = F4SE::GetMessagingInterface();
     if (!messaging || !messaging->RegisterListener(OnMessage)) spdlog::error("no MessagingInterface; Fusion Vehicles is inactive");

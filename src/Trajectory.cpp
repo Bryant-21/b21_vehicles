@@ -73,6 +73,8 @@ constexpr int kMaxSlices = 64;
 // The grenade's tube and target are sized for an arc beside the thrower; from further off they grow with the distance,
 // so the helm's view keeps them slim and the chase view, ten times as far, still sees them.
 constexpr float kSlimView = 500.0F;
+// With a blast's reach shown: the share of the far end's distance the tube is sized for, and GrenadeArcTarget.nif's radius.
+constexpr float kFarShare = 0.4F, kTargetRadius = 10.6F;
 
 RE::ObjectRefHandle shown;
 RE::NiPointer<RE::ShaderReferenceEffect> effect;
@@ -144,7 +146,7 @@ void Reapply(RE::ShaderReferenceEffect& e)
 }
 }
 
-void Show(RE::TESObjectCELL* cell, const std::vector<Vec3>& path)
+void Show(RE::TESObjectCELL* cell, const std::vector<Vec3>& path, float blast)
 {
     static auto* const object = DefaultForm("PerkGrenadeTrajectoryObject_DO");
     auto* base = object ? object->As<RE::TESBoundObject>() : nullptr;
@@ -171,7 +173,9 @@ void Show(RE::TESObjectCELL* cell, const std::vector<Vec3>& path)
     if (!root) return;
     ref->Update3DPosition(true);
     // The root's scale grows the tube's thickness and the target alike; the path goes in divided by it.
-    const float scale = std::max(1.0F, (gunfire::CameraPoint(0.0F) - path.front()).Length() / kSlimView);
+    const Vec3 eye = gunfire::CameraPoint(0.0F);
+    const float far = blast > 0 ? (eye - path.back()).Length() * kFarShare : 0.0F;
+    const float scale = std::max(1.0F, std::max((eye - path.front()).Length(), far) / kSlimView);
     root->local.scale = scale;
 
     const Basis turn = RefRotation(angles);
@@ -202,7 +206,10 @@ void Show(RE::TESObjectCELL* cell, const std::vector<Vec3>& path)
     root->SetAppCulled(false);
     if (auto* old = root->GetObjectByName(SplineName())) root->DetachChild(old);
     for (auto& child : root->children)
-        if (child) child->local.translate = params.end;
+        if (child) {
+            child->local.translate = params.end;
+            child->local.scale = blast > 0 ? blast / (kTargetRadius * scale) : 1.0F;
+        }
     root->AttachChild(spline.get(), true);
     static auto* const shader = DefaultForm("PerkGrenadeTrajectoryShader_DO");
     if (effect) Reapply(*effect);

@@ -12,14 +12,14 @@
       "wreck": "B21_Vehicles76.esp|000A06", "repair": { "steel": 8, "rubber": 4, "oil": 1, "gears": 2, "screws": 4, "circuitry": 2 },
       "chase_distance": 450.0,
       "first_person_eye": [0.0, -14.0, -3.0], "first_person_pitch": 15.0,
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.214, -0.286, 0.293] }, { "marker": "PassengerSeat", "offset": [0.257, -0.286, 0.293] }, { "offset": [0.229, -1.058, 0.386], "stand": true }, { "offset": [-0.228, -1.058, 0.386], "stand": true } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.214, -0.286, 0.293] }, { "marker": "PassengerSeat", "offset": [0.257, -0.286, 0.293], "gun": [-20, 150] }, { "offset": [0.229, -1.058, 0.386], "stand": true }, { "offset": [-0.228, -1.058, 0.386], "stand": true } ],
       "wheels": [
         { "node": "WheelF", "axle": 0, "steers": true, "torque_ratio": 0.0, "track_offset": -0.25 },
         { "node": "WheelF", "axle": 0, "steers": true, "torque_ratio": 0.0, "track_offset": 0.25 },
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.5 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5 }
       ],
-      "rider": { "roof": 130.1,
+      "rider": { "roof": 130.1, "gun": true,
         "steering": { "node": "Steering", "axis": [0.0, 0.343, -0.939], "turn_deg": 30.0,
                       "left_hand": [-6.0, -54.27, 15.81], "right_hand": [6.0, -54.27, 15.81],
                       "left_grip": [-1.0, 0.0, 0.0], "right_grip": [1.0, 0.0, 0.0], "grip_radius": 1.1 },
@@ -31,7 +31,7 @@
         "steering": { "max_steering_angle_deg": 30.0, "max_speed_full_steering_angle_kmh": 15.0 },
         "engine": { "max_torque": 7.0 },
         "transmission": { "top_speed_kmh": 25.0 },
-        "wheel": { "radius": 0.276, "width": 0.29, "mass": 8.0, "friction": 1.1 },
+        "wheel": { "radius": 0.276, "width": 0.25, "mass": 8.0, "friction": 1.1 },
         "suspension": { "suspension_length": 0.16, "suspension_sag": 0.06, "suspension_strength": 61.7,
                         "damping_compression": 3.0, "damping_relaxation": 1.75 }
       },

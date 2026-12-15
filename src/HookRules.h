@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cmath>
+#include <optional>
 
 // A crane's hook (catalog `hook`, Vehicles.cpp UpdateHook): the fire key takes hold of the loose object under the hook
 // point, the next press lets it go. The load follows the hook by its velocity, with no joint, its spin damped, so it
@@ -58,6 +59,19 @@ inline bool Slipped(float gap, float jump) { return gap > kSlipDistance || jump 
 // saucer's belly; one taken closer stays where it was.
 inline constexpr float kBeamReelSpeed = 250.0F;
 inline constexpr float kBeamHang = 120.0F;
+
+// The light of a beam (tools/make_beam.py): its model is kBeamModel long. It is let down and drawn up in kBeamOut seconds, shows
+// while it has a load, and for kBeamFlash on a press that takes nothing, so the player sees where it looks.
+inline constexpr float kBeamModel = 1000.0F, kBeamOut = 0.3F, kBeamFlash = 1.5F;
+
+// The model's stretch along its length for a beam let `out` (0..1) toward a ground `ground` under the node, `reach` deep at most
+// and a little into the ground, as its foot fades; 0: not seen (shut, or the saucer stands on the ground).
+inline float BeamStretch(float out, std::optional<float> ground, float reach)
+{
+    constexpr float kShortest = 30.0F, kPast = 1.08F;
+    const float deep = std::min(ground.value_or(reach), reach);
+    return out <= 0.0F || deep < kShortest ? 0.0F : deep * kPast * std::min(out, 1.0F) / kBeamModel;
+}
 
 // How far under the node a beam's load hangs `dt` later.
 inline float Reeled(float hang, float dt) { return hang > kBeamHang ? std::max(kBeamHang, hang - kBeamReelSpeed * dt) : hang; }

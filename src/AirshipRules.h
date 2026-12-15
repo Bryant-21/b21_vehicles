@@ -150,6 +150,115 @@ inline float TurnToward(float error, const Airship& a)
     return std::copysign(std::min(1.0F, rate / a.yawRate), error);
 }
 
+// The exterior cell a home's deck door stands in, null if it is in an interior or nowhere. `loaded` is its parent cell,
+// which a persistent reference has only while the grid cell round it is loaded; `saved` is the cell the engine goes by then.
+template <class Cell>
+const Cell* DoorCell(const Cell* loaded, const Cell* saved)
+{
+    const auto* cell = loaded ? loaded : saved;
+    return cell && !cell->IsInterior() ? cell : nullptr;
+}
+
+// Where a way out lands: the ship's `deck` spot, by where its deck door (at `at` on the ship) stands in the world.
+inline Spot OutOnDeck(const Spot& door, const Spot& at, const Spot& deck)
+{
+    const float heading = door.heading - at.heading;
+    return {door.at + RotateZ(-heading).Apply(deck.at - at.at), heading + deck.heading};
+}
+
+// The way onto a berth at a mooring tower, in the berthed ship's frame (game units, its bow +Y). The tower stands before
+// the bow, so a ship comes in from astern of its berth, level and on its heading. One that would have to pass through the
+// tower for that, or turn beside it, climbs over it first.
+inline constexpr float kBerthAstern = 1700.0F, kOverTower = 3400.0F;
+struct BerthLeg {
+    Spot to;
+    float seconds = 0;
+};
+
+// Whether a ship going straight from `a` to `b` would have its hull in the tower: nearer its line than half of both, not
+// so far astern that its strut clears the tower's walkways, and not with its gondola over the tower's crane.
+inline bool ThroughTower(Vec3 a, Vec3 b)
+{
+    float in = 0.0F, out = 1.0F;
+    const auto within = [&](float from, float to) {  // the part of the way on which this is under 0
+        if (from >= 0 && to >= 0) out = -1.0F;
+        else if (from >= 0) in = std::max(in, from / (from - to));
+        else if (to >= 0) out = std::min(out, from / (from - to));
+    };
+    within(a.x - 1990.0F, b.x - 1990.0F);
+    within(-a.x - 1990.0F, -b.x - 1990.0F);
+    within(-1650.0F - a.y, -1650.0F - b.y);
+    within(a.z - 3320.0F, b.z - 3320.0F);
+    return in < out;
+}
+
+inline std::vector<BerthLeg> BerthLegs(const Spot& from)
+{
+    constexpr float kSpeed = 400.0F, kLastSpeed = 250.0F, kTurnRate = 0.15F, kMinSeconds = 3.0F, kAligned = 0.02F, kTurnsBeside = 0.25F, kOnLine = 60.0F;
+    const auto turnTo = [](float a, float b) { return std::abs(std::remainder(b - a, 2.0F * std::numbers::pi_v<float>)); };
+    std::vector<BerthLeg> legs;
+    Spot at = from;
+    const auto go = [&](Vec3 to, float heading, float speed) {
+        const float far = (to - at.at).Length(), turn = turnTo(at.heading, heading);
+        if (far > 1.0F || turn > kAligned) legs.push_back({{to, heading}, std::max({kMinSeconds, far / speed, turn / kTurnRate})});
+        at = {to, heading};
+    };
+    const Vec3 astern{0.0F, -kBerthAstern, 0.0F};
+    const float turn = turnTo(from.heading, 0.0F);
+    // On the last leg already (a game saved on it), it goes on.
+    if (turn > kAligned || std::hypot(from.at.x, from.at.z) > kOnLine || from.at.y > kOnLine) {
+        if (turn > kTurnsBeside || ThroughTower(from.at, astern)) {
+            const float high = std::max(from.at.z, kOverTower);
+            go({from.at.x, from.at.y, high}, from.heading, kSpeed);
+            go({0.0F, -kBerthAstern, high}, 0.0F, kSpeed);
+        }
+        go(astern, 0.0F, kSpeed);
+    }
+    go({}, 0.0F, kLastSpeed);
+    return legs;
+}
+
+// Where the ship is `gone` seconds along: it comes to rest at the end of each leg. None once it lies at its berth.
+inline std::optional<Spot> BerthAt(Spot from, const std::vector<BerthLeg>& legs, float gone)
+{
+    for (const auto& leg : legs) {
+        if (gone < leg.seconds) {
+            const float t = gone / leg.seconds, eased = t * t * (3.0F - 2.0F * t);
+            return Spot{from.at + (leg.to.at - from.at) * eased,
+                from.heading + std::remainder(leg.to.heading - from.heading, 2.0F * std::numbers::pi_v<float>) * eased};
+        }
+        gone -= leg.seconds;
+        from = leg.to;
+    }
+    return std::nullopt;
+}
+
+// A mooring tower's crane over its foot, and how far from the tower a ship's stern still reaches it (game units).
+inline constexpr float kTowerTop = 4510.0F, kTowerNear = 13000.0F;
+
+// Whether a ship with its keel at `keel` could take its hull through the tower at `tower` by turning or going ahead: a
+// route leaves its berth straight up until it cannot. Not once it comes down (kDescend), which may be beside the tower.
+inline bool HeldByTower(Leg leg, Vec3 ship, float keel, Vec3 tower)
+{
+    return (leg == Leg::kClimb || leg == Leg::kCruise) && std::hypot(ship.x - tower.x, ship.y - tower.y) < kTowerNear && ship.z + keel < tower.z + kTowerTop;
+}
+
+// A route's `offset` to its destination, ended `by` short of it: nothing once nearer.
+inline Vec3 ShortOf(Vec3 offset, float by)
+{
+    const float far = std::hypot(offset.x, offset.y);
+    return far > by ? offset * (1.0F - by / far) : Vec3{};
+}
+
+// Whether the ship waits for a player aboard whose SIT_SLEEP_STATE is `state`: they are getting on or off furniture. The
+// engine draws them to the spot in the world the furniture had when they pressed, so a ship that moved on would leave them
+// there. Sitting or asleep they are carried; power armor is climbed into and out of all the way.
+inline bool WaitsFor(std::int32_t state, bool powerArmor)
+{
+    constexpr std::int32_t kNormal = 0, kSitting = 3, kSleeping = 7;
+    return state != kNormal && (powerArmor || (state != kSitting && state != kSleeping));
+}
+
 // One frame of the route. `offset` is the destination less the root (m; only x and y are used, and none of it when
 // the destination is in another worldspace: `here` false), `height` the ground's depth under the root, `rise` how far
 // the highest ground under and ahead of it stands over that, `s` its motion.

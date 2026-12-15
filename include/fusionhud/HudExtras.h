@@ -1,5 +1,6 @@
 #pragma once
 #include "fusionhud/Hud.h"
+#include "fusionui/HudElements.h"
 #include "fusionui/modern/Theme.h"
 
 #include <array>
@@ -132,11 +133,15 @@ namespace fusionui::screens::hud {
         const void* form = nullptr;
         const void* extra = nullptr;
         int count = 1;
+        // Legendary: the item's icon over the name in place of its model (a null form); empty keeps its room until it is rendered.
+        std::optional<std::vector<IconRun>> icon = std::nullopt;
     };
     float RewardLife(const Reward& reward);
     // Producers run outside the render context and must supply their cached family.
     float RewardLife(const Reward& reward, modern::theme::Family family);
     void RewardBanner(const Reward& reward, const Palette& palette, float alpha);
+    // The screen box (pixels: x0 y0 x1 y1) this frame's found-item card left for the item's model; none without a form.
+    std::optional<std::array<float, 4>> RewardModelBox();
 
     // One currency transaction at a time (queue them; the next starts when
     // age > CurrencyLife()). The total slides in beside the icon, "+N" drops in, then the total rolls.
@@ -226,7 +231,7 @@ namespace fusionui::screens::hud {
         // "+" better than equipped, quest item, tagged-for-search magnifier.
         bool favorite = false, setBonus = false, better = false, quest = false, tagged = false;
         int stars = 0;
-        float condition = -1.0F;  // 0..1 condition bar: the CND column when columns show, else at the right (< 0 hides)
+        float condition = -1.0F, conditionThreshold = 0.0F;  // 0..2 condition bar: the CND column when columns show, else at the right (< 0 hides)
         ImU32 rarity = 0;         // rarity pip colour at the row's right edge (0 hides)
         std::vector<IconRun> runs;  // the item's rendered icon before the name
         std::string icon;           // its category glyph (item.* key), drawn while `runs` is empty; both empty hides
@@ -269,6 +274,7 @@ namespace fusionui::screens::hud {
         LootComponents components = LootComponents::Below;
         float iconScale = 1.0F;
         std::vector<std::pair<std::string, std::string>> cardRows;  // label, value: the selected row's statsCard lines after VALUE
+        bool chilled = false;    // a food mod's fridge: the cold mark beside the title
     };
     void QuickLootPanel(const QuickLoot& loot, const Palette& palette, float alpha);
 
@@ -284,6 +290,7 @@ namespace fusionui::screens::hud {
         // a line)
         bool statsCard = false;
         float weight = -1, condition = -1, damage = -1, armor = -1;
+        float conditionThreshold{};
         int value = -1;
         std::string ammo;   // a gun's ammo as it is modded (short name)
         int ammoCount = -1;
@@ -373,4 +380,14 @@ namespace fusionui::screens::hud {
         std::string key, action; // optional prompt
     };
     void CampHintBanner(const CampHint& hint, const Palette& palette, float alpha);
+
+    // The weekday, date and time in an upper corner: an element of fusionui/HudElements.h, as another mod's clock would be.
+    struct Clock {
+        std::string time, date;  // "9:47 AM", "Monday, October 23, 2287"; either may be empty
+    };
+    enum class ClockCorner { Off, Left, Right };
+    // Off takes it out of the layout editor. Any thread.
+    void SetClockCorner(const FUSIONUI_HudElementsApi* api, ClockCorner corner);
+    // Call it before the rest of the HUD: what the style has in that corner then starts under it.
+    void ClockWidget(const Clock& clock, float alpha);
 }

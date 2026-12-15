@@ -4,7 +4,7 @@
     "B21_Vehicles.esp|000850": {
       "editor_id": "B21_Veh_BoatFishing",
       "build_class": "motorboat",
-      "paints": [{ "name": "Black", "swap": "Fallout4.esm|127359" }, { "name": "Red", "swap": "B21_Vehicles.esp|0008BA" }],
+      "paints": [{ "name": "Black", "swap": "B21_Vehicles.esp|000EA7" }, { "name": "Red", "swap": "B21_Vehicles.esp|0008BA" }],
       "trunk": 300,
       "health": 2000, "armor": 0.5, "explosion": "Fallout4.esm|023D3B", "wreck": "B21_Vehicles.esp|000BE6", "fuel_rate": 0.6, "fuel_type": "coolant",
       "repair": { "steel": 40, "rubber": 4, "oil": 8, "gears": 6, "screws": 16, "circuitry": 2 },

@@ -11,7 +11,7 @@
       "hulks": ["LondonWorldSpace.esm|0A11F9", "LondonWorldSpace.esm|0A11FA"],
       "chase_distance": 1200.0,
       "first_person_eye": [0.0, 5.0, 0.0],
-      "seats": [ { "offset": [-0.607, 1.586, 1.429] }, { "offset": [0.607, 1.586, 1.429] } ],
+      "seats": [ { "offset": [-0.607, 1.586, 1.557] }, { "offset": [0.607, 1.586, 1.557] } ],
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0, "width": 0.55, "suspension_strength": 24.73,
           "damping_compression": 4.45, "damping_relaxation": 4.45 },

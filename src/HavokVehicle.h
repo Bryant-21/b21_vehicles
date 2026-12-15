@@ -388,6 +388,9 @@ struct VehicleObjects {
     float steeringAngles[kMaxWheels]{};
     // Each wheel's ArchStop, for the wheel collide callback (0 = none).
     float archStops[kMaxWheels]{};
+    // The vehicle's FormID (0 for a trailer): its wheel casts look up the wheels shot off (VatsBridge.h LostWheels),
+    // whoever drives it.
+    std::uint32_t ref = 0;
 };
 
 struct Vtables {

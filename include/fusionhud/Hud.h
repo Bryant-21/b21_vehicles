@@ -33,6 +33,7 @@ namespace fusionui::screens::hud {
         std::vector<std::string> dots;  // damage-over-time running on the player (damage.* keys), beside the bar
         float healing = 0.0F;  // fraction of maximum health still to come from heals in progress
         bool segments = true;  // Fallout 76 style: the dark dividers across the bar
+        float vehicle = -1.0F;  // the vehicle the player drives or rides: its health 0..1, a bar under this one; < 0 none
 
         // Where those heals leave the bar: at most the health radiation leaves.
         float Healed() const { return std::clamp(hp + healing, 0.0F, 1.0F - std::clamp(rads, 0.0F, 1.0F)); }
@@ -62,6 +63,7 @@ namespace fusionui::screens::hud {
         return {std::clamp(condition, 0.0F, 1.0F), condition > 1.0F};
     }
 
+    enum class ConditionLabel { Style, Icon, Text, Both, None };
     struct Right {
         float ap = 1.0F;
         // The AP that fatigue took (ActionPointMeter's Optional_mc), drawn at the meter's far end like rads on HP.
@@ -84,6 +86,10 @@ namespace fusionui::screens::hud {
         // its condition art and, for a gun, its clip / reserve. Styles show both hands on the right hand's own rows, the
         // left hand's first.
         float leftCondition = -1.0F;
+        float conditionThreshold{}, leftConditionThreshold{};
+        // What the condition row shows beside its meter ([WeaponCondition] sLabel, bShowPercent, bSwapSides).
+        ConditionLabel conditionLabel = ConditionLabel::Style;
+        bool conditionPercent = false, conditionSwap = false;
         std::vector<IconRun> leftConditionArt;
         std::optional<std::pair<int, int>> leftAmmo;
         int explosives = -1;
@@ -135,14 +141,15 @@ namespace fusionui::screens::hud {
     struct ConditionSpan {
         float x0 = 0, x1 = 0, condition = 0;
         const std::vector<IconRun>* art = nullptr;
+        float threshold{};
     };
     inline std::vector<ConditionSpan> ConditionSpans(const Right& right, float x0, float x1, float gap) {
         if (right.condition < 0) return {};
-        const ConditionSpan own{x0, x1, right.condition, ConditionShown(right) == ConditionDisplay::Weapon ? &right.conditionArt : nullptr};
+        const ConditionSpan own{x0, x1, right.condition, ConditionShown(right) == ConditionDisplay::Weapon ? &right.conditionArt : nullptr, right.conditionThreshold};
         if (right.leftCondition < 0) return {own};
         const float mid = (x0 + x1) / 2;
-        return {{x0, mid - gap / 2, right.leftCondition, right.leftConditionArt.empty() ? nullptr : &right.leftConditionArt},
-                {mid + gap / 2, x1, own.condition, own.art}};
+        return {{x0, mid - gap / 2, right.leftCondition, right.leftConditionArt.empty() ? nullptr : &right.leftConditionArt, right.leftConditionThreshold},
+                {mid + gap / 2, x1, own.condition, own.art, own.threshold}};
     }
 
     // The ammo counter as one line, magazines zero-padded to `pad` digits. Two guns show both magazines, the left
@@ -180,7 +187,7 @@ namespace fusionui::screens::hud {
     }
 
     struct CompassMarker {
-        float position = 0.0F;  // -1 (left end) .. 1 (right end)
+        float position = 0.0F;  // -1 (left end) .. 1 (right end); to 61 / 50 in the New Vegas bar, which goes on to the right
         std::string icon;       // compass.* key
         bool hostile = false;
         bool isLocation = false;    // a location rather than a target
@@ -209,6 +216,51 @@ namespace fusionui::screens::hud {
         if (height > 0) list->AddTriangleFilled(stage(x, top - size * 2), stage(x + size, top - size / 2), stage(x - size, top - size / 2), color);
         else if (height < 0)
             list->AddTriangleFilled(stage(x, bottom + size * 2), stage(x - size, bottom + size / 2), stage(x + size, bottom + size / 2), color);
+    }
+
+    // The vehicle bar's icon (Health::vehicle, Enemy::vehicle), each style its own: a steering wheel (the Fallout styles), a
+    // horse (Skyrim), a space shuttle (Starfield).
+    enum class VehicleArt { Wheel, Horse, Shuttle };
+    // `size` across, centred on (x, y) in the style's units, which `stage` maps to the screen. Drawn from shapes, so every
+    // style has it without art.
+    template <class Stage>
+    void VehicleIcon(ImDrawList* list, Stage&& stage, float x, float y, float size, ImU32 color, VehicleArt art = VehicleArt::Wheel) {
+        const float u = size / 16;  // the shapes' grid: 16 across, y down
+        const auto at = [&](float dx, float dy) { return stage(x + dx * u, y + dy * u); };
+        const float px = at(1, 0).x - at(0, 0).x;
+        switch (art) {
+            case VehicleArt::Wheel: {
+                const ImVec2 centre = at(0, 0);
+                const float radius = px * 8, rim = radius * 0.22F;
+                list->AddCircle(centre, radius - rim / 2, color, 32, rim);
+                list->AddCircleFilled(centre, radius * 0.3F, color, 16);
+                // Spokes to the rim's left, right and bottom.
+                for (const ImVec2 spoke : {ImVec2{-1, 0.2F}, ImVec2{1, 0.2F}, ImVec2{0, 1}}) {
+                    const float reach = (radius - rim / 2) / std::hypot(spoke.x, spoke.y);
+                    list->AddLine(centre, {centre.x + spoke.x * reach, centre.y + spoke.y * reach}, color, rim);
+                }
+                return;
+            }
+            case VehicleArt::Horse: {
+                // Facing right: back, neck and head, chest and belly, then the legs and tail as strokes.
+                const ImVec2 body[]{at(-5, -1.5F), at(2.5F, -2.2F), at(4, -5),     at(5.5F, -6), at(6, -5.2F),   at(8, -3.2F),
+                                    at(7.8F, -2.2F), at(6.4F, -2.6F), at(4.8F, -1.2F), at(4.5F, 1.8F), at(-4.6F, 1.8F), at(-5.4F, 0.5F)};
+                list->AddConcavePolyFilled(body, 12, color);
+                for (const ImVec4 leg : {ImVec4{3.6F, 1.5F, 4, 6}, ImVec4{2.6F, 1.5F, 2.4F, 6}, ImVec4{-3.6F, 1.5F, -4.2F, 6}, ImVec4{-2.6F, 1.5F, -2.4F, 6}})
+                    list->AddLine(at(leg.x, leg.y), at(leg.z, leg.w), color, px * 1.1F);
+                list->AddLine(at(-5.2F, -1), at(-6.8F, 3), color, px * 1.2F);
+                return;
+            }
+            case VehicleArt::Shuttle: {
+                // Nose right: fuselage, tail fin, the delta wing under it and the engine bell.
+                const ImVec2 hull[]{at(-7, -1.5F), at(2.5F, -1.7F), at(5.5F, -1.1F), at(7.8F, 0.5F), at(6, 2), at(-7, 2.1F)};
+                list->AddConvexPolyFilled(hull, 6, color);
+                list->AddTriangleFilled(at(-7, -1.5F), at(-6.3F, -4.6F), at(-3.6F, -1.6F), color);
+                list->AddTriangleFilled(at(-5, 1.9F), at(1.5F, 1.9F), at(-6.2F, 4.2F), color);
+                list->AddRectFilled(at(-8.2F, -0.6F), at(-7, 1.6F), color);
+                return;
+            }
+        }
     }
 
     inline ImU32 CompassInk(const CompassMarker& marker, const Palette& palette) {
@@ -332,13 +384,45 @@ namespace fusionui::screens::hud {
         int value = 0;
     };
 
-    // FO4's sSneakHidden / Detected / Caution / Danger; caution and danger turn the brackets red.
+    // FO4's sneak modes; detected and caution are yellow, danger red.
     enum class StealthLevel { Hidden, Detected, Caution, Danger };
     struct Stealth {
         std::string text;
         StealthLevel level = StealthLevel::Hidden;
         float spread = 1.0F;  // FO4's eased bracket gap off the text, 0 (closed in) to 1 (its 70-unit maximum)
+
+        // How exposed the player is within the level, 0..1. The gap widens with safety, but with the detection itself once detected.
+        float Exposure() const {
+            const float gap = std::clamp(spread, 0.0F, 1.0F);
+            return level == StealthLevel::Detected ? gap : 1 - gap;
+        }
     };
+    // `state`'s colour, or a near white where the HUD colour is so like it that the two would read as one state.
+    inline ImU32 DistinctInk(ImU32 hud, ImU32 state) {
+        const auto hsv = [](ImU32 color) {
+            const auto rgb = ImGui::ColorConvertU32ToFloat4(color);
+            ImVec4 out;
+            ImGui::ColorConvertRGBtoHSV(rgb.x, rgb.y, rgb.z, out.x, out.y, out.z);
+            return out;
+        };
+        const auto a = hsv(hud), b = hsv(state);
+        const float hue = std::abs(a.x - b.x);
+        const bool same = std::min(hue, 1 - hue) < 20.0F / 360 && std::min(a.y, b.y) > 0.35F && std::abs(a.y - b.y) < 0.38F;
+        return same ? IM_COL32(255, 255, 235, 255) : state;
+    }
+    // A Warning colour the player picked is used as it is.
+    inline ImU32 WarningApart(ImU32 hud, ImU32 warning) {
+        const ImU32 picked = uicolors::Picked(uicolors::Role::Warning);
+        return picked ? picked | IM_COL32_A_MASK : DistinctInk(hud, warning);
+    }
+    inline ImU32 StealthInk(const Stealth& stealth, const Palette& palette) {
+        switch (stealth.level) {
+        case StealthLevel::Hidden: return palette.hud;
+        case StealthLevel::Detected:
+        case StealthLevel::Caution: return DistinctInk(palette.hud, colorblind::Recolor(colorblind::Role::Quest, IM_COL32(255, 225, 0, 255)));
+        default: return WarningApart(palette.hud, palette.hostile);
+        }
+    }
 
     struct Enemy {
         std::string name;
@@ -349,9 +433,6 @@ namespace fusionui::screens::hud {
         float health = 1.0F;
         float trail = -1.0F;  // recent damage still draining (> health); < 0 = none
         float preview = -1.0F;  // VATS: the health its queued shots are expected to leave (< health); < 0 = none
-        std::string stealth;  // "HIDDEN", "CAUTION"... empty hides the bracket
-        StealthLevel stealthLevel = StealthLevel::Hidden;
-        float stealthSpread = 1.0F;  // as Stealth::spread
         bool hostile = true;  // others take the HUD colour
         ImU32 color = 0;      // standing / team colour; 0 = hostile or HUD colour
         // Expanded target card under the bar: health numbers and resistances (empty healthText hides it).
@@ -360,6 +441,7 @@ namespace fusionui::screens::hud {
         std::string weapon;  // the target's equipped weapon, a row under the card's resistances (empty hides it)
         std::optional<ImVec2> screenPosition;  // normalized, Y-down; absent when the current target cannot be projected
         std::vector<std::string> dots;  // damage-over-time running on the target (damage.* keys), beside the bar
+        float vehicle = -1.0F;  // the vehicle the target drives or rides: its health 0..1, a bar under this one; < 0 none
     };
     // Blinks on FO4's meter-flash beat, apart from the still AP-cost and damage-trail segments.
     inline float DamagePreviewBlink(double seconds) {

@@ -462,7 +462,7 @@ void Controls(const std::vector<std::pair<std::string, std::string>>& controls, 
 // The kit's bottom hint bar, raised over the compass.
 void LandHint(const View& view)
 {
-    const std::array<fo4::Hint, 1> hints{{{FUSIONUI_PAD_B, "L", view.landHint.c_str()}}};
+    const std::array<fo4::Hint, 1> hints{{{FUSIONUI_PAD_A, "L", view.landHint.c_str()}}};
     fo4::BeginMenu("##b21-vehicle-hint", 0.0F, fo4::kFo4Stage);
     if (view.look.game == Game::kFallout76) fo76::HintBar(hints, 600.0F, fo4::kFo4Stage.w / 2, fo76::theme::Hud(fo76::theme::Ink), fo4::kFo4Stage.h / 1080.0F, true, false);
     else fusionui::styles::controls::Hints(hints, 600.0F, style.ink, false, -1, fo4::Align::Center, view.gamepad);
@@ -476,11 +476,7 @@ public:
     // The framework's scheme and highlight are process-wide: set them, or draw in whatever the last client set.
     bool PrepareAppearance() override
     {
-        Look look;
-        {
-            const std::scoped_lock guard(lock);
-            look = shared.look;
-        }
+        const Look look = LookNow();
         theme::SetScheme(static_cast<theme::ColorScheme>(look.scheme));
         theme::SetHighlight(look.highlight);
         if (look.white) fusionui::common::SetHudColor(IM_COL32_WHITE);
@@ -504,7 +500,7 @@ public:
             view = shared;
         }
         fo4::BeginMenu("##b21-vehicle-hud", 0.0F, fo4::kFo76Stage);
-        if (view.hasWeapon && view.aimPoint) Reticle(view.aiming, *view.aimPoint);
+        if (view.aimPoint) Reticle(view.aiming, *view.aimPoint);
         const ImVec2 corner = ScreenCorner();
         const float top = Cluster(view, corner);
         const bool fuelEmpty = view.fuel && *view.fuel <= 0.0F && !view.pedalling && !view.godMode;
@@ -513,6 +509,13 @@ public:
         if (!view.controls.empty()) Controls(view.controls, corner.x - kMargin, top - 12.0F - (fuelEmpty ? kFuelEmptyRoom : 0.0F));
         fo4::EndMenu();
         if (!view.landHint.empty()) LandHint(view);
+    }
+
+protected:
+    virtual Look LookNow()
+    {
+        const std::scoped_lock guard(lock);
+        return shared.look;
     }
 };
 
@@ -538,12 +541,51 @@ public:
 };
 
 Announcement announcement;
+
+std::optional<TargetBar> targetBar;
+
+// FO4's enemy bar again (EnemyHealthMeter_mc: 200 x 6 in a bracket 2 thick), a row lower, with a steering wheel before it.
+class TargetOverlay final : public Overlay {
+public:
+    void Draw(const fusionui::FrameContext&) override
+    {
+        if (!fo4::hud::Visible(kHudAlsoHiddenBy)) return;
+        std::optional<TargetBar> bar;
+        {
+            const std::scoped_lock guard(lock);
+            bar = targetBar;
+        }
+        if (!bar) return;
+        fo4::BeginMenu("##b21-vehicle-target", 0.0F, fo4::kFo4Stage);
+        constexpr float kRow = 14.0F, kWidth = 200.0F;
+        const ImU32 ink = Alpha(bar->ink ? bar->ink : fo4::Fg(), static_cast<int>(std::clamp(bar->alpha, 0.0F, 1.0F) * 255.0F));
+        auto* canvas = fo4::Canvas();
+        const auto at = [&](float x, float y) { return fo4::Stage(bar->x + x * bar->scale, bar->y + (kRow + y) * bar->scale); };
+        const auto box = [&](float x0, float y0, float x1, float y1) { canvas->AddRectFilled(at(x0, y0), at(x1, y1), ink); };
+        box(0, 0, kWidth * std::clamp(bar->health, 0.0F, 1.0F), 6);
+        box(-2, 0, 0, 8);
+        box(kWidth, 0, kWidth + 2, 8);
+        box(0, 6, kWidth, 8);
+        const ImVec2 hub = at(-13, 3);
+        const float radius = fo4::Px(6.0F * bar->scale), rim = radius * 0.24F;
+        canvas->AddCircle(hub, radius - rim / 2, ink, 32, rim);
+        for (const ImVec2 spoke : {ImVec2{-1, 0}, ImVec2{1, 0}, ImVec2{0, 1}})
+            canvas->AddLine(hub, {hub.x + spoke.x * (radius - rim), hub.y + spoke.y * (radius - rim)}, ink, rim);
+        fo4::EndMenu();
+    }
+
+protected:
+    Look LookNow() override { return {}; }
+};
+
+TargetOverlay targetOverlay;
 }
 
 void Register()
 {
     fusionui::Register(overlay, {.name = "B21_Vehicles HUD", .modal = false});
     fusionui::Register(announcement, {.name = "B21_Vehicles Announcement", .modal = false});
+    fusionui::Register(targetOverlay, {.name = "B21_Vehicles Target vehicle", .modal = false});
 }
 
 void Show(View view)
@@ -558,6 +600,17 @@ void Show(View view)
 void Hide()
 {
     if (fusionui::IsOpen(overlay)) fusionui::Close(overlay);
+}
+
+void ShowTargetBar(const std::optional<TargetBar>& bar)
+{
+    {
+        const std::scoped_lock guard(lock);
+        targetBar = bar;
+    }
+    if (bar.has_value() == fusionui::IsOpen(targetOverlay)) return;
+    if (bar) fusionui::Open(targetOverlay);
+    else fusionui::Close(targetOverlay);
 }
 
 void Announce(std::string text, const Look& look)

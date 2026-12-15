@@ -5,7 +5,7 @@
       "editor_id": "B21_Veh_Flea",
       "build_class": "small_motor",
       "reorient": { "strength": 10.0, "damping": 4.0 },
-      "trunk": 40, "paints": [{ "name": "Rusty" }, { "name": "Sky Blue", "swap": "Fallout4.esm|1A6398" },
+      "trunk": 40, "paints": [{ "name": "Rusty" }, { "name": "Sky Blue", "swap": "B21_Vehicles.esp|000EA9" },
         { "name": "White", "swap": "B21_Vehicles.esp|000B40" }, { "name": "Red", "swap": "B21_Vehicles.esp|000B41" }, { "name": "Orange", "swap": "B21_Vehicles.esp|000B42" }, { "name": "Yellow", "swap": "B21_Vehicles.esp|000B43" }, { "name": "Green", "swap": "B21_Vehicles.esp|000B44" }, { "name": "Blue", "swap": "B21_Vehicles.esp|000B45" }, { "name": "Grey", "swap": "B21_Vehicles.esp|000B46" }, { "name": "Black", "swap": "B21_Vehicles.esp|000B47" }, { "name": "Army Olive", "swap": "B21_Vehicles.esp|000B48" }],
       "health": 500, "explosion": "Fallout4.esm|248435", "fuel_rate": 0.5, "fuel_type": "coolant",
       "wreck": "B21_Vehicles.esp|000891", "repair": { "steel": 10, "rubber": 4, "oil": 2, "gears": 2, "screws": 4, "circuitry": 1 },

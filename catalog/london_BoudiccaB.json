@@ -23,7 +23,7 @@
       "hulks": ["LondonWorldSpace.esm|2946A6"],
       "chase_distance": 380.0,
       "first_person_eye": [0.0, -12.0, -9.8],
-      "seats": [{ "offset": [0.0, 0.0, 0.0] }, { "offset": [0.0, -0.4, 0.027] }],
+      "seats": [{ "offset": [0.0, 0.0, 0.0] }, { "offset": [0.0, -0.4, 0.027], "feet": {"left": [-18.0, -44.0, 22.0], "right": [18.0, -44.0, 22.0]}, "gun": [40, 150] }],
       "wheels": [
         { "node": "HoverF", "axle": 0, "steers": true, "track_offset": -0.3 },
         { "node": "HoverF", "axle": 0, "steers": true, "track_offset": 0.3 },
@@ -37,7 +37,8 @@
         "lean_deg_per_g": -18.0,
         "looseness": 0.7
       },
-      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[0.0, 47.5, 77.56]] } },
+      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[0.0, 47.5, 77.56]] },
+        "exhaust": "B21_Vehicles.esp|000DF4", "exhausts": [{ "at": [13.5, -93, 28.2], "along": [0, -0.94, 0.34] }, { "at": [13.4, -92.3, 34.2], "along": [0, -0.94, 0.34] }] },
       "sounds": {
         "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" },
         "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" },

@@ -14,27 +14,46 @@
         { "node": "WheelFL", "axle": 0, "handbrake": true, "torque_ratio": 0.5 },
         { "node": "WheelFR", "axle": 0, "handbrake": true, "torque_ratio": 0.5 },
         { "node": "WheelR", "axle": 1, "counter_steers": true, "torque_ratio": 0.0, "track_offset": -0.2, "radius": 0.286, "width": 0.28, "mass": 40.0,
-          "suspension_strength": 50.63, "damping_compression": 3.39, "damping_relaxation": 3.39 },
+          "suspension_strength": 54.8, "damping_compression": 3.67, "damping_relaxation": 3.67 },
         { "node": "WheelR", "axle": 1, "counter_steers": true, "torque_ratio": 0.0, "track_offset": 0.2, "radius": 0.286, "width": 0.28, "mass": 40.0,
-          "suspension_strength": 50.63, "damping_compression": 3.39, "damping_relaxation": 3.39 }
+          "suspension_strength": 54.8, "damping_compression": 3.67, "damping_relaxation": 3.67 }
       ],
+      "lift": {
+        "seconds": 5.0,
+        "slides": [
+          { "node": "B21Veh_LiftMast", "by": [0, 0, 80] },
+          { "node": "B21Veh_LiftCarriage", "by": [0, 0, 80] },
+          { "node": "B21Veh_LiftJack", "by": [0, 0, 40] },
+          { "node": "B21Veh_LiftRods", "by": [0, 0, 80], "to": [0, 0, 9.34] },
+          { "node": "B21Veh_LiftJackRod", "by": [0, 0, 40], "to": [0, 0, 5.62] },
+          { "node": "B21Veh_LiftChainRearL", "by": [0, 0, 80], "to": [0, 0, 7.86] },
+          { "node": "B21Veh_LiftChainRearR", "by": [0, 0, 80], "to": [0, 0, 7.52] },
+          { "node": "B21Veh_LiftChainFront", "by": [0, 0, 80], "to": [0, 0, -137.99] },
+          { "node": "B21Veh_LiftChainJackRear", "by": [0, 0, 40], "to": [0, 0, 23.18] },
+          { "node": "B21Veh_LiftChainJackFront", "by": [0, 0, 40], "to": [0, 0, -49.34] },
+          { "node": "B21Veh_LiftHoseRear", "by": [0, 0, 80], "to": [0, 0, 71.85] },
+          { "node": "B21Veh_LiftHoseFront", "by": [0, 0, 80], "to": [0, 0, 91.35] },
+          { "node": "B21Veh_LiftHoseJackRear", "by": [0, 0, 40], "to": [0, 0, 33.72] },
+          { "node": "B21Veh_LiftHoseJackFront", "by": [0, 0, 120], "to": [0, 0, 31.83] }
+        ]
+      },
       "rider": {
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.959, -0.283], "turn_deg": 90.0,
                       "left_hand": [-7.53, 1.23, 4.17], "right_hand": [7.53, 1.23, 4.17], "grip_radius": 0.77 },
         "lean_deg_per_g": 10.0
       },
       "physics": {
-        "chassis": { "mass": 3000.0, "torque_roll_factor": 0.3, "unit_inertia_yaw": 0.86, "unit_inertia_pitch": 1.03, "unit_inertia_roll": 0.47 },
+        "chassis": { "mass": 3000.0, "torque_roll_factor": 0.3, "unit_inertia_yaw": 0.8, "unit_inertia_pitch": 0.97, "unit_inertia_roll": 0.47 },
         "driver_input": { "steer_seconds": 0.4 },
         "steering": { "max_steering_angle_deg": 35.0, "max_speed_full_steering_angle_kmh": 12.0, "shown_steering_angle_deg": 15.0 },
         "engine": { "max_torque": 32.0 },
         "transmission": { "top_speed_kmh": 20.0 },
         "wheel": { "radius": 0.244, "width": 0.196, "mass": 30.0, "friction": 1.2 },
-        "suspension": { "suspension_length": 0.1, "suspension_sag": 0.05, "suspension_strength": 97.37,
-                        "damping_compression": 15.29, "damping_relaxation": 15.29 }
+        "suspension": { "suspension_length": 0.1, "suspension_sag": 0.05, "suspension_strength": 93.2,
+                        "damping_compression": 14.64, "damping_relaxation": 14.64 }
       },
       "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[-42.2, 115.0, 154.0], [42.2, 115.0, 154.0]] } },
-      "sounds": { "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" }, "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" }, "horn": { "start_sndr": "B21_Vehicles.esp|000839" }, "motor": { "start_sndr": "B21_Vehicles.esp|00084D", "rtpc": "rpm", "pitch": [0.9, 1.5] }, "reverse": { "start_sndr": "B21_Vehicles.esp|000842" } }
+      "sounds": { "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" }, "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" }, "horn": { "start_sndr": "B21_Vehicles.esp|000839" }, "motor": { "start_sndr": "B21_Vehicles.esp|00084D", "rtpc": "rpm", "pitch": [0.9, 1.5] }, "reverse": { "start_sndr": "B21_Vehicles.esp|000842" }, "lift": { "start_sndr": "B21_Vehicles.esp|000843", "stop_sndr": "B21_Vehicles.esp|000844" } }
     }
   }
 }

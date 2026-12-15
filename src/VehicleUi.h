@@ -74,6 +74,17 @@ void Register();
 void Show(View view);
 // Any thread.
 void Hide();
+// The health of the vehicle an enemy rides, under FO4's own enemy health bar.
+struct TargetBar {
+    // The stock bar's corner on the HUD movie's 1280 x 720 stage, its scale and opacity.
+    float x = 0, y = 0, scale = 1, alpha = 1;
+    // 0..1.
+    float health = 1;
+    // As ImGui packs IM_COL32; 0 the HUD colour.
+    std::uint32_t ink = 0;
+};
+// None hides it. Any thread.
+void ShowTargetBar(const std::optional<TargetBar>& bar);
 // One line in the middle of the screen, driving or not, until called with an empty one. Any thread.
 void Announce(std::string text, const Look& look);
 

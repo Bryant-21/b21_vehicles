@@ -12,7 +12,7 @@
       "wreck": "B21_VehiclesNV.esp|000A09", "repair": { "steel": 45, "rubber": 18, "oil": 8, "gears": 8, "screws": 16, "circuitry": 3 },
       "chase_distance": 1100.0,
       "first_person_eye": [0.0, -8.0, -2.0],
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.643, 1.33, 2.018] }, { "marker": "PassengerSeat", "offset": [0.643, 1.33, 2.018] }, { "offset": [0.857, -2.143, 1.7], "stand": true }, { "offset": [-0.857, -2.143, 1.7], "stand": true }, { "offset": [0.857, -3.286, 1.7], "stand": true }, { "offset": [-0.857, -3.286, 1.7], "stand": true }, { "offset": [0.857, -4.429, 1.7], "stand": true }, { "offset": [-0.857, -4.429, 1.7], "stand": true } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.643, 1.33, 2.018] }, { "marker": "PassengerSeat", "offset": [0.643, 1.33, 2.018] }, { "offset": [1.371, -2.143, 1.294], "facing_deg": -90, "footrest": { "left": [52.0, -160.0, 118.6], "right": [52.0, -140.0, 118.6] }, "dog": [46.0, -150.0, 118.6] }, { "offset": [-1.372, -2.143, 1.294], "facing_deg": 90, "footrest": { "left": [-52.0, -140.0, 118.6], "right": [-52.0, -160.0, 118.6] }, "dog": [-46.0, -150.0, 118.6] }, { "offset": [1.371, -3.286, 1.294], "facing_deg": -90, "footrest": { "left": [52.0, -240.0, 118.6], "right": [52.0, -220.0, 118.6] }, "dog": [46.0, -230.0, 118.6] }, { "offset": [-1.372, -3.286, 1.294], "facing_deg": 90, "footrest": { "left": [-52.0, -220.0, 118.6], "right": [-52.0, -240.0, 118.6] }, "dog": [-46.0, -230.0, 118.6] }, { "offset": [1.371, -4.429, 1.294], "facing_deg": -90, "footrest": { "left": [52.0, -320.0, 118.6], "right": [52.0, -300.0, 118.6] }, "dog": [46.0, -310.0, 118.6] }, { "offset": [-1.372, -4.429, 1.294], "facing_deg": 90, "footrest": { "left": [-52.0, -300.0, 118.6], "right": [-52.0, -320.0, 118.6] }, "dog": [-46.0, -310.0, 118.6] } ],
       "back": true,
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0, "suspension_strength": 20.2,
@@ -39,10 +39,10 @@
         "steering": { "max_steering_angle_deg": 30.0, "max_speed_full_steering_angle_kmh": 25.0 },
         "engine": { "max_torque": 520.0 },
         "transmission": { "top_speed_kmh": 85.0 },
-        "wheel": { "radius": 0.719, "width": 0.5, "mass": 70.0, "friction": 1.2 },
+        "wheel": { "radius": 0.791, "width": 0.55, "mass": 70.0, "friction": 1.2 },
         "suspension": { "suspension_length": 0.3, "suspension_sag": 0.12, "suspension_strength": 20.7,
                         "damping_compression": 2.98, "damping_relaxation": 2.98 },
-        "brake": { "max_braking_torque": 5000.0 }
+        "brake": { "max_braking_torque": 5500.0 }
       }
     }
   }

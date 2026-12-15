@@ -5,6 +5,7 @@
       "editor_id": "B21_VehNV_Bomber",
       "build_class": "bomber",
       "trunk": 200,
+      "dock": { "mark": [0.0, -93.0, 0.0], "roof": true },
       "health": 4000, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 3.0, "fuel_type": "coolant",
       "wreck": "B21_VehiclesNV.esp|000A05", "repair": { "steel": 60, "rubber": 10, "oil": 12, "gears": 12, "screws": 24, "circuitry": 8 },
       "first_person": false,
@@ -56,7 +57,7 @@
       },
       "weapons": [
         { "weapon": "Fallout4.esm|17D52A", "name": "Bombs", "muzzles": ["BombBayF", "BombBayR"], "drop": true,
-          "shots_per_charge": 12, "recharge_seconds": 30.0 }
+          "shots_per_charge": 12, "recharge_seconds": 30.0, "ammo": "Fallout4.esm|0E6B2E" }
       ],
       "sounds": {
         "engine_start": { "start_sndr": "B21_Vehicles.esp|000845" },

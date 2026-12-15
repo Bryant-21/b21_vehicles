@@ -4,8 +4,9 @@
     "B21_Vehicles.esp|000920": {
       "editor_id": "B21_Veh_Vertibird01",
       "build_class": "advanced_aircraft",
+      "vats": [ { "node": "WingL", "kind": "wing", "with": ["NacelleL"] }, { "node": "WingR", "kind": "wing", "with": ["NacelleR"] } ],
       "trunk": 100,
-      "paints": [ { "name": "Standard" }, { "name": "Enclave", "swap": "B21_Vehicles.esp|0009B1" }, { "name": "Enclave President", "swap": "B21_Vehicles.esp|0009B8" }, { "name": "Minutemen", "swap": "B21_Vehicles.esp|0009B2" }, { "name": "Brotherhood", "swap": "B21_Vehicles.esp|0009B3" }, { "name": "Institute", "swap": "B21_Vehicles.esp|0009B6" }, { "name": "Gunners", "swap": "B21_Vehicles.esp|0009B7" }, { "name": "Atom Cats", "swap": "B21_Vehicles.esp|0009B9" }, { "name": "Army Olive", "swap": "B21_Vehicles.esp|0009B4" }, { "name": "Air Force", "swap": "B21_Vehicles.esp|0009BA" }, { "name": "B21", "swap": "B21_Vehicles.esp|0009BB" }, { "name": "Steel", "swap": "B21_Vehicles.esp|0009B5" } ],
+      "paints": [ { "name": "Standard" }, { "name": "Enclave", "swap": "B21_Vehicles.esp|0009B1" }, { "name": "Enclave President", "swap": "B21_Vehicles.esp|0009B8" }, { "name": "Minutemen", "swap": "B21_Vehicles.esp|0009B2" }, { "name": "Brotherhood", "swap": "B21_Vehicles.esp|0009B3" }, { "name": "NCR", "swap": "B21_Vehicles.esp|0009BC" }, { "name": "Caesar's Legion", "swap": "B21_Vehicles.esp|0009BD" }, { "name": "Institute", "swap": "B21_Vehicles.esp|0009B6" }, { "name": "Gunners", "swap": "B21_Vehicles.esp|0009B7" }, { "name": "Atom Cats", "swap": "B21_Vehicles.esp|0009B9" }, { "name": "Army Olive", "swap": "B21_Vehicles.esp|0009B4" }, { "name": "Air Force", "swap": "B21_Vehicles.esp|0009BA" }, { "name": "B21", "swap": "B21_Vehicles.esp|0009BB" }, { "name": "Steel", "swap": "B21_Vehicles.esp|0009B5" } ],
       "health": 3000, "explosion": "Fallout4.esm|023D3B", "wreck": "B21_Vehicles.esp|000BE1", "fuel_rate": 2.5,
       "dock_build": { "Fallout4.esm|00000F": 5000, "Fallout4.esm|075FE4": 4 },
       "repair": { "steel": 50, "rubber": 8, "oil": 10, "gears": 10, "screws": 20, "circuitry": 10 },
@@ -22,7 +23,7 @@
       "rotor": {
         "flight": { "cruise_kmh": 72.0, "boost_kmh": 113.0, "climb": 8.6, "sink": 7.1, "turn_deg_per_s": 52.0 },
         "rotors": { "rpm": 400, "nodes": [ { "node": "RotorL", "axis": [0.0, 1.0, 0.0] }, { "node": "RotorR", "axis": [0.0, -1.0, 0.0] } ] },
-        "nacelles": { "nodes": ["NacelleL", "NacelleR"], "axis": [1.0, 0.0, 0.0], "hover_deg": 90.0, "cruise_deg": 0.0 },
+        "nacelles": { "nodes": ["NacelleL", "NacelleR", "WingL", "WingR"], "axis": [1.0, 0.0, 0.0], "hover_deg": 90.0, "cruise_deg": 0.0 },
         "gear": { "seconds": 1.0, "parts": [ { "node": "GearN", "axis": [1.0, 0.0, 0.0], "deg": -90.0 }, { "node": "GearL", "axis": [1.0, 0.0, 0.0], "deg": -90.0 },
                                              { "node": "GearR", "axis": [1.0, 0.0, 0.0], "deg": -90.0 }, { "node": "GearT", "axis": [1.0, 0.0, 0.0], "deg": -90.0 } ] }
       },
@@ -49,7 +50,7 @@
                            {"node": "CraneHook", "keys": [[5.2, 0.0, -161.1, 513.3], [5.43, -0.2, -159.9, 514.3], [5.67, -0.9, -149.3, 525.7], [5.9, -2.5, -130.5, 547.7], [6.13, -4.9, -107.4, 579.6], [6.37, -7.6, -83.7, 619.1], [6.6, -9.9, -63.0, 664.5], [6.83, -11.3, -47.2, 711.8], [7.07, -11.6, -37.6, 756.6], [7.3, -10.5, -34.2, 794.1], [7.53, -2.2, -32.7, 820.1], [7.77, -8.0, -56.8, 815.6], [8.0, -7.7, -62.2, 811.8]]} ] },
       "weapons": [
         { "weapon": "Fallout4.esm|064B87", "name": "Miniguns", "muzzles": ["GunL", "GunR"], "fire_sndr": "Fallout4.esm|0B21DA",
-          "aim": { "yaw_deg": 45.0, "pitch_deg": [-60.0, 15.0] }, "shots_per_charge": 120, "recharge_seconds": 8.0 }
+          "aim": { "yaw_deg": 45.0, "pitch_deg": [-60.0, 15.0] }, "shots_per_charge": 120, "recharge_seconds": 8.0, "ammo": "Fallout4.esm|01F66C" }
       ],
       "sounds": {
         "engine_start": { "start_sndr": "Fallout4.esm|1886EF" },

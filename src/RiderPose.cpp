@@ -12,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <format>
 #include <mutex>
 #include <string>
 #include <unordered_set>
@@ -22,11 +23,20 @@ namespace {
 
 using namespace solve;
 
-// A posed rider. `rig` and `asked` are written by the main thread and read by whichever thread updates the scene graph.
+// A moving part of the held gun and its place in the gun's own model.
+struct GunPart {
+    RE::NiPointer<RE::NiAVObject> node;
+    RE::NiTransform rest;
+};
+
+// A posed rider. `rig`, `asked` and `parts` are written by the main thread and read by whichever thread updates the
+// scene graph; `gun` (the raised gun's 3D, which `parts` are of) only by the main thread.
 struct Rider {
     Rig rig;
     Pose asked;
     std::atomic<const RE::BSFlattenedBoneTree*> posed{nullptr};
+    RE::NiPointer<RE::NiAVObject> gun;
+    std::vector<GunPart> parts;
 };
 std::mutex lock;
 std::array<Rider, kSlots> riders;
@@ -51,18 +61,42 @@ void Unpose(RE::BSFlattenedBoneTree& tree, Rig& r)
         if (node && kept.posed && std::memcmp(&node->world, &kept.after, sizeof(RE::NiTransform)) == 0) node->world = kept.before;
     }
     for (const auto& carried : r.carried) {
-        if (std::memcmp(&carried.object->world, &carried.after, sizeof(RE::NiTransform)) != 0) continue;
-        carried.object->world = carried.before;
-        carried.object->worldBound.center = carried.centre;
+        auto* held = tree.bone[carried.bone].node.get();
+        auto* node = held ? held->IsNode() : nullptr;
+        if (!node) continue;
+        for (auto& child : node->children) {
+            if (child.get() != carried.object || std::memcmp(&child->world, &carried.after, sizeof(RE::NiTransform)) != 0) continue;
+            child->world = carried.before;
+            child->worldBound.center = carried.centre;
+        }
     }
+}
+
+// Culling walks down the tree by its nodes' bounds, which the pass made round the un-posed place: in first person that
+// is behind the camera, and the Pip-Boy would not be drawn at all. `node` and all above it are grown round `child`.
+void Enclose(RE::BSFlattenedBoneTree& tree, RE::NiAVObject* node, const RE::NiAVObject& child)
+{
+    for (RE::NiAVObject* above = node; above; above = above == &tree ? nullptr : above->parent) {
+        const Ball grown = Enclosing({ToVec(above->worldBound.center), above->worldBound.fRadius}, {ToVec(child.worldBound.center), child.worldBound.fRadius});
+        above->worldBound.center = ToNi(grown.centre);
+        above->worldBound.fRadius = grown.radius;
+    }
+}
+
+bool Under(const RE::BSFlattenedBoneTree& tree, std::int32_t index, std::int32_t root)
+{
+    for (; index >= 0; index = tree.bone[index].parent) {
+        if (index == root) return true;
+    }
+    return false;
 }
 
 // What hangs on a bone's node without being skinned to the skeleton (the Pip-Boy, a holstered weapon) took its
 // place from that node before the bone was posed, so it is updated again from the posed node. Otherwise the Pip-Boy
 // stays by the lap, where the sit animation holds the arm. Only the object on the bone is touched: the engine
 // updates what is under it, as Classic Holstered Weapons swaps its holster models under WeaponRifleBone while a
-// walk of our own read their freed children.
-void Carry(RE::BSFlattenedBoneTree& tree, Rig& r, const RE::NiUpdateData& pass)
+// walk of our own read their freed children. Not what hangs under `placed` (PlaceGun's).
+void Carry(RE::BSFlattenedBoneTree& tree, Rig& r, const RE::NiUpdateData& pass, std::int32_t placed)
 {
     r.carried.clear();
     std::unordered_set<const RE::NiAVObject*> skeleton;
@@ -77,22 +111,97 @@ void Carry(RE::BSFlattenedBoneTree& tree, Rig& r, const RE::NiUpdateData& pass)
         const auto& kept = r.kept[index];
         auto* held = tree.bone[index].node.get();
         auto* node = held ? held->IsNode() : nullptr;
-        if (!node || std::memcmp(&kept.before, &kept.after, sizeof(RE::NiTransform)) == 0) continue;
+        if (!node || std::memcmp(&kept.before, &kept.after, sizeof(RE::NiTransform)) == 0 || Under(tree, index, placed)) continue;
         for (auto& child : node->children) {
             if (!child || child->GetAppCulled() || skeleton.contains(child.get())) continue;
-            Carried moved{child, child->world, {}, child->worldBound.center};
+            Carried moved{index, child.get(), child->world, {}, child->worldBound.center};
             child->UpdateDownwardPass(data, 0);
             moved.after = child->world;
-            r.carried.push_back(std::move(moved));
-            // Culling walks down the tree by its nodes' bounds, which the pass made round the un-posed place: in
-            // first person that is behind the camera, and the Pip-Boy would not be drawn at all.
-            for (RE::NiAVObject* above = node; above; above = above == &tree ? nullptr : above->parent) {
-                const Ball grown = Enclosing({ToVec(above->worldBound.center), above->worldBound.fRadius}, {ToVec(child->worldBound.center), child->worldBound.fRadius});
-                above->worldBound.center = ToNi(grown.centre);
-                above->worldBound.fRadius = grown.radius;
-            }
+            r.carried.push_back(moved);
+            Enclose(tree, node, *child);
         }
     }
+}
+
+// The right hand's weapon, with the model its 3D was made from.
+const RE::BIPOBJECT* HeldGun(const RE::BipedAnim& biped)
+{
+    for (auto slot = std::to_underlying(RE::BIPED_OBJECT::kEditorTotal); slot < std::to_underlying(RE::BIPED_OBJECT::kTotal); ++slot) {
+        const auto& object = biped.object[slot];
+        if (object.partClone && object.part && object.parent.object && object.parent.object->Is(RE::ENUM_FORM_ID::kWEAP)) return &object;
+    }
+    return nullptr;
+}
+
+// A gun's moving parts (WeaponBolt, WeaponMagazine, WeaponTrigger...) hang under nodes whose locals the character graph
+// writes, from the skeleton's bones of those names. A seated rider with the weapon holstered plays no clip of it, and
+// the graph gives them the skeleton's own rest instead: the bolt and magazine a hand's width off and the trigger turned
+// round, the 10mm drawn in pieces (play test 2026-12-09). While the gun is up its parts take their places in its own
+// model, as a dropped weapon shows them.
+std::vector<GunPart> PartsOf(const RE::BIPOBJECT& gun)
+{
+    std::vector<GunPart> parts;
+    const char* path = gun.part->GetModel();
+    RE::BSModelDB::DBTraits::ArgsType args{};
+    args.prepareAfterLoad = true;
+    args.performProcess = true;
+    args.loadTextures = true;
+    RE::NiPointer<RE::NiNode> model;
+    if (!path || !*path || RE::BSModelDB::Demand(path, &model, args) != RE::BSResource::ErrorCode::kNone || !model) return parts;
+    RE::BSVisit::TraverseScenegraphObjects(gun.partClone.get(), [&](RE::NiAVObject* object) {
+        if (object != gun.partClone.get() && std::string_view(object->name.c_str()).starts_with("Weapon")) {
+            if (const auto* rest = model->GetObjectByName(object->name)) parts.push_back({RE::NiPointer<RE::NiAVObject>(object), rest->local});
+        }
+        return RE::BSVisitControl::kContinue;
+    });
+    return parts;
+}
+
+// A node with a collision object (a gun's root, receiver and magazine) whose body is not keyframed takes its place from
+// its parent only while kResetPos is set, and that update clears it: the next one leaves the node with the body
+// (bhkNPCollisionObject::UpdateWorldData). So a second pass sets it again, as Actor::MoveHavok does, or the gun stays
+// where its bone was before the pose.
+void FollowNodes(RE::NiAVObject& object)
+{
+    RE::BSVisit::TraverseScenegraphObjects(&object, [](RE::NiAVObject* under) {
+        if (auto* collision = netimmerse_cast<RE::bhkNPCollisionObject*>(under->collisionObject.get()))
+            collision->flags.flags |= std::to_underlying(RE::bhkNPCollisionObjectBase::Flag::kResetPos);
+        return RE::BSVisitControl::kContinue;
+    });
+}
+
+// The gun gets there through a node pass from the WEAPON node, given the local of its posed world for that pass only,
+// as B21_DualWield places its guns: that pass also places the parts from their model's locals. Each node keeps the
+// previous world the engine's pass gave it, or the motion vectors smear the gun under TAA (B21_DualWield's SecondPass).
+void PlaceGun(RE::BSFlattenedBoneTree& tree, const Rig& r, const std::vector<GunPart>& parts, RE::NiUpdateData& data, std::uint32_t flags)
+{
+    auto* node = r.weapon >= 0 ? tree.bone[r.weapon].node.get() : nullptr;
+    auto* parent = node ? node->parent : nullptr;
+    if (!parent) return;
+    std::vector<std::pair<RE::NiAVObject*, RE::NiTransform>> previous;
+    const auto keep = [&](const auto& self, RE::NiAVObject& object) -> void {
+        previous.emplace_back(&object, object.previousWorld);
+        if (auto* inner = object.IsNode()) {
+            for (auto& child : inner->children) {
+                if (child) self(self, *child);
+            }
+        }
+    };
+    keep(keep, *node);
+    const RE::NiTransform animated = node->local;
+    const Basis axes = FromNi(parent->world.rotate);
+    const float scale = parent->world.scale != 0.0F ? parent->world.scale : 1.0F;
+    node->local.rotate = ToNi(Compose(Transposed(axes), FromNi(node->world.rotate)));
+    node->local.translate = ToNi(axes.ApplyInverse(ToVec(node->world.translate) - ToVec(parent->world.translate)) * (1.0F / scale));
+    node->local.scale = node->world.scale / scale;
+    for (const auto& [part, rest] : parts) part->local = rest;
+    FollowNodes(*node);
+    node->UpdateDownwardPass(data, flags);
+    node->local = animated;
+    // Bit for bit the posed world, which is how the next pass's Unpose knows it as this file's.
+    node->world = tree.bone[r.weapon].world;
+    for (const auto& [object, world] : previous) object->previousWorld = world;
+    Enclose(tree, parent, *node);
 }
 
 void BeforePass(RE::BSFlattenedBoneTree& tree, RE::NiUpdateData&, std::uint32_t)
@@ -102,13 +211,13 @@ void BeforePass(RE::BSFlattenedBoneTree& tree, RE::NiUpdateData&, std::uint32_t)
     if (auto* rider = Find(tree)) Unpose(tree, rider->rig);
 }
 
-void AfterPass(RE::BSFlattenedBoneTree& tree, RE::NiUpdateData& pass, std::uint32_t)
+void AfterPass(RE::BSFlattenedBoneTree& tree, RE::NiUpdateData& data, std::uint32_t flags)
 {
     if (!Find(tree)) return;
     const std::scoped_lock guard(lock);
     auto* rider = Find(tree);
     if (!rider) return;
-    auto& [rig, asked, _] = *rider;
+    auto& [rig, asked, _, gunOf, parts] = *rider;
     const bool keeps = rig.kept.size() == static_cast<std::size_t>(tree.boneCount);
     for (std::int32_t index = 0; keeps && index < tree.boneCount; ++index) rig.kept[index].before = tree.bone[index].world;
     Apply(tree, rig, asked);
@@ -122,7 +231,9 @@ void AfterPass(RE::BSFlattenedBoneTree& tree, RE::NiUpdateData& pass, std::uint3
         rig.kept[index].after = tree.bone[index].world;
         rig.kept[index].posed = true;
     }
-    if (keeps) Carry(tree, rig, pass);
+    const bool gun = asked.aim && rig.weapon >= 0;
+    if (keeps) Carry(tree, rig, data, gun ? rig.weapon : -1);
+    if (gun) PlaceGun(tree, rig, parts, data, flags);
 }
 
 }  // namespace
@@ -137,11 +248,20 @@ void Install()
 void Set(RE::Actor& rider, const Pose& pose, std::size_t slot)
 {
     if (slot >= kSlots) return;
-    auto& [rig, asked, posed] = riders[slot];
+    auto& [rig, asked, posed, gun, parts] = riders[slot];
     const auto& biped = rider.GetBiped(pose.firstPerson);
     auto* root = biped ? biped->GetRoot() : nullptr;
     const auto* tree = root ? RE::BSUtilities::GetFlattenedBoneTree(root) : nullptr;
+    const auto* held = pose.aim && biped ? HeldGun(*biped) : nullptr;
+    // Held, the 3D keeps its address from being another gun's.
+    RE::NiPointer<RE::NiAVObject> raised(held ? held->partClone.get() : nullptr);
+    const bool regun = raised != gun;
+    auto heldParts = regun && held ? PartsOf(*held) : std::vector<GunPart>{};
     const std::scoped_lock guard(lock);
+    if (regun) {
+        gun = std::move(raised);
+        parts = std::move(heldParts);
+    }
     // The skeleton is rebuilt when the rider's 3D is (equipment, a load). A swap from one posed skeleton to another is
     // counted and logged at most every ten seconds: a swap every frame would leave every other frame unposed.
     if (const auto* was = posed.load(std::memory_order_relaxed); tree != was) {
@@ -158,11 +278,82 @@ void Set(RE::Actor& rider, const Pose& pose, std::size_t slot)
     posed.store(tree, std::memory_order_relaxed);
 }
 
+void LogWorn(const RE::Actor& driver)
+{
+    // It walks models other mods may swap at any time: never for a player who did not ask for it.
+    if (!spdlog::should_log(spdlog::level::debug)) return;
+    static const RE::BSFlattenedBoneTree* logged = nullptr;
+    static std::chrono::steady_clock::time_point next;
+    const auto now = std::chrono::steady_clock::now();
+    const std::scoped_lock guard(lock);
+    const auto& rig = riders[0].rig;
+    const auto* tree = riders[0].posed.load(std::memory_order_relaxed);
+    if (!tree) logged = nullptr;
+    const auto& biped = driver.GetBiped(false);
+    if (!tree || !biped || !biped->GetRoot() || RE::BSUtilities::GetFlattenedBoneTree(biped->GetRoot()) != tree || now < next) return;
+    if (rig.kept.size() != static_cast<std::size_t>(tree->boneCount) || !std::ranges::any_of(rig.kept, &Kept::posed)) return;
+    next = now + std::chrono::seconds(1);
+
+    // How far an object is from where its parent has it.
+    const auto off = [](const RE::NiAVObject& object) {
+        if (!object.parent) return 0.0F;
+        const auto& up = object.parent->world;
+        return (ToVec(object.world.translate) - ToVec(up.translate) - FromNi(up.rotate).Apply(ToVec(object.local.translate)) * up.scale).Length();
+    };
+    std::string lines;
+    bool astray = false;
+    for (const auto& object : biped->object) {
+        auto* part = object.partClone.get();
+        if (!part) continue;
+        std::string path;
+        std::int32_t bone = -1;
+        const RE::NiAVObject* hung = part;
+        for (const RE::NiAVObject* up = part; up && up != tree && bone < 0; up = up->parent) {
+            path += std::format("{}{}", path.empty() ? "" : " < ", up->name.c_str());
+            for (std::int32_t index = 0; index < tree->boneCount && bone < 0; ++index)
+                if (tree->bone[index].node.get() == up) bone = index;
+            if (bone < 0) hung = up;
+        }
+        // Its own flag is not enough: the engine hides a sheathed weapon by the hand's node.
+        bool hidden = false;
+        for (const RE::NiAVObject* up = part; up; up = up->parent) hidden |= up->GetAppCulled();
+        if (hidden) continue;
+        float worst = 0;
+        bool rigid = false, body = false;
+        std::string at;
+        const auto measure = [&](const auto& self, RE::NiAVObject& under) -> void {
+            auto* shape = under.IsGeometry();
+            if (under.GetAppCulled() || (shape && shape->skinInstance)) return;
+            rigid |= shape != nullptr;
+            body |= under.collisionObject != nullptr;
+            if (const float miss = off(under); miss > worst) worst = miss, at = under.name.c_str();
+            if (auto* node = under.IsNode())
+                for (auto& child : node->children)
+                    if (child) self(self, *child);
+        };
+        measure(measure, *part);
+        if (!rigid) continue;
+        const bool carried = std::ranges::any_of(rig.carried, [&](const Carried& c) { return c.object == hung; });
+        const float bent = bone < 0 ? 0.0F : (ToVec(tree->bone[bone].node->world.translate) - ToVec(tree->bone[bone].world.translate)).Length();
+        const float posed = bone < 0 ? 0.0F : (ToVec(rig.kept[bone].after.translate) - ToVec(rig.kept[bone].before.translate)).Length();
+        astray |= worst > 1.0F || bent > 1.0F;
+        lines += std::format("\n  {:08X} slot {}: {}{}; carried {}, collision {}, its bone moved {:.1f} by the pose and {:.1f} from its node; off by {:.1f}{}",
+            object.parent.object ? object.parent.object->GetFormID() : 0, &object - biped->object, path, bone < 0 ? " (no bone)" : "", carried, body,
+            posed, bent, worst, at.empty() ? "" : " at " + at);
+    }
+    if (logged == tree && !astray) return;
+    logged = tree;
+    next = now + std::chrono::seconds(10);
+    spdlog::debug("vehicles: the rider wears{}", lines);
+}
+
 void Clear(std::size_t slot)
 {
     if (slot >= kSlots || !riders[slot].posed.exchange(nullptr, std::memory_order_relaxed)) return;
     const std::scoped_lock guard(lock);
     riders[slot].rig.carried.clear();
+    riders[slot].parts.clear();
+    riders[slot].gun.reset();
 }
 
 }

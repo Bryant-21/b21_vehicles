@@ -61,10 +61,20 @@ inline std::optional<Style> StyleOf(Surface surface)
 {
     switch (surface) {
     case Surface::kHard: return Style{{0.02F, 0.02F, 0.02F}, 0.8F, 1.0F};
-    case Surface::kSoft: return Style{{0.07F, 0.05F, 0.03F}, 0.55F, 1.15F};
+    case Surface::kSoft: return Style{{0.07F, 0.05F, 0.03F}, 0.8F, 1.15F};
     case Surface::kWater: return std::nullopt;
     }
     return std::nullopt;
+}
+
+// How dark a lane marks at `intensity` (its skid, 0..1): a tyre that only rolls leaves its print on soft ground and nothing
+// on hard; a tank's track prints soft ground deeper and scuffs hard. 0 on water.
+inline float MarkAlpha(Surface surface, float intensity, bool tracked)
+{
+    const auto style = StyleOf(surface);
+    if (!style) return 0.0F;
+    const float rolling = surface == Surface::kSoft ? (tracked ? 0.7F : 0.5F) : (tracked ? 0.3F : 0.0F);
+    return std::max(rolling, intensity * style->opacity);
 }
 
 // The strips a vehicle leaves, each from a group of its physics wheels (indices into Config::wheels): one per drawn
@@ -116,7 +126,7 @@ inline Vec3 GroundUnder(Vec3 centre, Vec3 down, Vec3 contact, Vec3 normal, float
 }
 
 // A mark is laid this far above the ground (game units): clear of it at any view distance, low enough not to float.
-inline constexpr float kLift = 2.0F;
+inline constexpr float kLift = 4.0F;
 // Points are laid at most this far apart along a strip (game units): a strip runs straight between them over the ground.
 inline constexpr float kSpacing = 30.0F;
 // A wheel that moves further than this between two frames (a teleport, a reset) starts a new strip.
@@ -125,7 +135,7 @@ inline constexpr float kJump = 600.0F;
 struct StripPoint {
     Vec3 at, normal;
     std::array<float, 3> colour;
-    // Its share of the mark (skid intensity x the surface's opacity), 0..1.
+    // Its share of the mark (MarkAlpha), 0..1.
     float alpha = 0;
     // A foam point (WakeRules.h) moves on at `drift` (game units/s) from where it was laid at `laid` (the marks' clock,
     // seconds); a tyre mark's stays.

@@ -256,23 +256,14 @@ std::vector<Item> Entries(RE::TESObjectREFR& ref, const Config* config)
     return items;
 }
 
-enum class Row : std::uint8_t { kPaint, kTrailerPaint, kHorn, kDrive };
+enum class Row : std::uint8_t { kHorn, kDrive };
 
-// The open menu's vehicle, entries and Customize rows (main thread); the paints it opened with and whether this visit's
-// repaint bill is paid (PaintCharges).
+// The open menu's vehicle, entries and Customize rows (main thread).
 struct Open {
     RE::ObjectRefHandle ref;
     std::vector<Item> items;
     std::vector<Row> rows;
-    std::uint32_t paint = 0, trailerPaint = 0;
-    bool paid = false;
 } open;
-
-// What a paint row's step costs now: the bill's lines, or none.
-std::vector<menu::Need> PaintRowNeeds()
-{
-    return PaintCharges(settings::PaintCost(), GodMode(), open.paid, false) ? repair::PaintNeeds() : std::vector<menu::Need>{};
-}
 
 // The open menu's entry `entry`, if its vehicle is still there.
 std::pair<RE::NiPointer<RE::TESObjectREFR>, const Item*> Opened(int entry)
@@ -312,7 +303,7 @@ void Rename(std::string name)
     picks[ref->GetFormID()].name = CleanName(name);
 }
 
-// A Customize row stepped to `value`: kept, and shown (painted, or the horn played) at once.
+// A Customize row stepped to `value`: kept, and a horn played at once.
 void Change(int row, int value)
 {
     const auto ref = open.ref.get();
@@ -327,45 +318,13 @@ void Change(int row, int value)
         picks[ref->GetFormID()].drive = static_cast<DriveLayout>(index);
         return;
     }
-    const auto& paints = kind == Row::kTrailerPaint && config->trailer ? config->trailer->vehicle.paints : config->paints;
-    if (kind == Row::kHorn ? index > kHorns.size() : index >= paints.size()) return;
-    const auto to = kind == Row::kHorn ? HornId(index) : SwapId(paints[index]);
-    if (kind != Row::kHorn) {
-        const auto opened = kind == Row::kPaint ? open.paint : open.trailerPaint;
-        if (PaintCharges(settings::PaintCost(), GodMode(), open.paid, to == opened)) {
-            if (!repair::PayPaint()) {
-                // Back to the paint it has: the row stepped on the menu's side already.
-                std::uint32_t now = 0;
-                {
-                    const std::scoped_lock guard(lock);
-                    const auto& chosen = picks[ref->GetFormID()];
-                    now = kind == Row::kPaint ? chosen.paint : chosen.trailerPaint;
-                }
-                const auto at = std::ranges::find_if(paints, [&](const Paint& p) { return now && SwapId(p) == now; });
-                menu::SetRow(row, at == paints.end() ? 0 : static_cast<int>(at - paints.begin()), repair::PaintNeeds());
-                RE::SendHUDMessage::ShowHUDMessage(i18n::Text("Not enough materials to repaint.").c_str(), nullptr, true, true);
-                return;
-            }
-            open.paid = true;
-            for (std::size_t r = 0; r < open.rows.size(); ++r)
-                if (open.rows[r] != Row::kHorn) menu::SetRow(static_cast<int>(r), -1, {});
-        }
-    }
-    std::uint32_t from = 0;
+    if (index > kHorns.size()) return;
+    const auto to = HornId(index);
     {
         const std::scoped_lock guard(lock);
-        auto& chosen = picks[ref->GetFormID()];
-        auto& field = kind == Row::kPaint ? chosen.paint : kind == Row::kTrailerPaint ? chosen.trailerPaint : chosen.horn;
-        from = std::exchange(field, to);
+        picks[ref->GetFormID()].horn = to;
     }
-    auto& held = painted[ref->GetFormID()];
-    switch (kind) {
-    case Row::kPaint: Repaint(ref.get(), held.body, from, to); break;
-    case Row::kTrailerPaint: Repaint(TrailerFor(*ref), held.trailer, from, to); break;
-    case Row::kHorn:
-        gunfire::StartSound(to ? RE::TESForm::GetFormByID<RE::BGSSoundDescriptorForm>(to) : OwnHorn(*config), ref->Get3D());
-        break;
-    }
+    gunfire::StartSound(to ? RE::TESForm::GetFormByID<RE::BGSSoundDescriptorForm>(to) : OwnHorn(*config), ref->Get3D());
 }
 
 // --- The R prompt -----------------------------------------------------------------------------------------
@@ -401,8 +360,9 @@ std::string_view OfferChoice(RE::TESObjectREFR& picked, std::uint32_t listedChoi
 {
     // Aimed at a wreck, the pick is its loot container; the R menu is still the wreck's.
     auto* ref = loot::WreckFor(&picked);
+    // A perk's choice keeps its place except on our own loot container: a lock mod's "Lock" on every container hid Salvage.
     // The build terminals' menus are on E.
-    if (!ref || listedChoices != 0 || IsShipyard(*ref) || IsBay(*ref) || IsMooringTerminal(*ref) || !Offers(*ref)) return {};
+    if (!ref || (listedChoices != 0 && ref == &picked) || IsShipyard(*ref) || IsBay(*ref) || IsMooringTerminal(*ref) || DrivenByNpc(*ref) || !Offers(*ref)) return {};
     const auto label = Label(*ref);
     if (label.empty()) return {};
     // Logged once per new reference.
@@ -481,6 +441,12 @@ bool Load(const F4SE::SerializationInterface* serial, std::uint32_t type, std::u
     if (type != kRecord) return false;
     if (version != 1 && version != 2) return true;
     const auto resolve = [serial](std::uint32_t id) { return id ? serial->ResolveFormID(id).value_or(0) : 0; };
+    const auto paint = [&resolve](std::uint32_t id) {
+        using fusionframework::forms::LookupFormID;
+        const auto saved = resolve(id);
+        const auto retired = std::ranges::find_if(kRetiredPaints, [saved](const RetiredPaint& old) { return saved && LookupFormID(old.local, old.plugin) == saved; });
+        return retired == kRetiredPaints.end() ? saved : LookupFormID(retired->own, retired->ownPlugin);
+    };
     const std::scoped_lock guard(lock);
     // v1 has no drive layout.
     const std::uint32_t fields = version == 1 ? 5 : 6, rowSize = fields * sizeof(std::uint32_t);
@@ -496,7 +462,7 @@ bool Load(const F4SE::SerializationInterface* serial, std::uint32_t type, std::u
         read += size;
         // A vehicle from a plugin no longer loaded is dropped; a paint or horn from one is its own again.
         const auto drive = row[4] < kDriveRow.size() ? static_cast<DriveLayout>(row[4]) : DriveLayout::kOwn;
-        if (const auto ref = serial->ResolveFormID(row[0])) picks[*ref] = {resolve(row[1]), resolve(row[2]), resolve(row[3]), CleanName(name), drive};
+        if (const auto ref = serial->ResolveFormID(row[0])) picks[*ref] = {paint(row[1]), paint(row[2]), resolve(row[3]), CleanName(name), drive};
     }
     return true;
 }
@@ -540,6 +506,12 @@ void Install()
 bool Reloading(const RE::TESObjectREFR& vehicle)
 {
     return std::ranges::any_of(reloading, [&](const Reload& reload) { return reload.handle.get().get() == &vehicle; });
+}
+
+void BringBack(RE::TESObjectREFR& vehicle)
+{
+    const std::scoped_lock guard(lock);
+    if (!Reloading(vehicle)) reloading.push_back({vehicle.GetHandle()});
 }
 
 void Update()
@@ -607,24 +579,11 @@ void ShowMenu(RE::TESObjectREFR& vehicle)
         if (item.page) item.entry.page = item.page(vehicle);
         view.entries.push_back(item.entry);
     }
-    open = {vehicle.GetHandle(), std::move(items), {}, current.paint, current.trailerPaint};
+    open = {vehicle.GetHandle(), std::move(items), {}};
     if (!config) {
         menu::Open(std::move(view));
         return;
     }
-    const auto paintRow = [&](const char* label, const std::vector<Paint>& paints, std::uint32_t chosen, Row row) {
-        if (paints.size() < 2) return;
-        menu::Row r{label};
-        for (std::size_t i = 0; i < paints.size(); ++i) {
-            r.values.push_back(paints[i].name);
-            if (chosen && SwapId(paints[i]) == chosen) r.index = static_cast<int>(i);
-        }
-        r.needs = PaintRowNeeds();
-        view.rows.push_back(std::move(r));
-        open.rows.push_back(row);
-    };
-    paintRow(i18n::Text("Paint").c_str(), config->paints, current.paint, Row::kPaint);
-    if (config->trailer) paintRow(i18n::Text("Trailer Paint").c_str(), config->trailer->vehicle.paints, current.trailerPaint, Row::kTrailerPaint);
     if (config->sounds.contains("horn")) {
         menu::Row r{i18n::Text("Horn"), {i18n::Text("Default")}};
         for (std::size_t i = 1; i <= kHorns.size(); ++i) {
@@ -637,7 +596,8 @@ void ShowMenu(RE::TESObjectREFR& vehicle)
     if (DriveChoosable(*config)) {
         menu::Row r{i18n::Text("Drive")};
         r.values.push_back(i18n::Format("Default ({})", i18n::Text(LayoutName(OwnLayout(*config)))));
-        for (std::size_t i = 1; i < kDriveRow.size(); ++i) r.values.push_back(i18n::Text(kDriveRow[i]));
+        for (std::size_t i = 1; i < kDriveRow.size(); ++i)
+            r.values.push_back(DriveFuel(*config, static_cast<DriveLayout>(i)) > 1.0F ? i18n::Format("{} (more fuel)", i18n::Text(kDriveRow[i])) : i18n::Text(kDriveRow[i]));
         r.index = static_cast<int>(current.drive);
         view.rows.push_back(std::move(r));
         open.rows.push_back(Row::kDrive);
@@ -645,23 +605,36 @@ void ShowMenu(RE::TESObjectREFR& vehicle)
     menu::Open(std::move(view));
 }
 
+namespace {
+std::size_t IndexOf(const std::vector<Paint>& paints, std::uint32_t swapId)
+{
+    const auto found = std::ranges::find_if(paints, [&](const Paint& p) { return SwapId(p) == swapId; });
+    return found == paints.end() ? 0 : static_cast<std::size_t>(found - paints.begin());
+}
+
+std::uint32_t Picked(const RE::TESObjectREFR& vehicle, std::uint32_t Picks::*paint)
+{
+    const std::scoped_lock guard(lock);
+    const auto found = picks.find(vehicle.GetFormID());
+    return found == picks.end() ? 0 : found->second.*paint;
+}
+}
+
 std::size_t PaintIndex(const RE::TESObjectREFR& vehicle)
 {
     const auto* config = VehicleConfig(vehicle);
-    std::uint32_t paint = 0;
-    {
-        const std::scoped_lock guard(lock);
-        if (const auto found = picks.find(vehicle.GetFormID()); found != picks.end()) paint = found->second.paint;
-    }
-    if (!config || !paint) return 0;
-    const auto found = std::ranges::find_if(config->paints, [&](const Paint& p) { return SwapId(p) == paint; });
-    return found == config->paints.end() ? 0 : static_cast<std::size_t>(found - config->paints.begin());
+    return config ? IndexOf(config->paints, Picked(vehicle, &Picks::paint)) : 0;
 }
 
-void PaintModel(RE::NiAVObject& model, const RE::TESForm& vehicle, std::size_t index)
+std::size_t TrailerPaintIndex(const RE::TESObjectREFR& vehicle)
 {
     const auto* config = VehicleConfig(vehicle);
-    const auto* swap = config && index < config->paints.size() ? RE::TESForm::GetFormByID<RE::BGSMaterialSwap>(SwapId(config->paints[index])) : nullptr;
+    return config && config->trailer ? IndexOf(config->trailer->vehicle.paints, Picked(vehicle, &Picks::trailerPaint)) : 0;
+}
+
+void PaintModel(RE::NiAVObject& model, const Paint& paint)
+{
+    const auto* swap = RE::TESForm::GetFormByID<RE::BGSMaterialSwap>(SwapId(paint));
     // Not queued and no render passes cleared (SwapLands): a model never drawn has none.
     if (swap && originalApplySwap) originalApplySwap(&model, swap, std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), nullptr);
 }
@@ -677,6 +650,19 @@ void SetPaint(RE::TESObjectREFR& vehicle, std::size_t index)
         from = std::exchange(picks[vehicle.GetFormID()].paint, to);
     }
     Repaint(&vehicle, painted[vehicle.GetFormID()].body, from, to);
+}
+
+void SetTrailerPaint(RE::TESObjectREFR& vehicle, std::size_t index)
+{
+    const auto* config = VehicleConfig(vehicle);
+    if (!config || !config->trailer || index >= config->trailer->vehicle.paints.size()) return;
+    const auto to = SwapId(config->trailer->vehicle.paints[index]);
+    std::uint32_t from = 0;
+    {
+        const std::scoped_lock guard(lock);
+        from = std::exchange(picks[vehicle.GetFormID()].trailerPaint, to);
+    }
+    Repaint(TrailerFor(vehicle), painted[vehicle.GetFormID()].trailer, from, to);
 }
 
 std::string CustomName(const RE::TESObjectREFR& vehicle)

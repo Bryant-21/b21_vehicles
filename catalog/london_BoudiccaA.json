@@ -25,7 +25,7 @@
       "chase_distance": 380.0,
       "flood_depth": 40.0,
       "first_person_eye": [0.0, -12.0, -9.8],
-      "seats": [{ "offset": [0.0, 0.0, 0.0] }, { "offset": [0.0, -0.4, 0.027] }],
+      "seats": [{ "offset": [0.0, 0.0, 0.0] }, { "offset": [0.0, -0.4, 0.027], "feet": {"left": [-18.0, -44.0, 22.0], "right": [18.0, -44.0, 22.0]}, "gun": [40, 150] }],
       "wheels": [
         { "node": "WheelF", "axle": 0, "steers": true, "track_offset": -0.35, "suspension_strength": 27.6, "damping_compression": 2.1, "damping_relaxation": 2.1 },
         { "node": "WheelF", "axle": 0, "steers": true, "track_offset": 0.35, "suspension_strength": 27.6, "damping_compression": 2.1, "damping_relaxation": 2.1 },
@@ -39,7 +39,8 @@
         "lean_deg_per_g": -18.0,
         "looseness": 0.7
       },
-      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[0.0, 47.5, 77.56]] } },
+      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[0.0, 47.5, 77.56]] },
+        "exhaust": "B21_Vehicles.esp|000DF4", "exhausts": [{ "at": [13.5, -93, 28.2], "along": [0, -0.94, 0.34] }, { "at": [13.4, -92.3, 34.2], "along": [0, -0.94, 0.34] }] },
       "sounds": {
         "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" },
         "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" },
@@ -63,14 +64,14 @@
         "hitch": [0.0, -97.0, 40.0],
         "kingpin": [0.0, 124.29, 53.15],
         "axle": [0.0, 0.0, 22.28],
-        "dog": [0.0, -8.0, 29.0],
+        "dog": [0.0, -8.0, 29.0], "fold_deg": 60,
         "wheels": [
           { "node": "WheelL", "axle": 0, "ahead_offset": 0.1, "torque_ratio": 0.0 },
           { "node": "WheelR", "axle": 0, "ahead_offset": 0.1, "torque_ratio": 0.0 },
           { "node": "WheelL", "axle": 1, "ahead_offset": -0.1, "handbrake": true, "torque_ratio": 0.0 },
           { "node": "WheelR", "axle": 1, "ahead_offset": -0.1, "handbrake": true, "torque_ratio": 0.0 }
         ],
-        "physics": { "chassis": { "mass": 40.0, "torque_roll_factor": 0.3, "unit_inertia_yaw": 0.25, "unit_inertia_pitch": 0.17, "unit_inertia_roll": 0.18 }, "engine": { "max_torque": 1.0 }, "transmission": { "top_speed_kmh": 120.0 }, "wheel": { "radius": 0.325, "width": 0.11, "mass": 5.0, "friction": 1.2 }, "suspension": { "suspension_length": 0.1, "suspension_sag": 0.05, "suspension_strength": 74.0, "damping_compression": 3.0, "damping_relaxation": 1.75 }, "brake": { "max_braking_torque": 200.0 } }
+        "physics": { "chassis": { "mass": 40.0, "torque_roll_factor": 0.3, "unit_inertia_yaw": 0.25, "unit_inertia_pitch": 0.17, "unit_inertia_roll": 0.18 }, "engine": { "max_torque": 1.0 }, "transmission": { "top_speed_kmh": 120.0 }, "wheel": { "radius": 0.325, "width": 0.11, "mass": 5.0, "friction": 1.2 }, "suspension": { "suspension_length": 0.1, "suspension_sag": 0.05, "suspension_strength": 74.0, "damping_compression": 6.0, "damping_relaxation": 6.0 }, "brake": { "max_braking_torque": 200.0 }, "velocity_damper": { "normal_spin_damping": 2.0 } }
       }
     }
   }

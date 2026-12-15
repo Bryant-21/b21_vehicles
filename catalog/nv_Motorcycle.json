@@ -14,7 +14,7 @@
       "chase_distance": 350.0,
       "flood_depth": 45.0,
       "first_person_eye": [0.0, -11.0, -9.5], "first_person_pitch": 7,
-      "seats": [ { "offset": [0.0, 0.0, 0.0] }, { "offset": [-0.043, -0.6, 0] } ],
+      "seats": [ { "offset": [0.0, 0.0, 0.0] }, { "offset": [-0.043, -0.6, 0], "feet": {"left": [-15.0, -30.0, 22.0], "right": [26.0, -30.0, 22.0]}, "gun": [40, 150] } ],
       "wheels": [
         { "node": "WheelF", "axle": 0, "steers": true, "track_offset": -0.35, "suspension_strength": 30.1,
           "damping_compression": 2.1, "damping_relaxation": 2.1 },
@@ -23,14 +23,15 @@
         { "node": "WheelR", "axle": 1, "handbrake": true, "track_offset": -0.35 },
         { "node": "WheelR", "axle": 1, "handbrake": true, "track_offset": 0.35 }
       ],
-      "rider": { "arm_reach": 0.98,
+      "rider": { "arm_reach": 0.98, "gun": true,
         "steering": { "node": "Steering", "axis": [0.0, 0.6266, -0.7793], "turn_deg": 28.0,
                       "left_hand": [-25.58, 5.08, 1.06], "right_hand": [26.2, 5.05, 1.09],
                       "left_grip": [-0.942, -0.328, -0.074], "right_grip": [0.942, -0.329, -0.072], "grip_radius": 1.2 },
         "feet": { "left": [-15.5, 28.0, 17.0], "right": [26.1, 28.0, 17.0] },
         "lean_deg_per_g": -18.0, "looseness": 0.7
       },
-      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[5.33, 70.68, 68.79]] } },
+      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[5.33, 70.68, 68.79]] },
+        "exhaust": "B21_Vehicles.esp|000DF4", "exhausts": [{ "at": [24.1, -99.7, 10.6], "along": [0, -1, 0] }, { "at": [-7, -100, 11.7], "along": [0, -1, 0] }] },
       "sounds": { "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" }, "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" }, "horn": { "start_sndr": "B21_Vehicles.esp|000831" },
         "idle": { "start_sndr": "B21_Vehicles.esp|00084A", "rtpc": "rpm", "pitch": [1.0, 1.5] },
         "engine_start": { "start_sndr": "B21_Vehicles.esp|0008C3", "loops_after": 1.0 }, "motor": { "start_sndr": "B21_Vehicles.esp|00084B", "stop_sndr": "B21_Vehicles.esp|0008C4", "rtpc": "rpm", "pitch": [0.8, 1.3] }
@@ -46,7 +47,7 @@
                         "damping_compression": 7.4, "damping_relaxation": 7.4 }
       },
       "trailer": { "form": "B21_Vehicles.esp|000BA0", "editor_id": "B21_Veh_DogCart",
-        "hitch": [0.0, -94.0, 48.0], "kingpin": [0.0, 124.29, 53.15], "axle": [0.0, 0.0, 22.28], "dog": [0.0, 31.5, 29.4],
+        "hitch": [0.0, -94.0, 48.0], "kingpin": [0.0, 124.29, 53.15], "axle": [0.0, 0.0, 22.28], "dog": [0.0, 31.5, 29.4], "fold_deg": 60,
         "wheels": [
           { "node": "WheelL", "axle": 0, "ahead_offset": 0.1, "torque_ratio": 0.0 },
           { "node": "WheelR", "axle": 0, "ahead_offset": 0.1, "torque_ratio": 0.0 },
@@ -59,8 +60,8 @@
           "transmission": { "top_speed_kmh": 120.0 },
           "wheel": { "radius": 0.325, "width": 0.11, "mass": 5.0, "friction": 1.2 },
           "suspension": { "suspension_length": 0.1, "suspension_sag": 0.05, "suspension_strength": 74.0,
-                          "damping_compression": 3.0, "damping_relaxation": 1.75 },
-          "brake": { "max_braking_torque": 200.0 }
+                          "damping_compression": 6.0, "damping_relaxation": 6.0 },
+          "brake": { "max_braking_torque": 200.0 }, "velocity_damper": { "normal_spin_damping": 2.0 }
         }
       }
     }
