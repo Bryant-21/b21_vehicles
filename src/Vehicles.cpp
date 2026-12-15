@@ -7073,7 +7073,7 @@ void PoseRider(Drive& d, RE::Actor& driver, const Basis& chassis, float delta, s
             asked.feet[side] = cab.Apply(b.crankCentre + RotateX(d.crankAngle).Apply(b.pedalOffsets[side]) - seat) + seated.Apply(kAnkleOverPedal);
     } else if (rider.feet) {
         asked.pedal = true;
-        for (std::size_t side = 0; side < 2; ++side) { const float legE = Eased(d.cornerLeg[side]); const Vec3 ankle = legE > 0.0F ? CornerFoot((*rider.feet)[side], side, legE) : (*rider.feet)[side] + seated.Apply(kAnkleOverPedal); asked.feet[side] = cab.Apply(ankle - seat); }
+        for (std::size_t side = 0; side < 2; ++side) { const float legE = Eased(d.cornerLeg[side]); asked.feet[side] = legE > 0.0F ? cab.Apply(CornerFoot((*rider.feet)[side], side, legE) - seat) : cab.Apply((*rider.feet)[side] - seat) + seated.Apply(kAnkleOverPedal); }
         if (d.footShare > 0.0F) {
             // `chassis` is the leaned bike's.
             const float e = Eased(d.footShare);
