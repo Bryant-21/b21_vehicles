@@ -7378,7 +7378,9 @@ Vec3 Carried(const Drive& d, Vec3 seat)
 {
     Vec3 p = d.built && d.built->swing ? Swung(seat, d.built->hub, d.swing) : seat;
     if (d.wheelie != 0.0F && d.built && !d.built->wheels.empty()) { const auto& rt = d.built->wheels.back().rest.translate; const Vec3 h{0.0F, rt.y, rt.z}; p = h + RotateX(d.wheelie).Apply(p - h); }
-    return AxisRotation(kForward, d.bodyLean).Apply(p);
+    Vec3 res = AxisRotation(kForward, d.bodyLean).Apply(p);
+    if (d.wheelie != 0.0F) res.z += std::sin(d.wheelie) * 14.0F;
+    return res;
 }
 
 // Springs a two-wheeler's drawn body toward `lean`, and a monowheel's frame inside its wheel.
