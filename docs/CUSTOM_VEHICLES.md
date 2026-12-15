@@ -320,7 +320,7 @@ fully extended, so set `suspension` for a real car, as the [guide's catalog](add
 }
 ```
 
-Set `physics.wheel.radius` and `width` to your wheels' size in metres: game units × 0.0142875. A 28-unit wheel
+Set `physics.wheel.radius` and `width` to your wheels' size in metres: game units Ã— 0.0142875. A 28-unit wheel
 radius is 0.4 m.
 
 ### A fuller catalog
@@ -483,6 +483,7 @@ vehicle has exactly two axles.
 | `steering.left_grip`, `right_grip` | along the rim | the direction the held bar runs under each hand, index finger to little finger (handlebars) |
 | `steering.grip_radius` | 1.2 | the held bar's radius, game units |
 | `feet.left`, `feet.right` | none (the sit animation's feet) | the middle of each footpeg or footboard, `[x, y, z]` in the model's frame, game units (as `fx.lamps.at`). In third person the driver's legs bend to put the ball of each foot on it. Give both or neither. Measure them from the mesh: the Motorcycle's are the footpads on its frame rails, `[-28.3, 3.9, 31.7]` and `[28.3, 3.9, 31.7]` |
+| `wheelie_deg` | 0 | degrees a two-wheeler pitches up about its rear wheel when holding boost and throttle (`Shift + W`) while moving; 0 disables wheelies |
 
 #### Headlights (`fx`)
 
@@ -564,7 +565,7 @@ Each shipped catalog that uses these fields shows them working:
 | Vertibirds | `rotor`: `flight`, `rotors`, `nacelles`, `gear` | rotor and nacelle nodes | `Vertibird.json`, `UFO.json` |
 | Airships | `airship`: speeds, `hull_min`, `hull_max`, `exit`, `props`; no `wheels` | a keyframed collision to walk on | `Prydwen.json` |
 | Hover cars | `hover`: `height`, `half_beam`, `half_length`, `thrust`, `top_speed_kmh`, `turn_deg_per_s`; with `flight` (a vertibird's `rotor.flight` fields) the land key switches it to flight mode and back | wheel nodes, as a boat's | `76_FlyingCar.json` |
-| Boost and jump jets | `boost`, `boost_tuning` (forces in newtons over the vehicle's mass; a `vertical_force` of 0 leaves the jump out and Space the handbrake, a `forward_force` of 0 leaves the boost ahead out; `vertical_accel` and `forward_accel`, in m/s², give the force by the vehicle's mass instead), `fx.thrusters`, `fx.vertical_thrusters` | thruster nodes | `76_FlyingCar.json` |
+| Boost and jump jets | `boost`, `boost_tuning` (forces in newtons over the vehicle's mass; a `vertical_force` of 0 leaves the jump out and Space the handbrake, a `forward_force` of 0 leaves the boost ahead out; `vertical_accel` and `forward_accel`, in m/sÂ², give the force by the vehicle's mass instead), `fx.thrusters`, `fx.vertical_thrusters` | thruster nodes | `76_FlyingCar.json` |
 | A monowheel | `swing`: `node` (the frame with the seat), `deg_per_g` (how far it swings), `gear` and `gear_ratio` (a drive gear meshing inside the wheel); needs `lean_node` | the swing node under the lean node with its origin at the wheel's hub, the wheel beside it under the lean node, seat, engine and levers under it | `Monowheel.json` |
 | Pedals, oars, a paddle | `rider.pedals`, `rider.oars`, `rider.paddle` | a node per crank, pedal, oar or paddle | `Tricycle.json`, `Rowboat.json`, `76_Canoe.json`, `SwanBoat.json` (a pedalled boat: its crank turns with its way) |
 | A trailer | `trailer`: `form` (an ACTI), `hitch`, `kingpin`, `axle`, `fold_deg` (the most it swings from straight behind; none without it), its own `wheels` and `physics`, and what it is for, [below](#what-a-trailer-is-for) | a model of its own | `TruckTrailer.json` |
@@ -685,7 +686,7 @@ turret is part of its model: three nodes, each under the one before.
 | `fire_sndr` | Its fire sound. |
 | `stream` | An ARTO shown on every muzzle while it fires, +Y out: a flamethrower's flame. |
 | `drop` | `true`: a bomb, falling from its muzzle with the vehicle's speed. Shapes under that muzzle are the bomb on its rack: gone once dropped, back with the next round. |
-| `muzzles` | Nodes in the vehicle's model, fired in turn. A muzzle under `C_Head` aims with the turret, as the tank's two barrels do. `{ "node": …, "recoil": …, "travel": … }` slides a barrel node back as it fires; `"aims": …` names a node the muzzle hangs under, which turns to the aim within the weapon's `aim`; `"spins": …` a cluster of barrels that turns about its Y while it fires. Two muzzles are one gun's fire shared, not two guns'. |
+| `muzzles` | Nodes in the vehicle's model, fired in turn. A muzzle under `C_Head` aims with the turret, as the tank's two barrels do. `{ "node": â€¦, "recoil": â€¦, "travel": â€¦ }` slides a barrel node back as it fires; `"aims": â€¦` names a node the muzzle hangs under, which turns to the aim within the weapon's `aim`; `"spins": â€¦` a cluster of barrels that turns about its Y while it fires. Two muzzles are one gun's fire shared, not two guns'. |
 
 `turret.pitch_deg` (`[down, up]`, degrees, default `[-25, 60]`) is how far the guns tilt, for a mantlet that would leave the
 turret's front past it (`VintageTank.json`: `[-10, 25]`).

@@ -150,6 +150,7 @@ struct Seat {
     // A pillion seat: a person sits astride behind the driver, hands on the driver's waist (PillionPose), the soles
     // over these points (chassis axes, game units, as Rider::feet).
     std::optional<std::array<Vec3, 2>> feet;
+    float wheelieDeg = 0.0F;
     // Not a pillion's: a person sitting here puts their soles on these points (as `feet`), where the chair's sit would
     // hang them through the floor. None = the sit's own.
     std::optional<std::array<Vec3, 2>> footrest;
@@ -435,6 +436,7 @@ struct Rider {
     // Fixed footrests (a motorcycle's footpegs), left and right: the middle of each, chassis frame, game units. The
     // third-person rider's feet rest on them as on a bicycle's pedals (`pedals` wins when both are given).
     std::optional<std::array<Vec3, 2>> feet;
+    float wheelieDeg = 0.0F;
     // A rowboat's oars (RiderRules.h Rowing): the port (-X) and starboard nodes, each directly under the NIF root
     // with its origin at the oarlock, the root's axes and its shaft running out along -X / +X to the blade. They
     // sweep in a stroke cycle with the throttle and the rudder; the hands hold the handles `handle` inboard of the
@@ -1513,6 +1515,8 @@ inline void ParseExtras(const Json& v, Config& out)
         Read(pedals, "metres_per_turn", p.metresPerTurn);
         if (!p.crank.empty() && !p.pedals[0].empty() && !p.pedals[1].empty() && p.metresPerTurn > 0) out.rider.pedals = p;
         out.rider.feet = ParseFeet(*rider);
+        Read(*rider, "wheelie_deg", out.rider.wheelieDeg);
+        out.rider.wheelieDeg = std::max(0.0F, out.rider.wheelieDeg);
         const auto& oars = Group(*rider, "oars");
         Rider::Oars o;
         Read(oars, "left", o.nodes[0]);

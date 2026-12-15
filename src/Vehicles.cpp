@@ -718,6 +718,7 @@ struct Drive {
     Vec3 felt;
     Sway sway;
     float bodyLean = 0, bodyLeanRate = 0;
+    float wheelie = 0, wheelieRate = 0;
     // A monowheel's frame (SwingTarget).
     float swing = 0, swingRate = 0;
     // Seconds a rotorcraft has flown this drive: the clock its hover rocks on (rotor::HoverRock).
@@ -1389,7 +1390,7 @@ void Unbuild(Drive& d, std::size_t slot = 0)
     d.haveVelocity = false;
     d.seatAcceleration = {};
     d.crash = {};
-    d.bodyLean = d.bodyLeanRate = d.swing = d.swingRate = 0;
+    d.bodyLean = d.bodyLeanRate = d.wheelie = d.wheelieRate = d.swing = d.swingRate = 0;
     d.trackForward = d.trackTurn = 0;
     d.pivoting = false;
     pose::Clear(slot);
@@ -7370,19 +7371,25 @@ bool InWater(Drive& d, const Built& b, RE::PlayerCharacter& player, RE::TESObjec
 }
 
 // How a two-wheeler's rider is turned on the chassis: its lean, and a monowheel's swing.
-Basis Carriage(const Drive& d) { return Compose(AxisRotation(kForward, d.bodyLean), RotateX(d.swing)); }
+Basis Carriage(const Drive& d) { return Compose(AxisRotation(kForward, d.bodyLean), RotateX(d.swing + d.wheelie)); }
 
 // Where that carries `seat` (chassis frame).
 Vec3 Carried(const Drive& d, Vec3 seat)
 {
-    return AxisRotation(kForward, d.bodyLean).Apply(d.built && d.built->swing ? Swung(seat, d.built->hub, d.swing) : seat);
+    Vec3 p = d.built && d.built->swing ? Swung(seat, d.built->hub, d.swing) : seat;
+    if (d.wheelie != 0.0F && d.built && !d.built->wheels.empty()) { const auto& rt = d.built->wheels.back().rest.translate; const Vec3 h{0.0F, rt.y, rt.z}; p = h + RotateX(d.wheelie).Apply(p - h); }
+    return AxisRotation(kForward, d.bodyLean).Apply(p);
 }
 
 // Springs a two-wheeler's drawn body toward `lean`, and a monowheel's frame inside its wheel.
 void LeanBody(Drive& d, Built& b, const RE::NiAVObject& root, float lean, float delta)
 {
     SpringOver(d.bodyLean, d.bodyLeanRate, lean, kBodyLeanSpring, delta);
-    b.lean->local.rotate = ToNi(Compose(AxisRotation(kForward, d.bodyLean), FromNi(b.leanRest.rotate)));
+    const float wTarget = (d.powered && d.boostHeld && d.keys.forward && d.config->rider.wheelieDeg > 0.0F && d.haveVelocity && d.lastVelocity.Length() >= kFootUpSpeed) ? d.config->rider.wheelieDeg * kDegToRad : 0.0F;
+    SpringOver(d.wheelie, d.wheelieRate, wTarget, kBodyLeanSpring, delta);
+    const Basis leanRot = Compose(AxisRotation(kForward, d.bodyLean), RotateX(d.wheelie));
+    b.lean->local.rotate = ToNi(Compose(leanRot, FromNi(b.leanRest.rotate)));
+    if (d.wheelie != 0.0F && !b.wheels.empty()) { const auto& rt = b.wheels.back().rest.translate; const Vec3 h{0.0F, rt.y, rt.z}; const Vec3 shift = AxisRotation(kForward, d.bodyLean).Apply(h - RotateX(d.wheelie).Apply(h)); b.lean->local.translate = {b.leanRest.translate.x + shift.x, b.leanRest.translate.y + shift.y, b.leanRest.translate.z + shift.z}; } else { b.lean->local.translate = b.leanRest.translate; }
     if (b.swing) {
         SpringOver(d.swing, d.swingRate, SwingTarget(d.felt.y, FromNi(root.world.rotate).c1.z, d.config->swing->degPerG), kSwingSpring, delta);
         b.swing->local.rotate = ToNi(Compose(RotateX(d.swing), FromNi(b.swingRest.rotate)));
