@@ -9572,9 +9572,11 @@ void Driving(RE::PlayerCharacter& player, RE::TESObjectREFR& ref, float delta)
         if (InWater(d, b, player, ref, chassis, origin, speedKmh, inFlight, delta)) return;
         d.seatTime += delta;
         const float crashG = d.config->rider.crashG;
-        const bool crashed = crashG > 0.0F && d.seatTime > 1.0F && ((d.prevSpeedKmh >= 40.0F && d.felt.Length() >= crashG * 9.81F) || (speedKmh >= 20.0F && chassis.c2.z < -0.35F));
+        const bool headOn = d.prevSpeedKmh >= 45.0F && speedKmh < d.prevSpeedKmh * 0.65F && d.felt.y < -crashG * 9.81F;
+        const bool flipped = speedKmh >= 25.0F && chassis.c2.z < -0.45F;
+        const bool crashed = crashG > 0.0F && d.seatTime > 1.0F && (headOn || flipped);
         d.prevSpeedKmh = speedKmh;
-        if (crashed) { const Vec3 eject = origin + chassis.Apply({0.0F, 30.0F, 55.0F}); GetOut(d, player, ref, eject, true); if (auto* process = player.currentProcess) process->KnockExplosion(&player, ToNi(origin), std::max(8.0F, d.prevSpeedKmh / 3.6F)); return; }
+        if (crashed) { const Vec3 eject = origin + chassis.Apply({0.0F, 30.0F, 55.0F}); GetOut(d, player, ref, eject, true); if (auto* process = player.currentProcess) process->KnockExplosion(&player, ToNi(origin), 3.0F); return; }
         Crash(d, ref, {moving.x, moving.y, moving.z}, delta);
         Sinking(d, b, delta);
 
