@@ -718,6 +718,7 @@ struct Drive {
     Vec3 felt;
     Sway sway;
     float bodyLean = 0, bodyLeanRate = 0;
+    float wheelie = 0, wheelieRate = 0;
     // A monowheel's frame (SwingTarget).
     float swing = 0, swingRate = 0;
     // Seconds a rotorcraft has flown this drive: the clock its hover rocks on (rotor::HoverRock).
@@ -728,6 +729,11 @@ struct Drive {
     bool footDown = false;
     // How far the foot has gone from the peg to the ground, 0..1 (kFootSeconds each way).
     float footShare = 0;
+    std::array<float, 2> cornerLeg{};
+    float airStandShare = 0;
+    bool wasAirborne = false;
+    float landCompress = 0, landCompressRate = 0;
+    float whip = 0, whipRate = 0;
     // bHeadSway: the first-person head on its own springs, and the view's turn for it (world axes; FirstUpdate).
     Sway headSway;
     Head head;
@@ -1389,7 +1395,7 @@ void Unbuild(Drive& d, std::size_t slot = 0)
     d.haveVelocity = false;
     d.seatAcceleration = {};
     d.crash = {};
-    d.bodyLean = d.bodyLeanRate = d.swing = d.swingRate = 0;
+    d.bodyLean = d.bodyLeanRate = d.wheelie = d.wheelieRate = d.whip = d.whipRate = d.swing = d.swingRate = 0;
     d.trackForward = d.trackTurn = 0;
     d.pivoting = false;
     pose::Clear(slot);
@@ -3255,6 +3261,7 @@ void RiderGun(Drive& d, RE::PlayerCharacter& player, RE::TESObjectREFR& ref, con
 void UpdateLinks(const Built& b, const Basis& chassis, const Config& config, float shown)
 {
     const auto& o = *b.objects;
+    const Basis linkBasis = b.lean ? FromNi(b.lean->world.rotate) : chassis;
     const auto lift = [&](std::size_t i) { return WheelLift(config.wheels[i], o.wheelsInfo[i].currentSuspensionLength, havok::RayCast(o), o.archStops[i], o.suspensionParams[i].length - config.wheels[i].suspensionLength) * kHavokToGame; };
     const auto steer = [&](std::size_t i) { return b.wheels[i].carried ? 0.0F : -o.steeringAngles[i] * shown; };
     for (const auto& l : b.links) {
@@ -3276,7 +3283,7 @@ void UpdateLinks(const Built& b, const Basis& chassis, const Config& config, flo
         } else {
             // Aimed in its parent's axes, so a parent that moves (a link it hangs under) takes it along.
             const Vec3 to = l.target ? ToVec(l.target->world.translate) - (ToVec(parent->world.translate) + parentAxes.Apply(ToVec(l.rest.translate) * parentScale))
-                                     : chassis.Apply(OnHub(l.attach, l.centres[0], lift(w), link.kind == LinkKind::Steer ? steer(w) : 0.0F) - l.origin);
+                                     : linkBasis.Apply(OnHub(l.attach, l.centres[0], lift(w), link.kind == LinkKind::Steer ? steer(w) : 0.0F) - l.origin);
             extension = to.Length() - l.reach;
             Basis pose = LookAt(FromNi(l.rest.rotate), l.along, parentAxes.ApplyInverse(to));
             if (!l.target && link.kind != LinkKind::Strut) pose = Compose(pose, Stretch(l.along, l.reach, extension));
@@ -7019,9 +7026,9 @@ void PoseRider(Drive& d, RE::Actor& driver, const Basis& chassis, float delta, s
     asked.forward = seated.c1;
     asked.right = seated.c0;
     asked.leanRoll = d.sway.lean.roll - kCounterLean * kStandLean * Eased(d.footShare);
-    asked.leanPitch = d.sway.lean.pitch + (b.oars[0] ? RowingLean(d.rowing, *rider.oars) : 0.0F) + paddle.lean;
+    const float standE = Eased(d.airStandShare); const float wShare = rider.wheelieDeg > 0.0F ? std::clamp(d.wheelie / (rider.wheelieDeg * kDegToRad), 0.0F, 1.0F) : 0.0F; const float compressPitch = rider.airStand > 0.0F ? std::max(0.0F, -d.landCompress) * 0.035F : 0.0F; if (rider.airStand > 0.0F) asked.leanRoll -= d.bodyLean * 0.40F; asked.leanPitch = d.sway.lean.pitch + (b.oars[0] ? RowingLean(d.rowing, *rider.oars) : 0.0F) + paddle.lean + standE * 0.24F + compressPitch - wShare * 0.28F;
     asked.twist = paddle.twist;
-    asked.bounce = d.sway.bounce;
+    asked.bounce = d.sway.bounce + standE * rider.airStand + wShare * 7.0F + (rider.airStand > 0.0F ? d.landCompress : 0.0F);
     if (rider.roof) asked.headroom = *rider.roof - seat.z;
     if (b.steering) {
         asked.grip = true;
@@ -7072,7 +7079,7 @@ void PoseRider(Drive& d, RE::Actor& driver, const Basis& chassis, float delta, s
             asked.feet[side] = cab.Apply(b.crankCentre + RotateX(d.crankAngle).Apply(b.pedalOffsets[side]) - seat) + seated.Apply(kAnkleOverPedal);
     } else if (rider.feet) {
         asked.pedal = true;
-        for (std::size_t side = 0; side < 2; ++side) asked.feet[side] = cab.Apply((*rider.feet)[side] - seat) + seated.Apply(kAnkleOverPedal);
+        for (std::size_t side = 0; side < 2; ++side) { const float legE = Eased(d.cornerLeg[side]); asked.feet[side] = legE > 0.0F ? cab.Apply(CornerFoot((*rider.feet)[side], side, legE) - seat) : cab.Apply((*rider.feet)[side] - seat) + seated.Apply(kAnkleOverPedal); }
         if (d.footShare > 0.0F) {
             // `chassis` is the leaned bike's.
             const float e = Eased(d.footShare);
@@ -7370,19 +7377,19 @@ bool InWater(Drive& d, const Built& b, RE::PlayerCharacter& player, RE::TESObjec
 }
 
 // How a two-wheeler's rider is turned on the chassis: its lean, and a monowheel's swing.
-Basis Carriage(const Drive& d) { return Compose(AxisRotation(kForward, d.bodyLean), RotateX(d.swing)); }
+Basis Carriage(const Drive& d) { return Compose(RotateZ(-d.whip), Compose(AxisRotation(kForward, d.bodyLean + d.whip * 0.75F), RotateX(d.swing + d.wheelie))); }
 
 // Where that carries `seat` (chassis frame).
 Vec3 Carried(const Drive& d, Vec3 seat)
 {
-    return AxisRotation(kForward, d.bodyLean).Apply(d.built && d.built->swing ? Swung(seat, d.built->hub, d.swing) : seat);
+    Vec3 p = d.built && d.built->swing ? Swung(seat, d.built->hub, d.swing) : seat; if (d.wheelie != 0.0F && d.built && !d.built->wheels.empty()) { const auto& rt = d.built->wheels.back().rest.translate; const Vec3 h{0.0F, rt.y, rt.z}; p = h + RotateX(d.wheelie).Apply(p - h); } Vec3 res = Compose(RotateZ(-d.whip), AxisRotation(kForward, d.bodyLean + d.whip * 0.75F)).Apply(p); if (d.wheelie != 0.0F) res.z += std::sin(d.wheelie) * 14.0F; return res;
 }
 
 // Springs a two-wheeler's drawn body toward `lean`, and a monowheel's frame inside its wheel.
 void LeanBody(Drive& d, Built& b, const RE::NiAVObject& root, float lean, float delta)
 {
     SpringOver(d.bodyLean, d.bodyLeanRate, lean, kBodyLeanSpring, delta);
-    b.lean->local.rotate = ToNi(Compose(AxisRotation(kForward, d.bodyLean), FromNi(b.leanRest.rotate)));
+    const float wTarget = (d.powered && d.boostHeld && d.keys.forward && d.config->rider.wheelieDeg > 0.0F && d.haveVelocity && d.lastVelocity.Length() >= kFootUpSpeed) ? d.config->rider.wheelieDeg * kDegToRad : 0.0F; SpringOver(d.wheelie, d.wheelieRate, wTarget, kBodyLeanSpring, delta); const float whipTarget = (!OnWheels(b) && d.config->rider.whipDeg > 0.0F) ? -d.steer * (d.config->rider.whipDeg * kDegToRad) : 0.0F; SpringOver(d.whip, d.whipRate, whipTarget, kBodyLeanSpring, delta); const Basis leanRot = Compose(RotateZ(-d.whip), Compose(AxisRotation(kForward, d.bodyLean + d.whip * 0.75F), RotateX(d.wheelie))); b.lean->local.rotate = ToNi(Compose(leanRot, FromNi(b.leanRest.rotate))); if (d.wheelie != 0.0F && !b.wheels.empty()) { const auto& rt = b.wheels.back().rest.translate; const Vec3 h{0.0F, rt.y, rt.z}; const Vec3 shift = Compose(RotateZ(-d.whip), AxisRotation(kForward, d.bodyLean + d.whip * 0.75F)).Apply(h - RotateX(d.wheelie).Apply(h)); b.lean->local.translate = {b.leanRest.translate.x + shift.x, b.leanRest.translate.y + shift.y, b.leanRest.translate.z + shift.z + std::sin(d.wheelie) * 14.0F}; } else { b.lean->local.translate = b.leanRest.translate; }
     if (b.swing) {
         SpringOver(d.swing, d.swingRate, SwingTarget(d.felt.y, FromNi(root.world.rotate).c1.z, d.config->swing->degPerG), kSwingSpring, delta);
         b.swing->local.rotate = ToNi(Compose(RotateX(d.swing), FromNi(b.swingRest.rotate)));
@@ -7746,7 +7753,7 @@ void Seat(RE::PlayerCharacter& player, float delta)
         auto& b = *d.built;
         // A monowheel's tyre is wide enough to stand on, and its sides keep the rider's feet off the ground.
         d.footDown = d.config->rider.feet && !b.swing && FootDown(d.footDown, d.haveVelocity ? d.lastVelocity.Length() : 0.0F);
-        d.footShare = Approach(d.footShare, d.footDown ? 1.0F : 0.0F, delta / kFootSeconds);
+        d.footShare = Approach(d.footShare, d.footDown ? 1.0F : 0.0F, delta / kFootSeconds); const float speed = d.haveVelocity ? d.lastVelocity.Length() : 0.0F; const float thresh = d.config->rider.cornerLegDeg * kDegToRad; const bool moving = thresh > 0.0F && !d.footDown && speed >= kFootUpSpeed; d.cornerLeg[0] = Approach(d.cornerLeg[0], moving && d.bodyLean < -thresh ? 1.0F : 0.0F, delta / kCornerLegSeconds); d.cornerLeg[1] = Approach(d.cornerLeg[1], moving && d.bodyLean > thresh ? 1.0F : 0.0F, delta / kCornerLegSeconds); const bool airborne = d.config->rider.airStand > 0.0F && !OnWheels(b); if (d.wasAirborne && !airborne) d.landCompressRate -= 65.0F; d.wasAirborne = airborne; SpringOver(d.landCompress, d.landCompressRate, 0.0F, kBodyLeanSpring, delta); d.airStandShare = Approach(d.airStandShare, airborne ? 1.0F : 0.0F, delta / 0.18F);
         LeanBody(d, b, *root, d.footDown ? kStandLean : BodyLean(d.felt.x), delta);
     }
     // The chase camera of a seated player stays put in the world as the chassis turns: it turns with it through the
