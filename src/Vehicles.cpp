@@ -729,6 +729,7 @@ struct Drive {
     bool footDown = false;
     // How far the foot has gone from the peg to the ground, 0..1 (kFootSeconds each way).
     float footShare = 0;
+    float walkPhase = 0, walkShare = 0;
     std::array<float, 2> cornerLeg{};
     float airStandShare = 0;
     bool wasAirborne = false;
@@ -7080,7 +7081,7 @@ void PoseRider(Drive& d, RE::Actor& driver, const Basis& chassis, float delta, s
     } else if (rider.feet) {
         asked.pedal = true;
         for (std::size_t side = 0; side < 2; ++side) { const float legE = Eased(d.cornerLeg[side]); asked.feet[side] = legE > 0.0F ? cab.Apply(CornerFoot((*rider.feet)[side], side, legE) - seat) : cab.Apply((*rider.feet)[side] - seat) + seated.Apply(kAnkleOverPedal); }
-        if (d.footShare > 0.0F) {
+        if (d.walkShare > 0.0F) { const float we = Eased(d.walkShare); for (std::size_t side = 0; side < 2; ++side) { const float sign = side == 0 ? 1.0F : -1.0F; const float stride = std::sin(d.walkPhase) * sign; const float lift = std::max(0.0F, -stride) * 4.5F; Planted planted = PlantFoot((*rider.feet)[side], d.bodyLean, we); planted.ankle.y += stride * 11.0F * we; planted.ankle.z += lift * we; asked.feet[side] = cab.Apply(planted.ankle - seat); } asked.groundUp = cab.Apply(PlantFoot((*rider.feet)[0], d.bodyLean, we).up); asked.footFlat = we; } else if (d.footShare > 0.0F) {
             // `chassis` is the leaned bike's.
             const float e = Eased(d.footShare);
             const Planted planted = PlantFoot((*rider.feet)[0], d.bodyLean, e);
@@ -7752,7 +7753,7 @@ void Seat(RE::PlayerCharacter& player, float delta)
     if (d.built && d.built->lean && root == d.built->collision->sceneObject) {
         auto& b = *d.built;
         // A monowheel's tyre is wide enough to stand on, and its sides keep the rider's feet off the ground.
-        d.footDown = d.config->rider.feet && !b.swing && FootDown(d.footDown, d.haveVelocity ? d.lastVelocity.Length() : 0.0F);
+        const float revSpeed = d.haveVelocity ? d.lastVelocity.Length() : 0.0F; const bool reversing = d.config->rider.feet && !b.swing && d.keys.back && !d.keys.forward && revSpeed < 6.0F && (d.config->rider.cornerLegDeg > 0.0F || d.config->rider.airStand > 0.0F); d.walkShare = Approach(d.walkShare, reversing ? 1.0F : 0.0F, delta / kFootSeconds); if (reversing) d.walkPhase += delta * (3.5F + revSpeed * 3.0F); d.footDown = !reversing && d.config->rider.feet && !b.swing && FootDown(d.footDown, revSpeed);
         d.footShare = Approach(d.footShare, d.footDown ? 1.0F : 0.0F, delta / kFootSeconds); const float speed = d.haveVelocity ? d.lastVelocity.Length() : 0.0F; const float thresh = d.config->rider.cornerLegDeg * kDegToRad; const bool moving = thresh > 0.0F && !d.footDown && speed >= kFootUpSpeed; d.cornerLeg[0] = Approach(d.cornerLeg[0], moving && d.bodyLean < -thresh ? 1.0F : 0.0F, delta / kCornerLegSeconds); d.cornerLeg[1] = Approach(d.cornerLeg[1], moving && d.bodyLean > thresh ? 1.0F : 0.0F, delta / kCornerLegSeconds); const bool airborne = d.config->rider.airStand > 0.0F && !OnWheels(b); if (d.wasAirborne && !airborne) d.landCompressRate -= 65.0F; d.wasAirborne = airborne; SpringOver(d.landCompress, d.landCompressRate, 0.0F, kBodyLeanSpring, delta); d.airStandShare = Approach(d.airStandShare, airborne ? 1.0F : 0.0F, delta / 0.18F);
         LeanBody(d, b, *root, d.footDown ? kStandLean : BodyLean(d.felt.x), delta);
     }
