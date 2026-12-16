@@ -9576,7 +9576,7 @@ void Driving(RE::PlayerCharacter& player, RE::TESObjectREFR& ref, float delta)
         const bool flipped = speedKmh >= 25.0F && chassis.c2.z < -0.45F;
         const bool crashed = crashG > 0.0F && d.seatTime > 1.0F && (headOn || flipped);
         d.prevSpeedKmh = speedKmh;
-        if (crashed) { const Vec3 eject = origin + chassis.Apply({0.0F, 30.0F, 55.0F}); const auto id = ref.GetFormID(); const auto* cfg = d.config; GetOut(d, player, ref, eject, true); F4SE::GetTaskInterface()->AddTask([id, cfg] { if (auto* r = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id); r && cfg) { r->data.angle.x = 0.0F; r->data.angle.y = 0.0F; MoveParked(*r, *cfg, ToVec(r->data.location), {0.0F, 0.0F, r->data.angle.z}); } }); if (auto* process = player.currentProcess) process->KnockExplosion(&player, ToNi(origin), 3.0F); return; }
+        if (crashed) { const Vec3 eject = origin + chassis.Apply({0.0F, 30.0F, 55.0F}); const auto id = ref.GetFormID(); const auto* cfg = d.config; const float hdg = Heading(chassis.c1); GetOut(d, player, ref, eject, true); F4SE::GetTaskInterface()->AddTask([id, cfg, origin, hdg] { if (auto* r = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id); r && cfg) { Vec3 drop = origin; if (auto* cell = r->GetParentCell(); auto* furn = r->GetObjectReference() ? r->GetObjectReference()->As<RE::TESFurniture>() : nullptr; cell && furn) if (auto g = Ground(*cell, BoundsOf(*furn), origin, hdg)) drop.z = *g; MoveParked(*r, *cfg, drop, {0.0F, 0.0F, hdg}); } }); if (auto* process = player.currentProcess) process->KnockExplosion(&player, ToNi(origin), 3.0F); return; }
         Crash(d, ref, {moving.x, moving.y, moving.z}, delta);
         Sinking(d, b, delta);
 
