@@ -733,6 +733,7 @@ struct Drive {
     std::array<float, 2> cornerLeg{};
     float airStandShare = 0;
     float airTime = 0;
+    float prevSpeedKmh = 0, seatTime = 0;
     bool wasAirborne = false;
     float landCompress = 0, landCompressRate = 0;
     float whip = 0, whipRate = 0;
@@ -9569,6 +9570,11 @@ void Driving(RE::PlayerCharacter& player, RE::TESObjectREFR& ref, float delta)
         d.fastLoading = FastLoading(d.fastLoading, speedKmh);
         const bool inFlight = InFlight(d.config->plane || (d.config->rotor && !d.afloat), OnWheels(b), speedKmh / 3.6F, d.config->rotor && d.powered && d.throttle >= 1.0F);
         if (InWater(d, b, player, ref, chassis, origin, speedKmh, inFlight, delta)) return;
+        d.seatTime += delta;
+        const float crashG = d.config->rider.crashG;
+        const bool crashed = crashG > 0.0F && d.seatTime > 1.0F && ((d.prevSpeedKmh >= 40.0F && d.felt.Length() >= crashG * 9.81F) || (speedKmh >= 20.0F && chassis.c2.z < -0.35F));
+        d.prevSpeedKmh = speedKmh;
+        if (crashed) { const Vec3 eject = origin + chassis.Apply({0.0F, 30.0F, 55.0F}); GetOut(d, player, ref, eject, true); player.PushActorAway(&ref, -6.0F); return; }
         Crash(d, ref, {moving.x, moving.y, moving.z}, delta);
         Sinking(d, b, delta);
 

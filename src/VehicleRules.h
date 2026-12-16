@@ -154,6 +154,7 @@ struct Seat {
     float wheelieDeg = 0.0F;
     float airStand = 0.0F;
     float whipDeg = 0.0F;
+    float crashG = 0.0F;
     // Not a pillion's: a person sitting here puts their soles on these points (as `feet`), where the chair's sit would
     // hang them through the floor. None = the sit's own.
     std::optional<std::array<Vec3, 2>> footrest;
@@ -443,6 +444,7 @@ struct Rider {
     float wheelieDeg = 0.0F;
     float airStand = 0.0F;
     float whipDeg = 0.0F;
+    float crashG = 0.0F;
     // A rowboat's oars (RiderRules.h Rowing): the port (-X) and starboard nodes, each directly under the NIF root
     // with its origin at the oarlock, the root's axes and its shaft running out along -X / +X to the blade. They
     // sweep in a stroke cycle with the throttle and the rudder; the hands hold the handles `handle` inboard of the
@@ -1529,6 +1531,8 @@ inline void ParseExtras(const Json& v, Config& out)
         out.rider.airStand = std::max(0.0F, out.rider.airStand);
         Read(*rider, "whip_deg", out.rider.whipDeg);
         out.rider.whipDeg = std::max(0.0F, out.rider.whipDeg);
+        Read(*rider, "crash_g", out.rider.crashG);
+        out.rider.crashG = std::max(0.0F, out.rider.crashG);
         const auto& oars = Group(*rider, "oars");
         Rider::Oars o;
         Read(oars, "left", o.nodes[0]);
