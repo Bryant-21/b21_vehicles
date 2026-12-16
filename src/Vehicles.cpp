@@ -5345,7 +5345,7 @@ void WheelDust(Drive& d, RE::TESObjectREFR& ref, const Built& b, float speedKmh,
         Remove(entry.first);
         return true;
     });
-    if (d.assets->dust.empty() || speedKmh < 15.0F) return;
+    if (d.walkShare > 0.1F || d.assets->dust.empty() || speedKmh < 15.0F) return;
     constexpr std::size_t kMaxDust = 12;
     for (std::size_t i = 0; i < b.wheels.size() && d.dust.size() < kMaxDust; ++i) {
         const auto& info = b.objects->wheelsInfo[i];
@@ -5475,7 +5475,8 @@ void UpdateAudio(Drive& d, RE::TESObjectREFR& ref, const Built& b, float speedKm
         if (!d.started) d.started = !EngineStarting(d.starting->second, loopsAfter);
     }
     const auto& physics = d.config->physics;
-    d.revs += std::clamp(instance.rpm - d.revs, -kRevsPerSecond * delta, kRevsPerSecond * delta);
+    const float rawRpm = d.walkShare > 0.1F ? physics.minRpm : instance.rpm;
+    d.revs += std::clamp(rawRpm - d.revs, -kRevsPerSecond * delta, kRevsPerSecond * delta);
     const auto motor = d.config->sounds.find("motor");
     const bool crossing = d.config->sounds.contains("idle") && motor != d.config->sounds.end();
     if (crossing) {
@@ -5483,7 +5484,7 @@ void UpdateAudio(Drive& d, RE::TESObjectREFR& ref, const Built& b, float speedKm
         // aircraft's throttle (its pedal only brakes).
         const bool byRpm = motor->second.rtpc == "rpm";
         const float y = b.objects->status.positionY;
-        const float pedal = !byRpm ? 0.0F : instance.isReversing ? std::max(0.0F, y) : std::max(0.0F, -y);
+        const float pedal = (!byRpm || d.walkShare > 0.1F) ? 0.0F : instance.isReversing ? std::max(0.0F, y) : std::max(0.0F, -y);
         const float target = EngineCross(EngineShare(d.revs, speedKmh, physics, byRpm ? "rpm" : motor->second.rtpc, d.throttle), pedal);
         d.cross += std::clamp(target - d.cross, -kCrossPerSecond * delta, kCrossPerSecond * delta);
     }
