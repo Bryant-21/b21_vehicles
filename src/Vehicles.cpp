@@ -7024,12 +7024,12 @@ void PoseRider(Drive& d, RE::Actor& driver, const Basis& chassis, float delta, s
     // First person, the player as Place stands them (cab axes, as the offsets taken from it).
     const Vec3 seat = first ? d.seat + d.config->firstPersonEye + d.head.shift + cab.ApplyInverse(d.eyeMove) : d.seat;
     pose::Pose asked;
-    asked.tilt = Compose(seated, Transposed(stood));
+    const float revLook = Eased(d.walkShare); asked.tilt = Compose(seated, Transposed(stood));
     asked.forward = seated.c1;
     asked.right = seated.c0;
     asked.leanRoll = d.sway.lean.roll - kCounterLean * kStandLean * Eased(d.footShare);
     const float standE = Eased(d.airStandShare); const float wShare = rider.wheelieDeg > 0.0F ? std::clamp(d.wheelie / (rider.wheelieDeg * kDegToRad), 0.0F, 1.0F) : 0.0F; const float compressPitch = rider.airStand > 0.0F ? std::max(0.0F, -d.landCompress) * 0.035F : 0.0F; if (rider.airStand > 0.0F) asked.leanRoll -= d.bodyLean * 0.40F; asked.leanPitch = d.sway.lean.pitch + (b.oars[0] ? RowingLean(d.rowing, *rider.oars) : 0.0F) + paddle.lean + standE * 0.24F + compressPitch - wShare * 0.28F;
-    asked.twist = paddle.twist;
+    asked.twist = paddle.twist - revLook * 0.38F;
     asked.bounce = d.sway.bounce + standE * rider.airStand + wShare * 7.0F + (rider.airStand > 0.0F ? d.landCompress : 0.0F);
     if (rider.roof) asked.headroom = *rider.roof - seat.z;
     if (b.steering) {
