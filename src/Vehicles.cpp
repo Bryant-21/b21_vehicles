@@ -9574,7 +9574,7 @@ void Driving(RE::PlayerCharacter& player, RE::TESObjectREFR& ref, float delta)
         const float crashG = d.config->rider.crashG;
         const bool crashed = crashG > 0.0F && d.seatTime > 1.0F && ((d.prevSpeedKmh >= 40.0F && d.felt.Length() >= crashG * 9.81F) || (speedKmh >= 20.0F && chassis.c2.z < -0.35F));
         d.prevSpeedKmh = speedKmh;
-        if (crashed) { const Vec3 eject = origin + chassis.Apply({0.0F, 30.0F, 55.0F}); GetOut(d, player, ref, eject, true); player.PushActorAway(&ref, -6.0F); return; }
+        if (crashed) { const Vec3 eject = origin + chassis.Apply({0.0F, 30.0F, 55.0F}); GetOut(d, player, ref, eject, true); if (auto* process = player.currentProcess) process->KnockExplosion(&player, ToNi(origin), std::max(8.0F, d.prevSpeedKmh / 3.6F)); return; }
         Crash(d, ref, {moving.x, moving.y, moving.z}, delta);
         Sinking(d, b, delta);
 
