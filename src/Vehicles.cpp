@@ -5355,7 +5355,7 @@ void WheelDust(Drive& d, RE::TESObjectREFR& ref, const Built& b, float speedKmh,
         const auto material = MarkMaterialAt(ref.GetParentCell(), at);
         for (const auto& [pattern, form] : d.assets->dust) {
             if (!GlobMatch(pattern, material)) continue;
-            Effect(d, ref, form, b.wheels[i].node.get(), 1.0F);
+            if (d.config->wheels[i].torqueRatio > 0.0F) Effect(d, ref, form, b.wheels[i].node.get(), 0.45F);
             break;
         }
     }
