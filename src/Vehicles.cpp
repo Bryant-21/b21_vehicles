@@ -5352,7 +5352,7 @@ void WheelDust(Drive& d, RE::TESObjectREFR& ref, const Built& b, float speedKmh,
         if ((d.dustTimer[i] -= delta) > 0) continue;
         d.dustTimer[i] = 0.3F;
         const auto at = ToVec(b.wheels[i].node->world.translate);
-        const auto material = MaterialAt(at);
+        const auto material = MarkMaterialAt(ref.GetParentCell(), at);
         for (const auto& [pattern, form] : d.assets->dust) {
             if (!GlobMatch(pattern, material)) continue;
             Effect(d, ref, form, b.wheels[i].node.get(), 1.0F);
