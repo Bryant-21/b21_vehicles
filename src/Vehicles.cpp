@@ -5355,7 +5355,7 @@ void WheelDust(Drive& d, RE::TESObjectREFR& ref, const Built& b, float speedKmh,
         const auto material = MarkMaterialAt(ref.GetParentCell(), at);
         for (const auto& [pattern, form] : d.assets->dust) {
             if (!GlobMatch(pattern, material)) continue;
-            if (d.config->wheels[i].torqueRatio > 0.0F) Effect(d, ref, form, b.wheels[i].node.get(), 0.45F);
+            if (d.config->wheels[i].torqueRatio > 0.0F && info.contactBodyId != havok::kInvalidBodyId) { if (auto* base = form->As<RE::TESBoundObject>()) { const auto placed = Place(base, ref, b.refOrigin + (Vec3{info.contactPosition.x, info.contactPosition.y, info.contactPosition.z} - b.bodyOrigin) * kHavokToGame, {}); if (!form->As<RE::BGSExplosion>()) d.dust.emplace_back(placed, 1.5F); } else Effect(d, ref, form, b.wheels[i].node.get(), 0.45F); }
             break;
         }
     }
