@@ -4704,7 +4704,7 @@ void UpdateSurfaces(Drive& d, const Built& b, float delta)
     d.rudder = Approach(d.rudder, d.rudderAsked, delta / d.config->rudders.seconds);
     if (!b.bayDoors.empty()) {
         const auto& guns = d.assets->guns;
-        const bool bombs = !d.mine && !guns.empty() && guns[d.weaponIndex].config.drop && Airborne(d);
+        const bool bombs = !d.mine && !guns.empty() && (guns[d.weaponIndex].config.drop || guns[d.weaponIndex].config.bay) && Airborne(d);
         d.sinceDrop += delta;
         d.bay = Approach(d.bay, plane::BayOpenAsked(bombs, d.sinceDrop) ? 1.0F : 0.0F, delta / d.config->bayDoors.seconds);
     }

@@ -302,6 +302,9 @@ struct Weapon {
     // A bomb: each shot leaves its muzzle (a bomb bay) with the vehicle's velocity and falls (PlaneRules.h DropOf); the
     // reticle is where it lands.
     bool drop = false;
+    // `bay`: the plane's bomb bay doors (`bay_doors`) open while this weapon is selected, as for bombs: a fighter's
+    // missiles, fired from under its weapons bay.
+    bool bay = false;
     // A mech's: thrown from this muzzle, a bone of its rig, by the aim key rather than the trigger (MechRules.h).
     bool hurled = false;
     // Seconds between shots in place of the WEAP's attack delay; 0 = the WEAP's.
@@ -1132,8 +1135,8 @@ struct Config {
     // A plane's flaps (`deg` down), and its ailerons and rudders (`deg` at full right) and elevators (`deg` at full nose
     // up; a boat's are a submarine's diving planes), hinged as gear parts are. A part in several turns by them all.
     LandingGear flaps, ailerons, elevators, rudders;
-    // Its bomb bay doors, hinged as gear parts are (`deg` open): open while its bombs (a `drop` weapon) are selected or
-    // falling (PlaneRules.h BayOpenAsked); a bomb waits for them.
+    // Its bomb bay doors, hinged as gear parts are (`deg` open): open while its bombs (a `drop` weapon) or a `bay` weapon
+    // are selected, or bombs are falling (PlaneRules.h BayOpenAsked); a bomb waits for them.
     LandingGear bayDoors;
     PlaneFlight flight;
     JetFlames flames;
@@ -1411,6 +1414,7 @@ inline Weapon ParseWeapon(FormKey form, const Json& j)
     out.shell = Key(j, "shell");
     out.stream = Key(j, "stream");
     Read(j, "drop", out.drop);
+    Read(j, "bay", out.bay);
     Read(j, "lob", out.lob);
     Read(j, "hurled", out.hurled);
     Read(j, "shot_seconds", out.shotSeconds);
