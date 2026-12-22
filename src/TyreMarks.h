@@ -16,6 +16,7 @@ struct Contact {
     Vec3 at, normal{0, 0, 1};
     float intensity = 0;
     skid::Surface surface = skid::Surface::kHard;
+    std::uint32_t body = 0;
 };
 
 // B21_Vehicles.toml bTyreMarks; off clears every tyre mark (the foam is not one).

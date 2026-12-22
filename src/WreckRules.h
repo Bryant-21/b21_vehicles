@@ -66,7 +66,7 @@ struct Under {
 // (LevelFootprint), not its rotor disc or wings. `up`: the wreck's up, in the same frame. `ground(x, y, top)`: as
 // ChooseRest's. None with no ground known under its middle.
 template <class Ground>
-std::optional<Under> UnderWreck(const Box& box, Vec3 up, Ground&& ground)
+std::optional<Under> UnderWreck(const Box& box, Vec3 up, Ground&& ground, bool rotor = false)
 {
     const Vec3 middle = box.Middle();
     std::vector<Vec3> hits;
@@ -82,7 +82,10 @@ std::optional<Under> UnderWreck(const Box& box, Vec3 up, Ground&& ground)
     // On its side or roof it rests on that, its origin up where its bottom is.
     const float bottom = up.z >= 0.5F ? box.min.z : -std::max({box.max.z, box.max.x, -box.min.x});
     const auto fit = RestOn(hits, middle);
-    return Under{highest < bottom - kHangs, hits.size() == samples.size(), FitGround(hits).worst <= kUnstuckBump, fit.At(0, 0) - box.min.z, UprightOn(fit)};
+    const bool known = hits.size() == samples.size();
+    // A branch brushing the edge of a gunship cannot support its hull. Use the same support plane it lands on.
+    const bool hangs = highest < bottom - kHangs || (rotor && known && fit.At(0, 0) < bottom - kHangs);
+    return Under{hangs, known, FitGround(hits).worst <= kUnstuckBump, fit.At(0, 0) - box.min.z, UprightOn(fit)};
 }
 
 // The turn from `from` to `to`, `share` of the way round.
@@ -154,7 +157,7 @@ inline std::optional<float> Step(Fall& f, float rest, const Basis& axes, float d
 
 // Which wrecks come down: this mod's own vehicles, wrecked. Not an airship (its wreck hangs where the ship was). A mech's is down
 // on the ground by its own fall (StepMechFalls), and is laid on a slope as any. The world's own wrecks have no catalog entry of their own and never get here.
-inline bool ComesDown(const Config& config) { return !config.airship; }
+inline bool ComesDown(const Config& config) { return !config.airship && !IsCreature(config); }
 
 // Off to the tail side of the way it is going (its nose's with no way on), past its bounds: where its riders are put out in the air,
 // so it does not come down on them. From its origin, the world's axes.

@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_Vehicles76.esp|000884": {
       "editor_id": "B21_Veh76_ShopVac",
+      "hulk_frames": {"SeventySix.esm|64735E": [0, 0.0, 0.1], "SeventySix.esm|66C81A": [0, 0.0, 0.1]},
       "build_class": "small_motor",
       "hulks": ["SeventySix.esm|64735E", "SeventySix.esm|66C81A"],
       "reorient": { "strength": 10.0, "damping": 4.0 },
@@ -27,7 +28,7 @@
       "rider": {
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.79, -0.614], "turn_deg": 90.0,
                       "left_hand": [-13.38, 4.74, 6.1], "right_hand": [13.38, 4.74, 6.1], "grip_radius": 0.82 },
-        "feet": { "left": [-21.3, -79.0, 53.6], "right": [21.3, -79.0, 53.6] },
+        "feet": { "left": [-21.3, -79.0, 56.35], "right": [21.3, -79.0, 54.02] },
         "lean_deg_per_g": 10.0
       },
       "physics": {

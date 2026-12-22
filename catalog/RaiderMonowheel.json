@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_Vehicles.esp|000DF1": {
       "editor_id": "B21_Veh_RaiderMonowheel",
+      "hulk_frames": {"B21_VehicleWrecks_Commonwealth.esl|000828": [0, 1.5, -12.7]},
       "hulks": ["B21_VehicleWrecks_Commonwealth.esl|000828"],
       "build_class": "small_motor",
       "buildable": false,
@@ -35,7 +36,7 @@
           "name": "Twin machine guns",
           "muzzles": ["B21Veh_GunMuzzleL", "B21Veh_GunMuzzleR"],
           "shots_per_charge": 24,
-          "recharge_seconds": 4.0,
+          "reload_seconds": 1.25,
           "fire_sndr": "B21_Vehicles.esp|000868",
           "ammo": "Fallout4.esm|01F278"
         }
@@ -78,7 +79,7 @@
           "right_grip": [0.038, -0.351, -0.936],
           "grip_radius": 1.4
         },
-        "feet": {"left": [-15.12, 16.3, 39.9], "right": [15.05, 16.32, 39.92]},
+        "feet": {"left": [-15.12, 16.3, 38.15], "right": [15.05, 16.32, 37.6]},
         "lean_deg_per_g": -10.0,
         "looseness": 0.6
       },

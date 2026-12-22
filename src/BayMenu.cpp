@@ -4,6 +4,7 @@
 
 #include "fusionui/Common.h"
 #include "fusionui/FusionUI.h"
+#include "fusionui/Keybindings.h"
 #include "fusionui/fo4/Style.h"
 #include "fusionui/fo76/Theme.h"
 #include "fusionui/screens/Workbench.h"
@@ -24,6 +25,18 @@ namespace fo4 = fusionui::fo4;
 namespace frames = fusionui::styles::frames;
 namespace draw = fusionui::styles::hudDraw;
 namespace controls = fusionui::styles::controls;
+
+constexpr const char *kKeyProvider = "B21_Vehicles", *kPreviousTab = "BayPreviousTab", *kNextTab = "BayNextTab";
+
+std::string KeyCap(const char* id)
+{
+    const auto [key, modifiers] = fusionui::keys::CurrentHotkey(kKeyProvider, id);
+    if (!key) return {};
+    fusionui::keys::Binding binding;
+    binding.key = fusionui::keys::FromKeyCode(key);
+    binding.modifiers = modifiers;
+    return fusionui::keys::ChordName(binding) + ")";
+}
 
 workbench::Recipe RecipeOf(const menu::Option& option)
 {
@@ -61,7 +74,7 @@ bool waiting = false;
 // Whether a key or button that picks is still held: Enter, E (also the activate key that opened the terminal), A, the mouse.
 bool PickKeyHeld()
 {
-    return ImGui::IsMouseDown(ImGuiMouseButton_Left) || std::ranges::any_of(std::array{ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_E, ImGuiKey_GamepadFaceDown}, [](ImGuiKey k) { return ImGui::IsKeyDown(k); });
+    return ImGui::IsMouseDown(ImGuiMouseButton_Left) || std::ranges::any_of(std::array{ImGuiKey_Enter, ImGuiKey_KeypadEnter, fusionui::fo4::AcceptKey(), ImGuiKey_GamepadFaceDown}, [](ImGuiKey k) { return ImGui::IsKeyDown(k); });
 }
 
 std::string TabName(Tab tab)
@@ -70,6 +83,7 @@ std::string TabName(Tab tab)
     case Tab::kModify: return i18n::Text("Modify");
     case Tab::kStore: return i18n::Text("Store");
     case Tab::kRecall: return i18n::Text("Recall");
+    case Tab::kBoard: return i18n::Text("Board");
     default: return i18n::Text("Buy");
     }
 }
@@ -118,7 +132,9 @@ public:
             armed_ = false;
             return;
         }
-        const Pick now = Selected(list.Selected());
+        Pick now = Selected(list.Selected());
+        if (now.option >= 0 && static_cast<std::size_t>(now.option) < page.options.size())
+            now.catalogIndex = page.options[static_cast<std::size_t>(now.option)].catalogIndex;
         Publish({now, result.previewX, result.previewY, result.previewSize});
         // A row that cannot be taken asks too, so the answer says why on it and in the log (Repair.cpp).
         const bool asked = list.Selected() >= 0 && list.Selected() < static_cast<int>(view.recipes.size()) && (result.craft || result.hint == 0 || nav.accept);
@@ -142,7 +158,7 @@ private:
     menu::Page Page() const
     {
         const auto& pages = view_.pages;
-        if (Now() != Tab::kModify) return Now() == Tab::kBuy ? pages.buy : Now() == Tab::kStore ? pages.storage : pages.recalls;
+        if (Now() != Tab::kModify) return Now() == Tab::kBuy ? pages.buy : Now() == Tab::kStore ? pages.storage : Now() == Tab::kBoard ? pages.board : pages.recalls;
         if (depth_ == 0 || !pages.vehicle) return pages.parked;
         if (depth_ == 2) return pages.vehicle->slots[SlotRow()].page;
         menu::Page slots;
@@ -160,6 +176,7 @@ private:
     {
         if (Now() == Tab::kStore) return i18n::Text("Store a vehicle");
         if (Now() == Tab::kRecall) return i18n::Text("Recall a vehicle");
+        if (Now() == Tab::kBoard) return i18n::Text("Board a docked aircraft");
         if (Now() == Tab::kBuy) return view_.bay;
         if (depth_ == 0 || !view_.pages.vehicle) return i18n::Text("Modify a vehicle");
         return depth_ == 1 ? view_.pages.vehicle->name : view_.pages.vehicle->slots[SlotRow()].name;
@@ -173,6 +190,7 @@ private:
             return i18n::Text(row < rows.size() && !rows[row].detail.empty() ? "Take out" : "Store");
         }
         if (Now() == Tab::kRecall) return i18n::Text("Recall");
+        if (Now() == Tab::kBoard) return i18n::Text("Board");
         if (Now() == Tab::kBuy) return i18n::Text("Build");
         return depth_ == 2 ? i18n::Text("Fit") : i18n::Text("Select");
     }
@@ -210,11 +228,11 @@ private:
             fusionui::common::PadGlyph(fo4::Canvas(), draw::At(right, kBar.y + kBar.height / 2), draw::Px(kGlyph), FUSIONUI_PAD_RB, ink);
         } else {
             const float top = draw::TextTop(kBar.y, kBar.height, kSize, false);
-            draw::Text(left, top, kSize, "Z)", ink, fo4::Align::Center, false);
-            draw::Text(right, top, kSize, "C)", ink, fo4::Align::Center, false);
+            draw::Text(left, top, kSize, KeyCap(kPreviousTab), ink, fo4::Align::Center, false);
+            draw::Text(right, top, kSize, KeyCap(kNextTab), ink, fo4::Align::Center, false);
         }
-        const auto pressed = [](ImGuiKey key, ImGuiKey pad) { return ImGui::IsKeyPressed(key, false) || ImGui::IsKeyPressed(pad, false) ? 1 : 0; };
-        const int step = std::clamp(dx + pressed(ImGuiKey_C, ImGuiKey_GamepadR1) - pressed(ImGuiKey_Z, ImGuiKey_GamepadL1), -1, 1);
+        const auto pressed = [](const char* id, ImGuiKey pad) { return fusionui::keys::HotkeyPressed(kKeyProvider, id) || ImGui::IsKeyPressed(pad, false) ? 1 : 0; };
+        const int step = std::clamp(dx + pressed(kNextTab, ImGuiKey_GamepadR1) - pressed(kPreviousTab, ImGuiKey_GamepadL1), -1, 1);
         return to == tab_ ? (tab_ + step + count) % count : to;
     }
 
@@ -283,6 +301,16 @@ void Register(void (*onPicked)(Pick pick))
 {
     picked = onPicked;
     fusionui::Register(menu, {.name = "B21_Vehicles Bay Terminal", .modal = true, .pausesGame = false});
+    // The pad's LB and RB stay the menu's page keys.
+    const auto label = i18n::Text("Vehicles");
+    const auto add = [&](const char* id, std::string name, int key) {
+        fusionui::keys::RegisterHandledHotkey(kKeyProvider, label.c_str(), {id, std::move(name), key}, [](fusionui::keys::Binding& binding) {
+            binding.contexts = {"Menu"};
+            binding.conditions = i18n::Text("At a garage terminal.");
+        });
+    };
+    add(kPreviousTab, i18n::Text("Garage terminal: previous tab"), 'Z');
+    add(kNextTab, i18n::Text("Garage terminal: next tab"), 'C');
 }
 
 void Open(View view)
@@ -300,6 +328,8 @@ void SetPages(Pages pages)
     refreshed.emplace(std::move(pages));
     waiting = false;
 }
+
+void Close() { fusionui::Close(menu); }
 
 Shown Model()
 {

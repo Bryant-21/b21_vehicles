@@ -156,6 +156,13 @@ inline Motion Float(const Boat& b, Vec3 unitInertia, const Basis& axes, Vec3 ori
     return {v, spin};
 }
 
+// An amphibious vehicle (catalog `amphibious`) floats as a boat once the water over the ground under it is kSwimIn
+// drafts deep, and is back on its wheels once that is under kSwimOut drafts: there the keel is still a little over the
+// ground, so the wheels and tracks take it up the bank before the hull grounds, and between the two it keeps what it was.
+// `depth`: game units of water over the ground; none out of water. No ground in reach under water is deep.
+inline constexpr float kSwimIn = 1.2F, kSwimOut = 1.05F;
+inline bool Swims(bool swimming, std::optional<float> depth, float draft) { return depth && *depth > draft * (swimming ? kSwimOut : kSwimIn); }
+
 // A hover car floats on Float as a boat on a cushion of air: its "water" is kHoverCushion over where its bottom rides,
 // `height` over the floor (HoverPlane: the ground and water under it and kHoverLookAhead ahead, tilted as the ground
 // is), and its push comes from its bottom, so it drives while it is on the cushion. With no floor in reach, or a dead
@@ -236,6 +243,11 @@ struct Depth {
 // Under this it counts as surfaced: its driver may get out and it may fire.
 inline constexpr float kSurfacedDepth = 30.0F;
 inline bool Submerged(const Depth& at) { return at.under > kSurfacedDepth; }
+
+inline bool ExitUnderwater(const Boat& b, Vec3 origin, const Basis& hull, std::optional<float> water)
+{
+    return b.dive && water && (origin + hull.Apply(b.dive->exit)).z <= *water;
+}
 
 // Game units: the water it keeps under its keel. Seconds it takes to its full rate; 1/s: how it slows toward the surface
 // and the bottom (under 1 / kDiveSeconds, or it could not slow in time); game units/s: the least it surfaces at.

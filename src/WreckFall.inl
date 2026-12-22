@@ -12,6 +12,7 @@ constexpr std::uint64_t kWreckLayers = [] {
 struct FallingWreck {
     wreck::Fall fall;
     float heading = 0, age = 0;
+    bool pilotLost = false;
     // The 3D whose bodies are held, and those Havok would move itself (a vanilla car hulk's shell, doors and wheels): keyframed
     // while they are carried down, let go at the bottom.
     RE::NiPointer<RE::NiAVObject> root;
@@ -47,13 +48,12 @@ std::optional<Vec3> PickPast(RE::TESObjectCELL& cell, Vec3 from, Vec3 to, const 
     return std::nullopt;
 }
 
-// The bounds a wreck lies in: its vehicle's, but a mech's are of it standing, so its wreck's own, from the ground up (its fists go
-// into it).
+// A standing mech and an intact rotor disc reach well past the wreck. Probing there can leave it hanging over a road beside a wall.
 Box WreckBox(const RE::TESObjectREFR& ref, const Config& config)
 {
-    const auto* form = config.mech && config.wreck ? fusionframework::forms::LookupForm<RE::TESBoundObject>(config.wreck->local, config.wreck->plugin) : nullptr;
+    const auto* form = (config.mech || config.rotor) && config.wreck ? fusionframework::forms::LookupForm<RE::TESBoundObject>(config.wreck->local, config.wreck->plugin) : nullptr;
     Box box = BoundsOf(form ? *form : *ref.GetObjectReference());
-    if (form) box.min.z = 0.0F;
+    if (form && config.mech) box.min.z = 0.0F;  // Its fists go into the ground.
     return box;
 }
 
@@ -69,7 +69,7 @@ std::optional<wreck::Under> UnderWreck(const RE::TESObjectREFR& ref, const Confi
         const Vec3 over = at + yaw.Apply({x, y, 0});
         const auto hit = PickPast(*cell, over + kUp * top, over - kUp * kDeepest, ref);
         return hit ? std::optional(hit->z - at.z) : std::nullopt;
-    });
+    }, config.rotor.has_value());
 }
 
 void SetWreck(RE::TESObjectREFR& ref, Vec3 at, const Basis& axes)
@@ -107,16 +107,18 @@ struct Cargo;
 Cargo* CargoOf(const RE::TESObjectREFR& vehicle);
 
 // Not one that stands on a ferry, which goes with the deck, or hangs on a hook.
-bool MayFall(RE::TESObjectREFR& ref)
+bool MayFall(RE::TESObjectREFR& ref, bool pilotLost = false)
 {
     const auto* config = ConfigOf(&ref);
-    return config && wreck::ComesDown(*config) && Destroyed(ref) && !ref.IsDisabled() && !ref.IsDeleted() && !CargoOf(ref) && !IsLifted(ref);
+    if (!config || !wreck::ComesDown(*config) || ref.IsDisabled() || ref.IsDeleted()) return false;
+    if (!Destroyed(ref) && !(pilotLost && config->rotor && !owned::Owns(ref) && !(drive && drive->handle == ref.GetHandle()) && !MooringOf(ref))) return false;
+    return !CargoOf(ref) && !IsLifted(ref);
 }
 
 // A wreck with nothing under it starts down at the vehicle's `velocity` (m/s). Whether it does, through the air.
-bool LetFall(RE::TESObjectREFR& ref, Vec3 velocity)
+bool LetFall(RE::TESObjectREFR& ref, Vec3 velocity, bool pilotLost = false)
 {
-    if (!MayFall(ref)) return false;
+    if (!MayFall(ref, pilotLost) || fallingWrecks.contains(ref.GetFormID())) return false;
     const auto& config = *ConfigOf(&ref);
     const auto* root = ref.Get3D();
     const Vec3 at = ToVec(ref.data.location);
@@ -129,6 +131,12 @@ bool LetFall(RE::TESObjectREFR& ref, Vec3 velocity)
     auto& w = fallingWrecks[ref.GetFormID()];
     w.heading = heading;
     w.fall = wreck::Begin(at, axes, velocity * kHavokToGame, -under->rest, ref.GetFormID() % 2 ? 1.0F : -1.0F, wet);
+    // Start the fall before damage can swap out the 3D. A pilotless hull still falls if health is disabled or the swap is delayed.
+    if (pilotLost && !Destroyed(ref)) {
+        if (healthOn) DamageVehicle(ref.GetFormID(), (config.health + 1.0F) * durability.load(std::memory_order_relaxed) / config.damageTaken);
+        w.pilotLost = !Destroyed(ref);
+        spdlog::info("vehicles: pilot lost on {:08X}, destroyed: {}", ref.GetFormID(), !w.pilotLost);
+    }
     spdlog::info("vehicles: the wreck of {} {:08X} {} from {:.0f} {:.0f} {:.0f}, {:.0f} over its rest", config.editorId, ref.GetFormID(), wet ? "sinks" : "falls",
         at.x, at.y, at.z, -under->rest);
     return !wet;
@@ -158,7 +166,7 @@ void TendWreck(RE::TESObjectREFR& ref)
     const auto id = ref.GetFormID();
     if (!Destroyed(ref)) {
         seenVehicles.insert(id);
-        if (ConfigOf(&ref)->mech) WholeMech(id);
+        if (const auto* config = ConfigOf(&ref); config->mech && !IsCreature(*config)) WholeMech(id);
         return;
     }
     if (!MayFall(ref) || FallingMech(id) || fallingWrecks.contains(id) || !ref.Get3D()) return;
@@ -234,7 +242,8 @@ bool StepFall(std::uint32_t id, FallingWreck& w, float delta)
     constexpr float kLongest = 60.0F;
     auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
     if (!ref) return true;
-    if (!MayFall(*ref) || (w.age += delta) > kLongest) return LetGo(*ref, w), true;
+    if (Destroyed(*ref)) w.pilotLost = false;
+    if (!MayFall(*ref, w.pilotLost) || (w.pilotLost && DrivenByNpc(*ref)) || (w.age += delta) > kLongest) return LetGo(*ref, w), true;
     auto* root = ref->Get3D();
     auto* cell = ref->GetParentCell();
     if (!root || !cell) return false;

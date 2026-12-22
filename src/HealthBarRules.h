@@ -3,11 +3,16 @@
 #include <optional>
 #include <span>
 
-// The health bar of the vehicle an enemy rides ([Vehicles] bVehicleHealthBar, HealthBar.cpp): who draws it, and where it
+// The health bar of the vehicle an enemy rides ([Vehicles] bEnemyVehicleHealthBar, HealthBar.cpp): who draws it, and where it
 // goes under FO4's own enemy health bar. Pure rules.
 namespace vehicles::healthbar {
 
 enum class Drawer { kNone, kOurs, kFusionHud };
+
+inline constexpr bool ConfirmHullHit(bool hostile, bool player, bool destroyed, bool hasSource, bool hasProjectile)
+{
+    return hostile && player && !destroyed && (hasSource || hasProjectile);
+}
 
 // Fusion HUD hides FO4's enemy bar and draws its own elsewhere, so where it is loaded ours is never drawn: not beside its
 // own, nor with one too old to draw a vehicle's. `takesVehicles`: whether its FUSIONHUD_Actor has the field; none until it

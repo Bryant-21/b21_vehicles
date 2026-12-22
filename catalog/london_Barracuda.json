@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesLondon.esp|000860": {
-      "editor_id": "B21_VehLon_Barracuda",
+      "editor_id": "B21_VehLon_Barracuda", "enclosed": true,
+      "hulk_frames": {"LondonWorldSpace.esm|050E7A": [-90, 0.2, 0.7], "LondonWorldSpace.esm|050E7C": [-90, 1.5, -0.1], "LondonWorldSpace.esm|050E7E": [-90, 1.7, -0.3], "LondonWorldSpace.esm|2DCD37": [-90, -0.1, -0.4], "LondonWorldSpace.esm|06E9E4": [-90, -0.1, 0.5]},
       "build_class": "car",
       "paints": [{ "name": "Clean" }, { "name": "Red and Black", "swap": "B21_VehiclesLondon.esp|000861" },
         { "name": "Black and Cream", "swap": "B21_VehiclesLondon.esp|000862" }, { "name": "Black and Red", "swap": "B21_VehiclesLondon.esp|000863" },
@@ -24,14 +25,14 @@
         "LondonWorldSpace.esm|2DCD37", "LondonWorldSpace.esm|06E9E4"],
       "chase_distance": 700.0,
       "first_person_eye": [0.0, -6.0, -1.7],
-      "seats": [ { "offset": [0.0, 0.2, -0.029] }, { "offset": [-0.4, -0.714, 0.064] }, { "offset": [0.4, -0.714, 0.064] } ],
+      "seats": [ { "offset": [0.0, 0.2, -0.029] }, { "offset": [-0.4, -0.714, 0.064], "dog": [-33, 23, 25.6] }, { "offset": [0.4, -0.714, 0.064], "footrest": { "left": [18, -10, 23.7], "right": [38, -10, 23.7] } } ],
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0, "suspension_strength": 28.9 },
         { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.0, "suspension_strength": 28.9 },
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "suspension_strength": 45.1 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "suspension_strength": 45.1 }
       ],
-      "rider": { "roof": 120.0,
+      "rider": { "roof": 120.0, "floor": 23.7,
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.92, -0.392], "turn_deg": 90.0,
                       "left_hand": [-12.7, 2.88, 6.74], "right_hand": [12.7, 2.88, 6.74], "grip_radius": 1.93 },
         "lean_deg_per_g": 10.0

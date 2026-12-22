@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles.esp|000980": {
-      "editor_id": "B21_Veh_UFO",
+      "editor_id": "B21_Veh_UFO", "enclosed": true,
+      "hulk_frames": {"Fallout4.esm|156BE2": [-90, 0.1, 0.0], "SeventySix.esm|156BE2": [-90, 0.1, 0.0]},
       "build_class": "strange",
       "trunk": 150,
       "health": 3000, "explosion": "Fallout4.esm|023D3B", "wreck": "B21_Vehicles.esp|000BEE", "fuel_rate": 2.5,

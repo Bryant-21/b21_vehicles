@@ -2,7 +2,7 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesNV.esp|000922": {
-      "editor_id": "B21_VehNV_Bomber",
+      "editor_id": "B21_VehNV_Bomber", "enclosed": true,
       "build_class": "bomber",
       "trunk": 200,
       "dock": { "mark": [0.0, -93.0, 0.0], "roof": true },

@@ -15,7 +15,7 @@ struct Ferrying {
     ferry::Motion motion;
     std::array<Ramp, 2> ramps;
     Helm helm;
-    std::vector<RE::NiPointer<RE::NiAVObject>> smoke;
+    std::vector<std::pair<RE::NiPointer<RE::NiAVObject>, float>> smoke;
     // The 3D the ramps and the helm were found in, still at rest then.
     RE::NiPointer<RE::NiAVObject> root;
     std::array<int, 2> grid{};
@@ -31,6 +31,15 @@ struct Ferrying {
     float still = 0;
 };
 std::vector<Ferrying> ferries;
+
+struct Flatbed {
+    Ferrying::Ramp ramp{.deg = ferry::kTruckRampUp};
+    float lookIn = 0;
+    bool toldBlocked = false;
+};
+std::unordered_map<std::uint32_t, Flatbed> flatbeds;
+
+void TrackFlatbed(std::uint32_t truck) { flatbeds.try_emplace(truck); }
 
 struct Cargo {
     // `ferry`: or the truck whose trailer it stands on (Carrier.inl).
@@ -97,6 +106,19 @@ std::optional<float> FerryDeck(Vec3 at, Vec3 not_)
         const auto frame = FrameOfRef(*ref);
         const Vec3 p = frame.ToLocal(at);
         if (const auto deck = ferry::DeckUnder(*config, p.x, p.y, p.z)) return frame.at.z + *deck;
+    }
+    for (const auto& [id, bed] : flatbeds) {
+        auto* truck = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+        const auto* config = ConfigOf(truck);
+        const auto* trailer = config && HasTrailerRamp(*config) ? TrailerOf(*truck) : nullptr;
+        if (!trailer || !trailer->Get3D() || (ToVec(truck->data.location) - not_).Length() < 1.0F) continue;
+        const auto frame = FrameOfRef(*trailer);
+        const auto& deck = *config->trailer->carry;
+        const Vec3 local = frame.ToLocal(at) - deck.front;
+        if (frame.axes.c2.z < 0.5F || local.z < 0) continue;
+        const float drop = local.z / frame.axes.c2.z;
+        const Vec3 p = local - frame.axes.ApplyInverse(kUp) * drop;
+        if (std::abs(p.x) < deck.width * 0.5F && p.y <= 0 && p.y >= -deck.length) return at.z - drop;
     }
     return std::nullopt;
 }
@@ -280,8 +302,7 @@ void FerryLoop(Ferrying& f, const RE::TESObjectREFR& ref, const char* name, bool
 // The engine's starter, and its smoke: a culled add-on node emits nothing, and what it has emitted drifts on.
 void RunEngine(Ferrying& f, const RE::TESObjectREFR& ref, bool running, float delta)
 {
-    for (const auto& emitter : f.smoke)
-        if (running == emitter->GetAppCulled()) emitter->SetAppCulled(!running);
+    for (const auto& [emitter, size] : f.smoke) StackSmoke(*emitter, size, f.motor, running);
     if (!running) {
         if (f.starting) f.starting->first.Stop();
         f.starting.reset();
@@ -395,7 +416,7 @@ void MoveRamps(Ferrying& f, RE::TESObjectREFR& ref, const Ferry& config, float d
         auto* smoke = root->GetObjectByName(RE::BSFixedString(ConfigOf(&ref)->boat->smoke));
         if (auto* node = smoke ? smoke->IsNode() : nullptr)
             for (const auto& emitter : node->children)
-                if (emitter) f.smoke.emplace_back(emitter.get());
+                if (emitter) f.smoke.emplace_back(emitter.get(), emitter->local.scale);
         for (std::size_t i = 0; i < config.ramps.size(); ++i) {
             f.ramps[i].node.reset(root->GetObjectByName(RE::BSFixedString(config.ramps[i].node)));
             if (f.ramps[i].node) f.ramps[i].hinge = f.ramps[i].node->local;
@@ -432,7 +453,7 @@ void SailFerry(Drive& d, RE::TESObjectREFR& ref, RE::NiAVObject& root, Basis& ch
     auto controls = boat::ControlsOf(Analog(d.keys));
     StepSteer(d.steer, d.steerRate, controls.rudder, config.physics.steerSeconds, delta);
     const float load = std::max(std::abs(controls.throttle), std::abs(f.motion.speed) / ferry::TopSpeed(*config.boat));
-    d.powered = !config.fuel || fuel::Burn(ref, config.fuelRate, load, delta, config) > 0.0F;
+    d.powered = !d.engineOff && (!config.fuel || fuel::Burn(ref, config.fuelRate, load, delta, config, &d.refuelDelay) > 0.0F);
     if (!d.powered) SetHeadlights(d, false, &root);
     if (controls.throttle != 0 && (f.ramps[0].down || f.ramps[1].down)) RaiseRamps(f, ref, *config.boat->ferry);
     else if (controls.throttle == 0) f.toldBlocked = false;
@@ -642,7 +663,9 @@ void Ferries(RE::PlayerCharacter& player, float delta)
 
 bool Laden(const RE::TESObjectREFR& ferry)
 {
-    return FerryConfig(ferry) &&
+    const auto* config = ConfigOf(&ferry);
+    if (config && config->trailer && config->trailer->carry) return std::ranges::contains(cargo, ferry.GetFormID(), &Cargo::ferry);
+    return (FerryConfig(ferry) || (config && dock::HasDavits(*config))) &&
            (std::ranges::contains(cargo, ferry.GetFormID(), &Cargo::ferry) || std::ranges::contains(moorings, ferry.GetFormID(), &Mooring::ship));
 }
 
@@ -660,7 +683,7 @@ void Unload(const RE::TESObjectREFR& vehicle)
     std::erase_if(cargo, [id = vehicle.GetFormID()](const Cargo& c) { return c.vehicle == id; });
 }
 
-constexpr std::uint32_t kFerryRecord = 'FERY', kCargoRecord = 'DECK';
+constexpr std::uint32_t kFerryRecord = 'FERY', kCargoRecord = 'DECK', kTruckRampRecord = 'TRMP';
 
 void SaveFerries(const F4SE::SerializationInterface* serial)
 {
@@ -669,6 +692,12 @@ void SaveFerries(const F4SE::SerializationInterface* serial)
             serial->WriteRecordData(f.ferry);
             for (const auto& ramp : f.ramps) serial->WriteRecordData(ramp.down ? ramp.rest : ferry::kRampUp);
         }
+    if (!flatbeds.empty() && serial->OpenRecord(kTruckRampRecord, 1))
+        for (const auto& [truck, bed] : flatbeds)
+            if (bed.ramp.down) {
+                serial->WriteRecordData(truck);
+                serial->WriteRecordData(bed.ramp.rest);
+            }
     if (serial->OpenRecord(kCargoRecord, 1))
         for (const auto& c : cargo) {
             const float heading = Heading(c.turn.c1);
@@ -680,7 +709,7 @@ void SaveFerries(const F4SE::SerializationInterface* serial)
 
 bool LoadFerries(const F4SE::SerializationInterface* serial, std::uint32_t type, std::uint32_t version, std::uint32_t length)
 {
-    if (type != kFerryRecord && type != kCargoRecord) return false;
+    if (type != kFerryRecord && type != kCargoRecord && type != kTruckRampRecord) return false;
     if (version != 1) return true;
     const auto form = [&]() -> std::optional<std::uint32_t> {
         std::uint32_t id = 0;
@@ -690,6 +719,17 @@ bool LoadFerries(const F4SE::SerializationInterface* serial, std::uint32_t type,
         float value = 0;
         return serial->ReadRecordData(value) == 4 && std::isfinite(value) ? value : 0.0F;
     };
+    if (type == kTruckRampRecord) {
+        for (std::uint32_t read = 0; read + 8 <= length; read += 8) {
+            const auto id = form();
+            const float rest = number();
+            if (!id || rest < ferry::kTruckRampDown || rest > ferry::kRampHighest) continue;
+            auto& ramp = flatbeds[*id].ramp;
+            ramp.down = true;
+            ramp.deg = ramp.rest = rest;
+        }
+        return true;
+    }
     if (type == kFerryRecord) {
         for (std::uint32_t read = 0; read + 12 <= length; read += 12) {
             const auto id = form();
@@ -719,5 +759,6 @@ void RevertFerries()
         if (f.starting) f.starting->first.Stop();
     }
     ferries.clear();
+    flatbeds.clear();
     cargo.clear();
 }

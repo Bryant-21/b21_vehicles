@@ -28,7 +28,10 @@ std::vector<std::uint32_t> Ids();
 // How many of them are temporary references the engine unloaded: out of the form table until their cell loads, so nothing
 // can name or move them. Only those not seen since the plugin keeps owned vehicles in memory (Keep).
 std::size_t OutOfReach();
+// [Vehicles] bCompassMarkers: off, the provider hands Fusion HUD no points (the map keeps its markers). Any thread.
+void SetCompass(bool on);
+void HomeMarkerMoved();
 // Main thread, every frame: the compass points, refreshed a few times a second, and the map markers every
 // two seconds. `driving`: the vehicle the player sits in, which has no compass point.
-void Update(RE::PlayerCharacter& player, const RE::TESObjectREFR* driving, float delta);
+void Update(RE::PlayerCharacter& player, const RE::TESObjectREFR* driving, RE::TESObjectREFR* trader, float delta);
 }

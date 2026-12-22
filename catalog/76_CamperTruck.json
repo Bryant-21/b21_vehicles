@@ -2,7 +2,7 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles76.esp|000900": {
-      "editor_id": "B21_Veh76_CamperTruck",
+      "editor_id": "B21_Veh76_CamperTruck", "enclosed": true,
       "build_class": "big_road",
       "reorient": { "strength": 10.0, "damping": 4.0 },
       "trunk": 200,
@@ -19,7 +19,7 @@
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "suspension_strength": 46.97,
           "damping_compression": 7.52, "damping_relaxation": 7.52 }
       ],
-      "rider": { "roof": 160.6,
+      "rider": { "roof": 160.6, "floor": 60.5, "footrest": { "left": [-9.8, 105.1, 60.5], "right": [10.2, 105.1, 62.0] },
         "steering": { "node": "SteeringWheel", "axis": [0.001, 0.691, -0.723], "turn_deg": 90.0,
                       "left_hand": [-12.97, 5.44, 5.18], "right_hand": [12.98, 5.4, 5.18], "grip_radius": 1.21 },
         "lean_deg_per_g": 10.0

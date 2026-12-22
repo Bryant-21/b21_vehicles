@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesNV.esp|000907": {
-      "editor_id": "B21_VehNV_Flatbed",
+      "editor_id": "B21_VehNV_Flatbed", "enclosed": true,
+      "hulk_frames": {"FNV.esm|14128B": [-90, 0.0, -0.0], "FNV.esm|80DC73": [-90, -0.1, -0.4]},
       "build_class": "big_road",
       "hulks": ["FNV.esm|14128B", "FNV.esm|80DC73"],
       "reorient": { "strength": 10.0, "damping": 4.0 },
@@ -11,7 +12,7 @@
       "wreck": "B21_VehiclesNV.esp|000A0A", "repair": { "steel": 40, "rubber": 16, "oil": 8, "gears": 8, "screws": 16, "circuitry": 3 },
       "chase_distance": 1100.0,
       "first_person_eye": [0.0, -8.0, -2.0],
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.643, 1.33, 2.018] }, { "marker": "PassengerSeat", "offset": [0.643, 1.33, 2.018] }, { "offset": [1.371, -2.143, 1.294], "facing_deg": -90, "footrest": { "left": [52.0, -160.0, 118.6], "right": [52.0, -140.0, 118.6] }, "dog": [46.0, -150.0, 118.6] }, { "offset": [-1.372, -2.143, 1.294], "facing_deg": 90, "footrest": { "left": [-52.0, -140.0, 118.6], "right": [-52.0, -160.0, 118.6] }, "dog": [-46.0, -150.0, 118.6] }, { "offset": [1.371, -3.286, 1.294], "facing_deg": -90, "footrest": { "left": [52.0, -240.0, 118.6], "right": [52.0, -220.0, 118.6] }, "dog": [46.0, -230.0, 118.6] }, { "offset": [-1.372, -3.286, 1.294], "facing_deg": 90, "footrest": { "left": [-52.0, -220.0, 118.6], "right": [-52.0, -240.0, 118.6] }, "dog": [-46.0, -230.0, 118.6] }, { "offset": [1.371, -4.429, 1.294], "facing_deg": -90, "footrest": { "left": [52.0, -320.0, 118.6], "right": [52.0, -300.0, 118.6] }, "dog": [46.0, -310.0, 118.6] }, { "offset": [-1.372, -4.429, 1.294], "facing_deg": 90, "footrest": { "left": [-52.0, -300.0, 118.6], "right": [-52.0, -320.0, 118.6] }, "dog": [-46.0, -310.0, 118.6] } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.643, 1.33, 2.018] }, { "marker": "PassengerSeat", "offset": [0.643, 1.33, 2.018], "gun": [50, 80, 10], "rifle": [50, 75, 10], "rise": 15 }, { "offset": [1.371, -2.143, 1.294], "facing_deg": -90, "gun": [-60, 40, 8], "rifle": [-100, 40, 8], "rise": 36, "footrest": { "left": [52.0, -160.0, 118.6], "right": [52.0, -140.0, 118.6] }, "dog": [46.0, -150.0, 118.6], "floor": 118.63 }, { "offset": [-1.372, -2.143, 1.294], "facing_deg": 90, "gun": [-40, 100, 8], "rifle": [-40, 100, 8], "rise": 36, "footrest": { "left": [-52.0, -140.0, 118.6], "right": [-52.0, -160.0, 118.6] }, "dog": [-46.0, -150.0, 118.6], "floor": 118.63 }, { "offset": [1.371, -3.286, 1.294], "facing_deg": -90, "gun": [-60, 50, 8], "rifle": [-90, 50, 8], "rise": 36, "footrest": { "left": [52.0, -240.0, 118.6], "right": [52.0, -220.0, 118.6] }, "dog": [46.0, -230.0, 118.6], "floor": 118.63 }, { "offset": [-1.372, -3.286, 1.294], "facing_deg": 90, "gun": [-50, 100, 8], "rifle": [-50, 100, 8], "rise": 36, "footrest": { "left": [-52.0, -220.0, 118.6], "right": [-52.0, -240.0, 118.6] }, "dog": [-46.0, -230.0, 118.6], "floor": 118.63 }, { "offset": [1.371, -4.429, 1.294], "facing_deg": -90, "gun": [-60, 60, 8], "rifle": [-100, 60, 8], "rise": 36, "footrest": { "left": [52.0, -320.0, 118.6], "right": [52.0, -300.0, 118.6] }, "dog": [46.0, -310.0, 118.6], "floor": 118.63 }, { "offset": [-1.372, -4.429, 1.294], "facing_deg": 90, "gun": [-60, 100, 8], "rifle": [-60, 100, 8], "rise": 36, "footrest": { "left": [-52.0, -300.0, 118.6], "right": [-52.0, -320.0, 118.6] }, "dog": [-46.0, -310.0, 118.6], "floor": 118.63 } ],
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0, "suspension_strength": 28.8,
           "damping_compression": 4.15, "damping_relaxation": 4.15 },
@@ -22,7 +23,7 @@
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.25 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.25 }
       ],
-      "rider": { "roof": 242.6,
+      "rider": { "roof": 242.6, "floor": 144,
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.82, -0.573], "turn_deg": 90.0,
                       "left_hand": [-13.25, 4.37, 6.27], "right_hand": [13.24, 4.4, 6.27], "grip_radius": 1.55 },
         "lean_deg_per_g": 10.0

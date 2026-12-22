@@ -2,14 +2,16 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesLondon.esp|000C00": {
-      "editor_id": "B21_VehLon_Tank",
+      "editor_id": "B21_VehLon_Tank", "enclosed": true,
+      "hulk_frames": {"LondonWorldSpace.esm|172814": [90, 0.6, 1.0]},
       "build_class": "heavy", "armored": true,
       "reorient": { "strength": 10.0, "damping": 4.0 },
       "trunk": 200,
       "health": 4000,
+      "resist": {"ballistic": 0.5, "energy": 0.25, "explosive": -0.25, "fire": 0.25, "radiation": 0.75},
       "explosion": "Fallout4.esm|023D3B",
       "fuel_rate": 2.5,
-      "wreck": "B21_VehiclesLondon.esp|000C1F", "repair": { "steel": 80, "rubber": 12, "oil": 12, "gears": 16, "screws": 30, "circuitry": 8 },
+      "wreck": "B21_VehiclesLondon.esp|000C1F", "repair": { "steel": 80, "rubber": 12, "oil": 12, "gears": 16, "screws": 30, "circuitry": 8 }, "repair_kits": { "basic": 0, "improved": 2 },
       "hulks": ["LondonWorldSpace.esm|172814"],
       "restore_items": { "Fallout4.esm|075FE4": 2 },
       "wreck_loot": "B21_Vehicles.esp|000947",
@@ -21,12 +23,18 @@
       "turret": {
         "name": "Tank Cannon",
         "ammo": "Fallout4.esm|0FD11C",
+        "shell": "B21_Vehicles.esp|000F92",
         "yaw_deg_per_s": 25.0,
         "pitch_deg_per_s": 15.0,
         "recharge_seconds": 3.0,
         "shots_per_charge": 1,
         "fire_sndr": "B21_Vehicles.esp|00086C",
         "projectile": "B21_Vehicles.esp|000925",
+        "view_eye": [0.0, 40.0, 252.0],
+        "view_back": 30.0,
+        "sight": { "zoom": [1.5, 6.0], "zoom_step": 0.5, "zoom_start": 2.5 },
+        "warheads": [{ "name": "HE", "explosion": "Fallout4.esm|0CA0B3" }, { "name": "Frag", "explosion": "Fallout4.esm|0AE812" },
+                     { "name": "AP", "explosion": "Fallout4.esm|0FD3AA", "hit_damage": 600, "speed_scale": 1.6 }],
         "muzzles": [
           { "node": "B21Veh_Muzzle", "recoil": "B21Veh_Barrel", "travel": 20.0 }
         ]

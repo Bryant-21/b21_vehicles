@@ -371,23 +371,31 @@ inline constexpr Vec3 kAnkleOverGround{0, -8.8F, 6.1F};
 struct Planted {
     Vec3 ankle, up;
 };
-// The left foot coming down (FootDown) in the leaned bike's frame (chassis axes, from its origin; `lean` its roll, `e`
-// the eased footShare): where its ankle goes on the way from over its peg to over the ball of the foot on the ground,
-// lifted between, and the ground's up.
-inline Planted PlantFoot(Vec3 peg, float lean, float e)
+// The peg moves sideways as the bike banks. The ball of the boot must still meet the ground at z = 0.
+inline Planted PlantFoot(Vec3 peg, float lean, float e, std::size_t side = 0, float corner = 0)
 {
-    // The upright bike's axes in the leaned frame: the lean turns it about its origin.
-    const Basis upright = Transposed(AxisRotation(kForward, lean));
+    const Basis leaned = AxisRotation(kForward, lean);
+    const float out = side == 0 ? -1.0F : 1.0F;
+    const Vec3 stand{peg.x + out * kFootOut, peg.y + kFootAhead, 0};
+    const Vec3 reach{leaned.Apply(peg).x + out * 18.0F, peg.y + 34.0F, 0};
     const Vec3 onPeg = peg + kAnkleOverPedal;
-    const Vec3 onGround = upright.Apply(Vec3{peg.x - kFootOut, peg.y + kFootAhead, 0.0F} + AxisRotation(kUp, kToeOut).Apply(kAnkleOverGround));
-    return {onPeg + (onGround - onPeg) * e + kUp * (kFootLift * std::sin(kPi * e)), upright.Apply(kUp)};
+    const Vec3 onGround = leaned.ApplyInverse(stand + (reach - stand) * corner + AxisRotation(kUp, -out * kToeOut).Apply(kAnkleOverGround));
+    return {onPeg + (onGround - onPeg) * e + kUp * (kFootLift * std::sin(kPi * e)), leaned.ApplyInverse(kUp)};
 }
 
-// The axes of a left foot standing flat on ground whose up is `up`, its toes `forward` turned out kToeOut.
-inline Basis FlatFoot(Vec3 up, Vec3 forward)
+// For a short leg, bring the foot closer along the ground. Clamping along the leg lifts the boot off the ground.
+inline Vec3 GroundReach(Vec3 hip, Vec3 ankle, Vec3 up, float length)
 {
-    const Vec3 toes = AxisRotation(up, kToeOut).Apply(Unit(forward - up * Dot(forward, up)));
-    const Vec3 along = toes * std::cos(kFootPitch) - up * std::sin(kFootPitch), side = Cross(toes, up);
+    const Vec3 offset = ankle - hip;
+    const float down = Dot(offset, up);
+    if (offset.Length() <= length || std::abs(down) >= length) return ankle;
+    return hip + up * down + Unit(offset - up * down) * std::sqrt(length * length - down * down);
+}
+
+inline Basis FlatFoot(Vec3 up, Vec3 forward, std::size_t foot = 0, float pitch = kFootPitch)
+{
+    const Vec3 toes = AxisRotation(up, foot == 0 ? kToeOut : -kToeOut).Apply(Unit(forward - up * Dot(forward, up)));
+    const Vec3 along = toes * std::cos(pitch) - up * std::sin(pitch), side = Cross(toes, up);
     return {along, Cross(side, along), side};
 }
 
@@ -547,8 +555,7 @@ inline constexpr float kHeadTop = 11.0F;
 inline constexpr float kHeadMargin = 2.0F;
 // A rider under a roof ducks in this order: sinks into the seat up to kSeatSink, slouches forward from the waist up to
 // kSlouchMax, bows the head up to kNodMax, then sinks the rest. Sinking comes first because canopies and roofs slope
-// away from the head, so leaning meets them sooner. A roof lower than all of that leaves the legs under the floor
-// rather than the head through the roof.
+// away from the head, so leaning meets them sooner. Where a floor is specified, the legs adjust after the sink.
 inline constexpr float kSeatSink = 12.0F, kSlouchMax = 30.0F * kDegToRad, kNodMax = 20.0F * kDegToRad;
 
 struct Duck {
@@ -789,4 +796,45 @@ inline float PaddlePush(const Rowing& r)
     return (windows[0] + windows[1]) / kPaddleWetMean;
 }
 
+// Let the bike straighten a few degrees before lifting the boot so small bumps don't pump the knee.
+inline float CornerLegReach(float current, float insideLean, float threshold, bool rolling, float dt)
+{
+    const float trigger = current > 0 ? std::max(0.0F, threshold - 4.0F * kDegToRad) : threshold;
+    const bool out = rolling && threshold > 0 && insideLean > trigger;
+    return Approach(current, out ? 1.0F : 0.0F, dt / (out ? 0.27F : 0.32F));
+}
+
+// Rider stunts ([Vehicles] devRiderStunts). Aloft kHangSeconds, a bike has left a jump rather than skipped over a bump: it
+// whips to the steering (Rider::whipDeg, rolling kWhipRoll of the whip's yaw as well) and its landing is taken in the knees,
+// a spring kicked down kLandKick units a second that pitches the rider forward kLandPitch radians a unit it is down.
+inline constexpr float kHangSeconds = 0.22F, kWhipRoll = 0.75F, kLandKick = 65.0F, kLandPitch = 0.035F;
+// The air stand (Rider::airStand) eases in and out over kAirStandSeconds and leans the rider forward kAirStandPitch radians.
+inline constexpr float kAirStandSeconds = 0.18F, kAirStandPitch = 0.24F;
+
+// Backing up slower than kBackWalkSpeed (m/s), the rider walks the bike back on both boots, looking back over the
+// shoulder by kLookBack radians. `pedal`: Havok's positionY (positive back), `ahead`: its speed along its nose (m/s).
+inline constexpr float kBackWalkSpeed = 2.5F, kLookBack = 0.38F;
+inline bool WalksBack(float pedal, float ahead) { return pedal > 0.05F && ahead < kFootDownSpeed && ahead > -kBackWalkSpeed; }
+
+// A walking boot's step (WalksBack) from its standing spot: kWalkStride fore and aft, half a cycle after the other boot,
+// lifted up to kWalkLift while behind it. The cycle's phase runs at WalkCadence radians a second for the speed (m/s).
+inline constexpr float kWalkStride = 11.0F, kWalkLift = 4.5F;
+inline float WalkCadence(float speed) { return 3.5F + 3.0F * speed; }
+inline Vec3 WalkStep(float phase, std::size_t side)
+{
+    const float swing = std::sin(phase) * (side == 0 ? 1.0F : -1.0F);
+    return {0, swing * kWalkStride, std::max(0.0F, -swing) * kWalkLift};
+}
+
+// A hard crash throws the rider off (Rider::crashG; horizontal speeds in km/h, as CrashMeter leaves a fall out): a head-on
+// stop, over a third of a speed of kThrowKmh or more gone in one step with the seat decelerating past `crashG`, or the
+// chassis on its back (its up's z under kRolledUp) at kRolledKmh or more. `feltAhead`: the seat's acceleration along the
+// nose (m/s^2), `upZ` the chassis' up's z.
+inline constexpr float kThrowKmh = 45.0F, kThrowKept = 0.65F, kRolledKmh = 25.0F, kRolledUp = -0.45F;
+inline bool ThrownOff(float crashG, float lastKmh, float kmh, float feltAhead, float upZ)
+{
+    if (crashG <= 0.0F) return false;
+    const bool headOn = lastKmh >= kThrowKmh && kmh < lastKmh * kThrowKept && feltAhead < -crashG * 9.81F;
+    return headOn || (kmh >= kRolledKmh && upZ < kRolledUp);
+}
 }

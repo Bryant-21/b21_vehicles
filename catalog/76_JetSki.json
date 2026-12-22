@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_Vehicles76.esp|000878": {
       "editor_id": "B21_Veh76_JetSki",
+      "hulk_frames": {"SeventySix.esm|51FD6E": [-90, 0.1, -0.0], "SeventySix.esm|51FD6F": [-90, 0.1, -0.0]},
       "build_class": "motorboat",
       "hulks": ["SeventySix.esm|51FD6E", "SeventySix.esm|51FD6F"],
       "paints": [{ "name": "Weathered" }, { "name": "Clean", "swap": "SeventySix.esm|51FD70" }],
@@ -13,14 +14,14 @@
       "chase_distance": 400.0,
       "boat": { "draft": 30.0, "half_beam": 38.0, "half_length": 115.0, "propeller": [0.0, -109.6, -3.1],
                 "thrust": 4.5, "top_speed_kmh": 80.0, "turn_deg_per_s": 60.0, "trim_deg": 6.0 },
-      "seats": [ { "marker": "DriverSeat", "offset": [0.0, -0.123, 0.326] }, { "offset": [0, -0.58, 0.412] } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [0.0, -0.123, 0.326] }, { "offset": [0, -0.58, 0.412], "dog": [-18, -68, 39.8], "dog_facing_deg": -99, "floor": 38.3, "footrest": { "left": [-20.5, -32, 38.3], "right": [20.5, -32, 38.3] } } ],
       "wheels": [
         { "node": "BoatWheelFL", "axle": 0, "steers": true },
         { "node": "BoatWheelFR", "axle": 0, "steers": true },
         { "node": "BoatWheelRL", "axle": 1 },
         { "node": "BoatWheelRR", "axle": 1 }
       ],
-      "rider": {
+      "rider": { "floor": 38.6, "footrest": { "left": [-20.5, -5, 38.6], "right": [20.5, -5, 38.6] },
         "steering": { "node": "Steering", "axis": [0.0, 0.712, -0.702], "turn_deg": 25.0,
                       "left_hand": [-20.16, -10.7, 10.54], "right_hand": [20.16, -10.7, 10.54],
                       "left_grip": [-0.989, -0.148, 0.0], "right_grip": [0.989, -0.148, 0.0], "grip_radius": 1.6 },

@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesNV.esp|000903": {
-      "editor_id": "B21_VehNV_FireTruck",
+      "editor_id": "B21_VehNV_FireTruck", "enclosed": true,
+      "hulk_frames": {"FNV.esm|14EB51": [-90, 0.0, -0.2], "FNV.esm|80DC72": [-90, 0.0, -0.2]},
       "build_class": "big_road",
       "hulks": ["FNV.esm|14EB51", "FNV.esm|80DC72"],
       "reorient": { "strength": 10.0, "damping": 4.0 },
@@ -11,14 +12,14 @@
       "wreck": "B21_VehiclesNV.esp|000A03", "repair": { "steel": 45, "rubber": 18, "oil": 8, "gears": 8, "screws": 16, "circuitry": 3 },
       "chase_distance": 1100.0,
       "first_person_eye": [0.0, -8.0, -2.0],
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.643, 1.33, 2.018] }, { "marker": "PassengerSeat", "offset": [0.643, 1.33, 2.018] } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.643, 1.33, 2.018] }, { "marker": "PassengerSeat", "offset": [0.643, 1.33, 2.018], "gun": [50, 80, 10], "rifle": [50, 75, 10], "rise": 15, "dog": [45, 124, 144] } ],
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0 },
         { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.0 },
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.5 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5 }
       ],
-      "rider": { "roof": 242.6,
+      "rider": { "roof": 242.6, "floor": 144,
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.82, -0.573], "turn_deg": 90.0,
                       "left_hand": [-13.25, 4.37, 6.27], "right_hand": [13.24, 4.4, 6.27], "grip_radius": 1.55 },
         "lean_deg_per_g": 10.0

@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_Vehicles.esp|000DD0": {
       "editor_id": "B21_Veh_FairwayCart",
+      "hulk_frames": {"B21_VehicleWrecks_Commonwealth.esl|00081C": [0, 1.0, 0.0], "B21_VehicleWrecks_FarHarbor.esl|00081C": [0, 1.0, 0.0], "B21_VehicleWrecks_NukaWorld.esl|00081C": [0, 1.0, 0.0]},
       "hulks": ["B21_VehicleWrecks_Commonwealth.esl|00081C", "B21_VehicleWrecks_FarHarbor.esl|00081C", "B21_VehicleWrecks_NukaWorld.esl|00081C"],
       "build_class": "small_motor",
       "buildable": false,
@@ -24,8 +25,9 @@
       "chase_distance": 450.0,
       "flood_depth": 45.0,
       "first_person_eye": [0.0, -14.0, -3.0], "first_person_pitch": 8.0,
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.286, -0.3, 0.366] }, { "marker": "PassengerSeat", "offset": [0.286, -0.3, 0.366], "gun": [-20, 150] },
-        { "offset": [0.0, -1.314, 0.3], "faces_back": true, "gun": [-60, 100], "dog": [-4.0, -116.0, 57.0] } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.286, -0.3, 0.366] },
+        { "marker": "PassengerSeat", "offset": [0.286, -0.3, 0.366], "gun": [-20, 150], "rifle": [20, 100], "footrest": { "left": [11, 7, 21.6], "right": [29, 7, 21.6] } },
+        { "offset": [0.0, -1.0, 0.3], "faces_back": true, "gun": [-60, 100], "rifle": [-80, 70, 20], "dog": [-4.0, -116.0, 57.0], "floor": 57, "footrest": { "left": [10, -109, 57], "right": [-10, -109, 57] } } ],
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0, "suspension_strength": 48.84, "damping_compression": 4.9, "damping_relaxation": 4.9 },
         { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.0, "suspension_strength": 48.84, "damping_compression": 4.9, "damping_relaxation": 4.9 },
@@ -33,6 +35,7 @@
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5 }
       ],
       "rider": { "roof": 142.0, "gun": true,
+        "floor": 21.6, "footrest": { "left": [-29, 7, 21.6], "right": [-11, 7, 21.6] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.7429, -0.6694], "turn_deg": 80.0,
                       "left_hand": [-10.73, 4.15, 4.6], "right_hand": [10.73, 4.15, 4.6], "grip_radius": 1.4 },
         "lean_deg_per_g": 10.0

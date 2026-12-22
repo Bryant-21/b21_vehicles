@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_VehiclesNV.esp|000901": {
       "editor_id": "B21_VehNV_GolfCart",
+      "hulk_frames": {"FNV.esm|10658B": [0, 0.0, -0.0], "FNV.esm|106589": [0, -0.6, -60.7], "FNV.esm|10658A": [0, -2.1, 28.9]},
       "build_class": "small_motor",
       "hulks": ["FNV.esm|10658B", "FNV.esm|106589", "FNV.esm|10658A"],
       "reorient": { "strength": 10.0, "damping": 4.0 },
@@ -11,14 +12,15 @@
       "wreck": "B21_VehiclesNV.esp|000A04", "repair": { "steel": 8, "rubber": 4, "oil": 1, "gears": 2, "screws": 4, "circuitry": 2 },
       "chase_distance": 450.0,
       "first_person_eye": [0.0, -15.0, -3.0], "first_person_pitch": 3,
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.269, -0.786, 0.34] }, { "marker": "PassengerSeat", "offset": [0.269, -0.786, 0.34], "gun": [-20, 100] } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.269, -0.786, 0.34] }, { "marker": "PassengerSeat", "offset": [0.269, -0.786, 0.34], "gun": [-20, 100], "rifle": [20, 100, 20], "footrest": { "left": [9, -16, 15.85], "right": [28, -16, 15.85] }, "dog": [4, 14, 15.85], "dog_facing_deg": -30 } ],
       "wheels": [
         { "node": "WheelF", "axle": 0, "steers": true, "torque_ratio": 0.0, "track_offset": -0.25 },
         { "node": "WheelF", "axle": 0, "steers": true, "torque_ratio": 0.0, "track_offset": 0.25 },
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.5 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5 }
       ],
-      "rider": { "roof": 149.0, "gun": true,
+      "rider": { "roof": 149.0, "gun": true, "floor": 15.85,
+        "footrest": { "left": [-28, -16, 15.85], "right": [-9, -16, 15.85] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.82, -0.573], "turn_deg": 80.0,
                       "left_hand": [-8.84, 2.91, 4.18], "right_hand": [8.83, 2.93, 4.18], "grip_radius": 1.02 },
         "lean_deg_per_g": 10.0

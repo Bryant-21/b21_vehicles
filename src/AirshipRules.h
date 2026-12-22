@@ -116,9 +116,19 @@ inline float PropTurn(float rpm, float telegraph, float dt)
 // Degrees a second the engine pods tilt at.
 inline constexpr float kJetRate = 20.0F;
 
+// Lit, the searchlights sweep as the flyover's do (its FxFlyover keys: each swivel some 30 degrees to either side of where
+// it looks, a few seconds from side to side). Radians about lamp `lamp`'s post at `seconds`; the lamps out of step.
+inline constexpr float kSweep = 30.0F * std::numbers::pi_v<float> / 180.0F;
+inline float SpotlightSweep(double seconds, std::size_t lamp)
+{
+    const double period = 9.0 + 2.0 * static_cast<double>(lamp);
+    return kSweep * static_cast<float>(std::sin(2.0 * std::numbers::pi * std::fmod(seconds, period) / period + 1.7 * static_cast<double>(lamp)));
+}
+
 // A planned route (Fusion Map's destination pick), flown with no one at the helm: at its own height, or kRouteHeight
-// over the highest ground under and ahead of it if that is higher, it turns to the destination, flies there and comes
-// down until its deck (the root) is on the ground. A destination in another worldspace is reached by a jump (the
+// over the highest ground under and ahead of it if that is higher, it turns to the destination, flies there and holds
+// there at that height (the user's word, 2026-12-17: it never lands by itself). Only a signal's call and a tower's recall
+// come down (`descends`): over the smoke, or onto the berth. A destination in another worldspace is reached by a jump (the
 // plugin's: a loading screen) once it has climbed to kCruiseHeight; it arrives at that height and carries on from there.
 enum class Leg : std::uint8_t { kClimb, kJump, kCruise, kDescend, kArrived };
 inline constexpr float kRouteHeight = 40.0F, kCruiseHeight = 150.0F;
@@ -160,10 +170,10 @@ const Cell* DoorCell(const Cell* loaded, const Cell* saved)
 }
 
 // Where a way out lands: the ship's `deck` spot, by where its deck door (at `at` on the ship) stands in the world.
-inline Spot OutOnDeck(const Spot& door, const Spot& at, const Spot& deck)
+inline Spot OutOnDeck(const Spot& door, const Spot& at, const Spot& deck, const Basis& tilt = {})
 {
     const float heading = door.heading - at.heading;
-    return {door.at + RotateZ(-heading).Apply(deck.at - at.at), heading + deck.heading};
+    return {door.at + tilt.Apply(RotateZ(-heading).Apply(deck.at - at.at)), heading + deck.heading};
 }
 
 // The way onto a berth at a mooring tower, in the berthed ship's frame (game units, its bow +Y). The tower stands before
@@ -261,8 +271,8 @@ inline bool WaitsFor(std::int32_t state, bool powerArmor)
 
 // One frame of the route. `offset` is the destination less the root (m; only x and y are used, and none of it when
 // the destination is in another worldspace: `here` false), `height` the ground's depth under the root, `rise` how far
-// the highest ground under and ahead of it stands over that, `s` its motion.
-inline Course Pilot(Leg leg, Vec3 offset, bool here, float heading, float height, float rise, const State& s, const Airship& a)
+// the highest ground under and ahead of it stands over that, `s` its motion, `descends` whether it comes down there.
+inline Course Pilot(Leg leg, Vec3 offset, bool here, float heading, float height, float rise, const State& s, const Airship& a, bool descends)
 {
     const float distance = here ? std::hypot(offset.x, offset.y) : 0.0F;
     const float error = std::remainder(std::atan2(offset.x, offset.y) - heading, 2.0F * std::numbers::pi_v<float>);
@@ -271,14 +281,14 @@ inline Course Pilot(Leg leg, Vec3 offset, bool here, float heading, float height
     const float hold = std::clamp((cruise + std::max(rise, 0.0F) - height) / kHeightBand, here ? 0.0F : -1.0F, 1.0F);
     switch (leg) {
     case Leg::kClimb:
-        if (height >= cruise - 0.5F * kHeightBand) return Pilot(here ? Leg::kCruise : Leg::kJump, offset, here, heading, height, rise, s, a);
+        if (height >= cruise - 0.5F * kHeightBand) return Pilot(here ? Leg::kCruise : Leg::kJump, offset, here, heading, height, rise, s, a, descends);
         return {leg, {0.0F, turn, 1.0F}, 0.0F};
     case Leg::kJump: return {leg, {0.0F, 0.0F, hold}, 0.0F};
     case Leg::kCruise:
-        if (distance < kArriveRadius && std::abs(s.speed) < kArriveSpeed) return Pilot(Leg::kDescend, offset, here, heading, height, rise, s, a);
+        if (distance < kArriveRadius && std::abs(s.speed) < kArriveSpeed) return Pilot(Leg::kDescend, offset, here, heading, height, rise, s, a, descends);
         return {leg, {std::abs(error) < kOffCourse ? 1.0F : 0.0F, turn, hold}, distance};
     case Leg::kDescend:
-        if (Landed(height, s)) return {Leg::kArrived, {}, 0.0F};
+        if (!descends || Landed(height, s)) return {Leg::kArrived, {}, 0.0F};
         return {leg, {0.0F, 0.0F, -1.0F}, 0.0F};
     case Leg::kArrived: break;
     }

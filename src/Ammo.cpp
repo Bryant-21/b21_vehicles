@@ -17,6 +17,11 @@ namespace {
 constexpr std::uint32_t kRecord = 'AMMO';
 
 bool enabled = true;
+bool shells = true;
+constexpr std::uint32_t kShellsChanceNone = 0xF9B, kShellList = 0xF99;
+// LLI_Vendor_Ammo_WeaponStore: the ammo of the dedicated weapon vendors (Arturo, KL-E-0, Cricket, Far Harbor's and
+// Nuka-World's), restocked UseAll. The odds of each calibre are the shell list's own.
+constexpr std::uint32_t kVendorWeaponAmmo = 0x1FE31D;
 // (vehicle reference, weapon, slot) -> rounds in its magazine. No entry: it was never loaded.
 std::map<decltype(MagazineKey(0, 0, 0)), std::int32_t> magazines;
 // The co-save handler may run off the main thread.
@@ -69,6 +74,25 @@ void Revert()
 }
 
 void SetEnabled(bool on) { enabled = on; }
+
+void SetShells(bool on)
+{
+    shells = on;
+    if (auto* none = fusionframework::forms::LookupForm<RE::TESGlobal>(kShellsChanceNone, "B21_Vehicles.esp")) none->value = on ? 0.0F : 100.0F;
+}
+
+bool Shells() { return shells; }
+
+void StockVendors()
+{
+    auto* vendors = fusionframework::forms::LookupForm<RE::TESLevItem>(kVendorWeaponAmmo, "Fallout4.esm");
+    auto* shells = fusionframework::forms::LookupForm<RE::TESLevItem>(kShellList, "B21_Vehicles.esp");
+    if (!vendors || !shells) {
+        spdlog::error("vehicles: no LLI_Vendor_Ammo_WeaponStore or B21_Veh_LL_TankShells; no vendor sells them");
+        return;
+    }
+    vendors->AddLeveledObject(1, 1, 0, shells, nullptr);
+}
 bool Enabled() { return enabled; }
 
 fusionframework::cosave::Handler CoSave() { return {.save = Save, .load = Load, .revert = Revert}; }
@@ -90,6 +114,7 @@ void Restore(const RE::TESObjectREFR& vehicle, const RE::TESObjectWEAP& weapon, 
     const std::scoped_lock guard(lock);
     const auto found = magazines.find(MagazineKey(vehicle.GetFormID(), weapon.GetFormID(), slot));
     meter.charge = ChargeFor(found == magazines.end() ? 0 : found->second, Capacity(config));
+    meter.barrels.clear();
 }
 
 int TakeOut(const RE::TESObjectREFR& vehicle, const RE::TESObjectWEAP& weapon, std::uint32_t slot)

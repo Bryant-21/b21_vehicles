@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_Vehicles.esp|000BC0": {
       "editor_id": "B21_Veh_Scout77",
+      "hulk_frames": {"B21_VehicleWrecks_Commonwealth.esl|000808": [0, 4.6, 0.0], "B21_VehicleWrecks_Commonwealth.esl|000809": [0, -1.0, 0.6], "B21_VehicleWrecks_Commonwealth.esl|00080A": [0, 1.9, -0.1], "B21_VehicleWrecks_FarHarbor.esl|000808": [0, 4.6, 0.0], "B21_VehicleWrecks_NukaWorld.esl|00080A": [0, 1.9, -0.1]},
       "hulks": ["B21_VehicleWrecks_Commonwealth.esl|000808", "B21_VehicleWrecks_Commonwealth.esl|000809", "B21_VehicleWrecks_Commonwealth.esl|00080A", "B21_VehicleWrecks_FarHarbor.esl|000808", "B21_VehicleWrecks_NukaWorld.esl|00080A"],
       "build_class": "small_motor",
       "paints": [{ "name": "Orange" }, { "name": "Blue", "swap": "B21_Vehicles.esp|000BC2" }, { "name": "Green", "swap": "B21_Vehicles.esp|000BC3" }, { "name": "Red", "swap": "B21_Vehicles.esp|000BC4" },
@@ -22,11 +23,11 @@
           "damping_compression": 2.5, "damping_relaxation": 2.5 },
         { "node": "WheelF", "axle": 0, "steers": true, "track_offset": 0.3, "suspension_strength": 19.1,
           "damping_compression": 2.5, "damping_relaxation": 2.5 },
-        { "node": "WheelR", "axle": 1, "handbrake": true, "track_offset": -0.3 },
-        { "node": "WheelR", "axle": 1, "handbrake": true, "track_offset": 0.3 }
+        { "node": "WheelR", "axle": 1, "handbrake": true, "friction": 1.55, "track_offset": -0.3 },
+        { "node": "WheelR", "axle": 1, "handbrake": true, "friction": 1.55, "track_offset": 0.3 }
       ],
       "rider": { "arm_reach": 0.98, "gun": true,
-        "steering": { "node": "Steering", "axis": [0.0, 0.4045, -0.9145], "turn_deg": 30.0,
+        "steering": { "node": "Steering", "axis": [0.0, 0.4045, -0.9145], "turn_deg": 40.0,
                       "left_hand": [-18.16, -12.63, 14.76], "right_hand": [18.21, -12.63, 14.76],
                       "left_grip": [-0.757, -0.616, -0.219], "right_grip": [0.757, -0.616, -0.219], "grip_radius": 0.87 },
         "pedals": { "crank": "B21Veh_Crank", "left": "B21Veh_PedalL", "right": "B21Veh_PedalR", "metres_per_turn": 5.0 },
@@ -38,9 +39,9 @@
         "idle": { "start_sndr": "B21_Vehicles.esp|0008C6", "rtpc": "rpm", "pitch": [1.0, 1.5] },
         "engine_start": { "start_sndr": "B21_Vehicles.esp|0008C5", "loops_after": 2.1 }, "motor": { "start_sndr": "B21_Vehicles.esp|0008C7", "stop_sndr": "B21_Vehicles.esp|0008C8", "rtpc": "rpm", "pitch": [0.8, 1.3] } },
       "physics": {
-        "chassis": { "mass": 90.0, "torque_roll_factor": 0.0, "unit_inertia_pitch": 0.16, "unit_inertia_roll": 0.03 },
-        "driver_input": { "steer_seconds": 0.3 },
-        "steering": { "max_steering_angle_deg": 30.0, "max_speed_full_steering_angle_kmh": 20.0 },
+        "chassis": { "mass": 90.0, "torque_roll_factor": 0.0, "unit_inertia_yaw": 0.09, "unit_inertia_pitch": 0.16, "unit_inertia_roll": 0.03 },
+        "driver_input": { "steer_seconds": 0.2 },
+        "steering": { "max_steering_angle_deg": 40.0, "max_speed_full_steering_angle_kmh": 17.0 },
         "engine": { "max_torque": 8.0 },
         "transmission": { "top_speed_kmh": 50.0 },
         "wheel": { "radius": 0.318, "width": 0.08, "mass": 3.0, "friction": 1.3 },

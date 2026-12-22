@@ -1,14 +1,47 @@
 #pragma once
 
+#include "CoSaveReader.h"
 #include "VehicleRules.h"
 
 #include <limits>
+#include <map>
+#include <unordered_map>
 #include <vector>
 
 // What VATS targets on a vehicle and what a shot takes off it (VatsBridge.cpp). Pure rules.
 namespace vehicles::parts {
 
 using Kind = VatsPart::Kind;
+
+struct Part {
+    float damage = 0;
+    bool off = false;
+    Kind kind = Kind::kBody;
+    // Which side of the model it is on (-1 left, 1 right), set when it comes off.
+    std::int8_t side = 0;
+};
+
+using Damage = std::unordered_map<std::uint32_t, std::map<std::string, Part>>;
+inline constexpr std::uint32_t kMaxNodeBytes = 256;
+
+inline bool ReadDamage(auto& serial, std::uint32_t length, Damage& damaged)
+{
+    CoSaveReader record{serial, length};
+    while (record.remaining) {
+        std::uint32_t id{}, size{};
+        if (!record.Read(id, size) || !size || size > kMaxNodeBytes || size > record.remaining) return false;
+        std::string node(size, '\0');
+        std::uint8_t off{};
+        Part part;
+        if (!record.Bytes(node.data(), size) || !record.Read(part.damage, off, part.kind, part.side)) return false;
+        if (node.contains('\0') || !std::isfinite(part.damage) || part.damage < 0 || off > 1 ||
+            part.kind > Kind::kRotor || part.side < -1 || part.side > 1)
+            return false;
+        part.off = off != 0;
+        if (const auto resolved = serial.ResolveFormID(id)) damaged[*resolved][node] = part;
+    }
+    return true;
+}
 
 // The VATS to-hit chance a kind starts from (BGSBodyPart cToHitChance; vanilla's vertibird: body 90, wings 70) and the
 // share of the vehicle's catalog health that takes it off. The body is the vehicle itself: its health is the vehicle's.

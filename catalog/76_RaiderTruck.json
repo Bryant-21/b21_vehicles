@@ -2,7 +2,7 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles76.esp|000934": {
-      "editor_id": "B21_Veh76_RaiderTruck",
+      "editor_id": "B21_Veh76_RaiderTruck", "enclosed": true,
       "build_class": "big_road",
       "reorient": { "strength": 10.0, "damping": 4.0 },
       "trunk": 800,
@@ -10,7 +10,7 @@
       "wreck": "B21_Vehicles.esp|000895", "repair": { "steel": 40, "rubber": 16, "oil": 8, "gears": 8, "screws": 16, "circuitry": 3 },
       "chase_distance": 1500.0,
       "first_person_eye": [0.0, -10.0, -2.5],
-      "seats": [ { "offset": [0.0, 0.0, 0.0] }, { "offset": [1.114, 0, 0] } ],
+      "seats": [ { "offset": [0.0, 0.0, 0.0] }, { "offset": [1.114, 0, 0], "gun": [80, 110, 12], "rifle": [80, 95, 12], "rise": 20, "dog": [-12, -191, 110.4], "dog_facing_deg": -30, "floor": 108.9, "footrest": { "left": [29, 121, 127.15], "right": [49, 121, 127.15] } } ],
       "back": true,
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0, "suspension_strength": 40.3,
@@ -27,7 +27,7 @@
         { "node": "B21Veh_AxleM", "kind": "axle", "wheels": ["WheelML", "WheelMR"] },
         { "node": "B21Veh_AxleR", "kind": "axle", "wheels": ["WheelRL", "WheelRR"] }
       ],
-      "rider": { "roof": 235.0,
+      "rider": { "roof": 235.0, "floor": 126.4, "footrest": { "left": [-49, 121, 126.4], "right": [-29, 121, 126.4] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.5, -0.866], "turn_deg": 90.0,
                       "left_hand": [-13.32, 6.66, 3.85], "right_hand": [13.32, 6.66, 3.85], "grip_radius": 1.23 },
         "lean_deg_per_g": 10.0

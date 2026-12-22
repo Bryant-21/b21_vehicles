@@ -2,6 +2,7 @@
 
 #include "Owned.h"
 
+#include "Fleet.h"
 #include "HealthBar.h"
 #include "UiText.h"
 #include "Garage.h"
@@ -10,9 +11,12 @@
 #include "Vehicles.h"
 
 #include "fusionhud/Provider.h"
+#include "fusionui/Icons.h"
 
+#include <atomic>
 #include <format>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -23,9 +27,10 @@ constexpr std::uint32_t kRecord = 'OWND';
 constexpr float kRefreshSeconds = 0.25F;
 constexpr float kMapSeconds = 2.0F;
 // Fusion HUD's compass and the full-screen map draw it in their style's art.
-const char* IconOf(const RE::TESObjectREFR& vehicle)
+std::string IconOf(const RE::TESObjectREFR& vehicle)
 {
     const auto* config = VehicleConfig(vehicle);
+    if (config && !config->editorId.empty() && fusionui::icons::HasArt(config->editorId)) return config->editorId;
     return config ? MarkerIcon(*config) : "fo4_Car";
 }
 
@@ -44,7 +49,7 @@ static_assert(sizeof(Message) == 256);
 struct Point {
     double x, y, z;
     std::string label;
-    const char* icon;
+    std::string icon;
 };
 
 repair::Owners owners;
@@ -52,8 +57,10 @@ repair::Owners owners;
 std::mutex lock;
 std::vector<Point> points;
 float refresh = 0;
+std::atomic<bool> compassOn{true};
 // Main thread: each owned vehicle's map marker as last sent.
 std::unordered_map<std::uint32_t, repair::MapMark> mapped;
+std::optional<repair::MapMark> traderMark;
 // Set by the co-save's revert (under `lock`): `mapped` belongs to the game that was.
 bool reverted = false;
 float mapRefresh = 0;
@@ -66,35 +73,51 @@ std::string MarkerId(RE::TESObjectREFR& vehicle)
     return std::format("b21veh.{:08X}", vehicle.GetFormID());
 }
 
-void SendToMap(std::uint32_t op, const std::string& id, const repair::MapMark& mark, const char* icon = "")
+void SendToMap(std::uint32_t op, const std::string& id, const repair::MapMark& mark)
 {
     map::Message message{.op = op, .worldspaceFormID = mark.world, .x = mark.x, .y = mark.y, .z = mark.z};
     id.copy(message.id, sizeof(message.id) - 1);
     mark.label.copy(message.label, sizeof(message.label) - 1);
-    std::string_view(icon).copy(message.icon, sizeof(message.icon) - 1);
+    mark.icon.copy(message.icon, sizeof(message.icon) - 1);
     // False without the map: nothing to mark.
     F4SE::GetMessagingInterface()->Dispatch(map::kMessage, &message, sizeof(message), "FusionMap");
 }
 
-// Every owned vehicle in a worldspace, wherever it is, on the full-screen map; one in an interior or gone is taken off,
-// and so is the ship carrying the home aboard, which its own map marker marks. An unloaded temporary reference is out of
-// the form table but has not moved, so its marker stays.
+void UpdateTraderMarker(RE::TESObjectREFR* trader)
+{
+    constexpr auto id = "b21veh.trader";
+    auto* cell = trader && !trader->IsDisabled() ? trader->GetParentCell() : nullptr;
+    auto* world = cell && !cell->IsInterior() ? cell->worldSpace : nullptr;
+    if (!world) {
+        if (std::exchange(traderMark, std::nullopt)) SendToMap(map::kClear, id, {});
+        return;
+    }
+    const auto& at = trader->data.location;
+    const repair::MapMark now{world->GetFormID(), at.x, at.y, at.z, i18n::Text("Traveling Vehicle Trader"), "b21_Veh_Trader"};
+    if (traderMark && !repair::MapStale(&*traderMark, now)) return;
+    SendToMap(map::kRegister, id, now);
+    traderMark = now;
+}
+
+// Fusion Map merges an outline into a fast-travel destination only at the exact same position and name.
 void UpdateMap(const std::vector<std::uint32_t>& ids)
 {
     for (const auto id : ids) {
         auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
         if (!ref) continue;
-        auto* cell = ref->IsDeleted() || ref->IsDisabled() || CarriesHome(*ref) ? nullptr : ref->GetParentCell();
+        auto* home = HomeTravelMarker(*ref);
+        auto* marker = home ? home : ref;
+        auto* cell = ref->IsDeleted() || ref->IsDisabled() || marker->IsDisabled() ? nullptr : marker->GetParentCell();
         auto* world = cell && !cell->IsInterior() ? cell->worldSpace : nullptr;
         if (!world) {
             if (mapped.erase(id)) SendToMap(map::kClear, MarkerId(*ref), {});
             continue;
         }
-        const auto& at = ref->data.location;
-        const repair::MapMark now{world->GetFormID(), at.x, at.y, at.z, garage::DisplayName(*ref)};
+        const auto& at = marker->data.location;
+        const repair::MapMark now{world->GetFormID(), at.x, at.y, at.z, garage::DisplayName(*ref), IconOf(*ref)};
         const auto sent = mapped.find(id);
-        if (!repair::MapStale(sent == mapped.end() ? nullptr : &sent->second, now)) continue;
-        SendToMap(map::kRegister, MarkerId(*ref), now, IconOf(*ref));
+        if (!repair::MapStale(sent == mapped.end() ? nullptr : &sent->second, now, home != nullptr)) continue;
+        SendToMap(map::kRegister, MarkerId(*ref), now);
         mapped[id] = now;
     }
 }
@@ -135,6 +158,7 @@ void Revert()
     const std::scoped_lock guard(lock);
     owners.ids.clear();
     points.clear();
+    fleet::Revert();
     // The map restores its own markers with the save; each is sent again once.
     reverted = true;
 }
@@ -158,18 +182,22 @@ void Register()
     FUSIONHUD_Provider provider{};
     provider.size = sizeof(provider);
     provider.name = "B21_Vehicles";
+    fleet::Attach(provider);
     provider.actor = &healthbar::Answer;
+    provider.encounters = &healthbar::Encounters;
     provider.compassMarkers = [](void*, FUSIONHUD_CompassPointSink* sink) {
-        if (!sink || !sink->add) return;
+        if (!sink || !sink->add || !compassOn) return;
         const std::scoped_lock guard(lock);
         for (const auto& at : points) {
-            const FUSIONHUD_CompassPoint point{sizeof(point), at.x, at.y, at.z, at.icon, at.label.c_str()};
+            const FUSIONHUD_CompassPoint point{sizeof(point), at.x, at.y, at.z, at.icon.c_str(), at.label.c_str()};
             sink->add(sink->host, &point);
         }
     };
     if (host->registerProvider(&provider)) spdlog::info("vehicles: owned vehicles go on Fusion HUD's compass");
     else spdlog::error("vehicles: Fusion HUD refused the B21_Vehicles provider; owned vehicles are not on the compass");
 }
+
+void SetCompass(bool on) { compassOn = on; }
 
 void Drive(const RE::TESObjectREFR& vehicle)
 {
@@ -210,19 +238,26 @@ std::size_t OutOfReach()
     return static_cast<std::size_t>(std::ranges::count_if(Ids(), [](std::uint32_t id) { return !RE::TESForm::GetFormByID(id); }));
 }
 
-void Update(RE::PlayerCharacter& player, const RE::TESObjectREFR* driving, float delta)
+void HomeMarkerMoved() { mapRefresh = 0; }
+
+void Update(RE::PlayerCharacter& player, const RE::TESObjectREFR* driving, RE::TESObjectREFR* trader, float delta)
 {
     const bool compass = (refresh -= delta) <= 0, map = (mapRefresh -= delta) <= 0;
     std::vector<std::uint32_t> ids;
     {
         const std::scoped_lock guard(lock);
-        if (std::exchange(reverted, false)) mapped.clear();
+        if (std::exchange(reverted, false)) {
+            mapped.clear();
+            // Fusion Map can restore a trader marker from a save made before visits were disabled.
+            traderMark.emplace();
+        }
         if (!compass && !map) return;
         ids.assign(owners.ids.begin(), owners.ids.end());
     }
     if (map) {
         mapRefresh = kMapSeconds;
         UpdateMap(ids);
+        UpdateTraderMarker(trader);
     }
     if (!compass) return;
     refresh = kRefreshSeconds;

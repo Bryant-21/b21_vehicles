@@ -39,6 +39,8 @@ inline constexpr float kAloft = 300.0F, kAirStartShare = 1.6F, kAirStartSeconds 
 
 // On the runway Space lifts the nose from this share of the stall speed.
 inline constexpr float kRotateShare = 0.8F;
+inline constexpr float kTaxiSpeed = 4.5F, kTaxiAccel = 2.5F, kTaxiCoast = 1.6F, kTaxiBrake = 4.0F;
+inline constexpr float kTaxiYaw = 0.8F;
 
 // One airframe's handling (catalog `plane.flight`); its defaults are the constants above.
 using Tuning = PlaneFlight;
@@ -63,7 +65,7 @@ struct Controls {
     float throttle = 0;  // asked for, 0..1
     float pitch = 0;     // -1 nose down .. 1 nose up
     float turn = 0;      // -1 left .. 1 right
-    bool brake = false;
+    float brake = 0;
     float rudder = 0;    // -1 left .. 1 right
 };
 
@@ -73,7 +75,7 @@ struct Controls {
 inline Controls ControlsOf(const AnalogInput& input, bool climb, bool descend, float rudder = 0, float stickPitch = 0)
 {
     const float pitch = std::clamp(float(climb) - float(descend) + stickPitch, -1.0F, 1.0F);
-    return {std::max(-input.positionY, 0.0F), pitch, input.positionX, input.positionY > 0, rudder};
+    return {std::max(-input.positionY, 0.0F), pitch, input.positionX, std::max(input.positionY, 0.0F), rudder};
 }
 
 // With the triggers layout's pedals (RT, LT the throttle and brake) the left stick's up and down is free, so it is the
@@ -85,13 +87,17 @@ inline float StickPitch(const DriveKeys& keys)
     return keys.pedals && std::abs(keys.stickY) > kStickDeadZone ? std::clamp(-keys.stickY, -1.0F, 1.0F) : 0.0F;
 }
 
-// Where the throttle heads: in the air it stays where W left it until S closes it; on the ground, or with the engine
-// dead, it follows the key.
-inline float ThrottleAsked(float throttle, const Controls& c, bool grounded, bool powered)
+// A deliberate pull with power starts the takeoff run. Leave the fast part of a landing or takeoff to the wheels.
+inline bool Taxiing(const Controls& c, float speed, const Tuning& t)
+{
+    return speed < 0.5F * t.stallSpeed && !(c.throttle > 0 && c.pitch >= 0.5F);
+}
+
+inline float ThrottleAsked(float throttle, const Controls& c, bool grounded, bool powered, float speed, const Tuning& t)
 {
     if (!powered) return 0.0F;
-    if (grounded) return c.throttle;
-    return c.brake ? 0.0F : std::max(throttle, c.throttle);
+    if (!grounded) return c.brake ? 0.0F : std::max(throttle, c.throttle);
+    return Taxiing(c, speed, t) ? c.throttle * std::min(1.0F, kTaxiAccel / t.thrust) : c.throttle;
 }
 
 // The vehicle bindings plus descend: Ctrl / LB (the survey pulse in a car) put a plane's nose down and take a
@@ -110,6 +116,26 @@ inline Control MapPlaneButton(Device device, std::uint32_t code, bool rudder = f
 struct Motion {
     Vec3 velocity, spin;
 };
+
+// A plane can't brake to a hover at a missing cell. Turn the path and the nose together
+// through half a circle, starting at least one turn radius before the edge.
+inline constexpr float kEdgeTurnRate = 2.0F;
+inline bool LeavingFlightGrid(Vec3 from, Vec3 to)
+{
+    // At cell 64 the player starts losing altitude relative to the plane even when cellMap
+    // still has cells. Allow a flight that started outside to come back in.
+    constexpr float edge = 64 * kExteriorCellUnits;
+    return (std::abs(from.x) < edge && std::abs(to.x) >= edge) || (std::abs(from.y) < edge && std::abs(to.y) >= edge);
+}
+
+inline void TurnBack(Motion& next, float& remaining, float dt)
+{
+    if (remaining <= 0 || dt <= 0) return;
+    const float turn = std::min(remaining, kEdgeTurnRate * dt);
+    next.velocity = RotateZ(turn).Apply(next.velocity);
+    remaining -= turn;
+    next.spin = {0, 0, remaining > 0 ? kEdgeTurnRate : 0.0F};
+}
 
 // What is left of each wing (1 whole, 0 shot off; VatsBridge.h WingsOf): the lift falls with it, and the whole wing rolls
 // the plane over the lost one at kWingLossRoll (rad/s), harder than the trim levels it.
@@ -136,13 +162,20 @@ inline float WingLift(float angle)
     return over <= 0 ? angle : std::copysign(std::max(kStalledLift, 1.0F - kLiftFall * over), angle);
 }
 
-// On the wheels: thrust, drag and the lift of the speed along the nose. The wheels hold the attitude except for the
-// nose lifted for take-off.
+// A long wheelbase makes a tight turn hard at taxi speed. Ease the yaw assist out as the wheels pick up speed.
 inline Motion Taxi(const Basis& chassis, Motion m, const Controls& c, float throttle, float gravity, float dt, const Tuning& t)
 {
     const Vec3 forward = chassis.c1, right = chassis.c0;
     const float speed = m.velocity.Length(), along = Dot(m.velocity, forward);
-    Vec3 v = m.velocity + forward * (t.thrust * throttle * dt);
+    float push = t.thrust * throttle * dt;
+    if (Taxiing(c, speed, t)) {
+        const float limit = std::min(kTaxiSpeed, 0.25F * t.stallSpeed);
+        push = std::clamp(c.throttle * limit - along, -std::lerp(kTaxiCoast, kTaxiBrake, c.brake) * dt, push);
+        const float yaw = -c.turn * kTaxiYaw * std::clamp(along / limit, -1.0F, 1.0F);
+        const float assist = std::clamp(2.0F - speed / limit, 0.0F, 1.0F);
+        m.spin.z += (yaw - m.spin.z) * assist * (1.0F - std::exp(-8.0F * dt));
+    }
+    Vec3 v = m.velocity + forward * push;
     v = v - v * std::min(1.0F, t.Drag() * v.Length() * dt);
     if (speed > 1e-3F) {
         const Vec3 path = m.velocity * (1.0F / speed);
@@ -182,7 +215,12 @@ inline Motion Fly(const Basis& chassis, Motion m, const Controls& c, float throt
     // Pushing the nose down pulls half as hard as pulling it up.
     const float room = std::max(kMostPull - std::copysign(trim, c.pitch * trim), 0.1F) * (c.pitch < 0 ? 0.5F : 1.0F);
     const float pull = c.pitch * std::min(room, t.pitchRate * speed / (gravity * some));
-    const float angle = trim + attack / kStallAngle;
+    // With the elevator released, cancel residual incidence as the nose settles. A slow taildragger
+    // otherwise keeps pulling up harder as speed builds. Fade the correction out near a stall.
+    const float incidence = attack / kStallAngle;
+    const float authority = std::clamp((along / t.stallSpeed - 1.0F) * 4.0F, 0.0F, 1.0F);
+    const float trimOut = c.pitch == 0 && upright > 0.5F ? authority * std::clamp(2.0F - 2.0F * std::abs(incidence), 0.0F, 1.0F) : 0.0F;
+    const float angle = trim + incidence * (1.0F - trimOut);
     const float lift = most * WingLift(angle) * (wings.left + wings.right) * 0.5F;
 
     Vec3 push = forward * (t.thrust * throttle) + lifting * (gravity * lift) - right * (gravity * most * kSideForce * slip);
@@ -246,6 +284,11 @@ inline float FlapsAsked(bool brake, float speed, float stall = kStallSpeed)
 {
     return brake ? 1.0F : std::clamp((kFlapsUp - speed / stall) / (kFlapsUp - kFlapsDown), 0.0F, 1.0F);
 }
+
+// The bomb bay's doors are asked open while bombs are selected, and kBayHoldSeconds after the last one fell; a bomb
+// leaves only once they are all the way open.
+inline constexpr float kBayHoldSeconds = 2.0F;
+inline bool BayOpenAsked(bool bombsSelected, float sinceDrop) { return bombsSelected || sinceDrop < kBayHoldSeconds; }
 
 // The jet flames' share of their full-throttle size at the spooled throttle: out at idle (below kFlameOut), lit at
 // kFlameLit of it, full at full throttle.

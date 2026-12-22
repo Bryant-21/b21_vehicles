@@ -64,6 +64,11 @@ namespace fusionui::screens::hud {
     }
 
     enum class ConditionLabel { Style, Icon, Text, Both, None };
+    // A number beside the needs meters, already in the player's units: body temperature, outside temperature, wind.
+    struct Readout {
+        std::string_view icon;
+        std::string text;
+    };
     struct Right {
         float ap = 1.0F;
         // The AP that fatigue took (ActionPointMeter's Optional_mc), drawn at the meter's far end like rads on HP.
@@ -71,6 +76,9 @@ namespace fusionui::screens::hud {
         // VATS's queued shots, each one's AP cost as a fraction of full AP (HUDMenu ActionPointMeter.AddSegments).
         std::vector<float> apCosts;
         float hunger = -1.0F, thirst = -1.0F;  // 0..1; < 0 hides
+        int sleep = -1;  // the game's HC_SleepEffect level (SleepLevel); < 0 hides
+        float hygiene = -1.0F;  // 0..1, full when clean; < 0 hides
+        std::vector<Readout> readouts;
         std::vector<Effect> effects;
         float condition = -1.0F;  // weapon condition 0..2, over 1 is over-repaired (< 0 hides)
         std::string weaponIcon = "stat.ammo";
@@ -89,13 +97,16 @@ namespace fusionui::screens::hud {
         float conditionThreshold{}, leftConditionThreshold{};
         // What the condition row shows beside its meter ([WeaponCondition] sLabel, bShowPercent, bSwapSides).
         ConditionLabel conditionLabel = ConditionLabel::Style;
-        bool conditionPercent = false, conditionSwap = false;
+        bool conditionPercent = false, conditionSwap = false, conditionNewVegas = false;
         std::vector<IconRun> leftConditionArt;
         std::optional<std::pair<int, int>> leftAmmo;
+        // [Status] bShowAmmoName: the rounds the guns now load (both hands' when they differ), beside the ammo counter.
+        std::string ammoName;
         int explosives = -1;
         std::string explosiveIcon = "hud.explosive.grenade";
         std::vector<IconRun> explosiveRuns;  // the equipped grenade or mine drawn at runtime; replaces explosiveIcon when set
         int explosiveRunsGrid = 64;
+        std::string explosiveName;  // [Status] bShowGrenadeName: the equipped grenade or mine, beside its count
         float overheat = -1.0F;
         float feral = -1.0F;  // ghoul feral meter 0..1, drawn on the needs row (< 0 hides)
         std::optional<float> flashOpacity;
@@ -263,6 +274,50 @@ namespace fusionui::screens::hud {
         }
     }
 
+    // A team row's status (FUSIONHUD_TeamRow::status, TeamMember::Status), drawn like VehicleIcon: a cross (downed), a
+    // crosshair (attacking), the wheel (driving; faded: will drive), a seat (riding), pause bars (holding position),
+    // three dots (busy). 0 and unknown values draw nothing.
+    template <class Stage>
+    void TeamStatusIcon(ImDrawList* list, Stage&& stage, float x, float y, float size, ImU32 color, int status) {
+        const float u = size / 16;
+        const auto at = [&](float dx, float dy) { return stage(x + dx * u, y + dy * u); };
+        const float px = at(1, 0).x - at(0, 0).x;
+        const auto faded = [](ImU32 c, float f) {
+            const auto a = static_cast<float>((c >> IM_COL32_A_SHIFT) & 0xFF) * f;
+            return (c & ~IM_COL32_A_MASK) | (static_cast<ImU32>(a + 0.5F) << IM_COL32_A_SHIFT);
+        };
+        switch (status) {
+            case 1:
+                list->AddRectFilled(at(-2.5F, -7), at(2.5F, 7), color);
+                list->AddRectFilled(at(-7, -2.5F), at(7, 2.5F), color);
+                return;
+            case 2: {
+                list->AddCircle(at(0, 0), px * 5, color, 24, px * 1.6F);
+                for (const ImVec4 tick : {ImVec4{0, -8, 0, -3}, ImVec4{0, 3, 0, 8}, ImVec4{-8, 0, -3, 0}, ImVec4{3, 0, 8, 0}})
+                    list->AddLine(at(tick.x, tick.y), at(tick.z, tick.w), color, px * 1.6F);
+                list->AddCircleFilled(at(0, 0), px * 1.2F, color, 8);
+                return;
+            }
+            case 3:
+            case 4: return VehicleIcon(list, stage, x, y, size, status == 3 ? color : faded(color, 0.4F));
+            case 5:
+                // A seat facing right: backrest, cushion, then the post and foot.
+                list->AddRectFilled(at(-6, -7), at(-3, 3), color, px);
+                list->AddRectFilled(at(-6, 0), at(6, 3), color, px);
+                list->AddRectFilled(at(-1, 3), at(1, 6), color);
+                list->AddRectFilled(at(-5, 6), at(5, 7.5F), color);
+                return;
+            case 6:
+                list->AddRectFilled(at(-5.5F, -6), at(-1.5F, 6), color);
+                list->AddRectFilled(at(1.5F, -6), at(5.5F, 6), color);
+                return;
+            case 7:
+                for (const float dx : {-5.0F, 0.0F, 5.0F}) list->AddCircleFilled(at(dx, 0), px * 1.9F, color, 12);
+                return;
+            default: return;
+        }
+    }
+
     inline ImU32 CompassInk(const CompassMarker& marker, const Palette& palette) {
         return marker.color ? marker.color : marker.hostile ? EnemyInk(palette) : palette.hud;
     }
@@ -415,13 +470,46 @@ namespace fusionui::screens::hud {
         const ImU32 picked = uicolors::Picked(uicolors::Role::Warning);
         return picked ? picked | IM_COL32_A_MASK : DistinctInk(hud, warning);
     }
-    inline ImU32 StealthInk(const Stealth& stealth, const Palette& palette) {
-        switch (stealth.level) {
-        case StealthLevel::Hidden: return palette.hud;
-        case StealthLevel::Detected:
-        case StealthLevel::Caution: return DistinctInk(palette.hud, colorblind::Recolor(colorblind::Role::Quest, IM_COL32(255, 225, 0, 255)));
+    // A meter's warning level: the HUD colour, then the stealth meter's yellow and red.
+    enum class Strain { None, Caution, Danger };
+    inline ImU32 StrainInk(Strain strain, const Palette& palette) {
+        switch (strain) {
+        case Strain::None: return palette.hud;
+        case Strain::Caution: return DistinctInk(palette.hud, colorblind::Recolor(colorblind::Role::Quest, IM_COL32(255, 225, 0, 255)));
         default: return WarningApart(palette.hud, palette.hostile);
         }
+    }
+    // Players read the Enemy, Warning and Friendly colours as Danger, Caution and Detected; Automatic keeps the meter's own.
+    inline ImU32 StealthInk(const Stealth& stealth, const Palette& palette) {
+        const auto picked = [](uicolors::Role role, ImU32 automatic) {
+            const ImU32 color = uicolors::Picked(role);
+            return color ? color | IM_COL32_A_MASK : automatic;
+        };
+        switch (stealth.level) {
+        case StealthLevel::Hidden: return StrainInk(Strain::None, palette);
+        case StealthLevel::Detected: return picked(uicolors::Role::Friendly, StrainInk(Strain::Caution, palette));
+        case StealthLevel::Caution: return picked(uicolors::Role::Warning, StrainInk(Strain::Caution, palette));
+        default: return picked(uicolors::Role::Enemy, DistinctInk(palette.hud, palette.hostile));
+        }
+    }
+
+    // Survival's sleep levels, the values of Fallout4.esm's HC_SE_* globals.
+    enum class SleepLevel { WellRested, Rested, Tired, Overtired, Weary, Exhausted, Incapacitated };
+    inline Strain SleepStrain(int level) {
+        if (level >= static_cast<int>(SleepLevel::Exhausted)) return Strain::Danger;
+        return level >= static_cast<int>(SleepLevel::Tired) ? Strain::Caution : Strain::None;
+    }
+    // The sleep meter's fill, full while rested and empty when incapacitated; < 0 hides it.
+    inline float SleepFill(int level) {
+        if (level < 0) return -1.0F;
+        constexpr float kRested = static_cast<float>(SleepLevel::Rested), kWorst = static_cast<float>(SleepLevel::Incapacitated);
+        return std::clamp((kWorst - static_cast<float>(level)) / (kWorst - kRested), 0.0F, 1.0F);
+    }
+    // Yellow from `warning` (0..1 of the maximum), red once over-encumbered.
+    inline Strain CarryStrain(float carried, float maximum, float warning) {
+        if (!(maximum > 0) || !std::isfinite(carried)) return Strain::None;
+        if (carried > maximum) return Strain::Danger;
+        return carried >= maximum * warning ? Strain::Caution : Strain::None;
     }
 
     struct Enemy {

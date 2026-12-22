@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_Vehicles.esp|000B8D": {
       "editor_id": "B21_Veh_BicycleRack",
+      "hulk_frames": {"B21_VehicleWrecks_Commonwealth.esl|000814": [0, 4.1, 5.7], "B21_VehicleWrecks_Commonwealth.esl|000815": [0, -2.9, -0.4], "B21_VehicleWrecks_Commonwealth.esl|000816": [0, 57.2, 8.7]},
       "hulks": ["B21_VehicleWrecks_Commonwealth.esl|000814", "B21_VehicleWrecks_Commonwealth.esl|000815", "B21_VehicleWrecks_Commonwealth.esl|000816"],
       "build_class": "pedal",
       "paints": [{ "name": "Graphite" }, { "name": "Rusty", "swap": "B21_Vehicles.esp|000B8B" }, { "name": "White", "swap": "B21_Vehicles.esp|000B82" }, { "name": "Red", "swap": "B21_Vehicles.esp|000B83" }, { "name": "Orange", "swap": "B21_Vehicles.esp|000B84" }, { "name": "Yellow", "swap": "B21_Vehicles.esp|000B85" }, { "name": "Green", "swap": "B21_Vehicles.esp|000B86" }, { "name": "Sky Blue", "swap": "B21_Vehicles.esp|000B87" }, { "name": "Grey", "swap": "B21_Vehicles.esp|000B88" }, { "name": "Black", "swap": "B21_Vehicles.esp|000B89" }, { "name": "Army Olive", "swap": "B21_Vehicles.esp|000B8A" }],
@@ -19,7 +20,7 @@
         { "node": "WheelR", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "track_offset": 0.25 }
       ],
       "rider": { "arm_reach": 0.98, "gun": true,
-        "steering": { "node": "Steering", "axis": [0.0, 0.3584, -0.9336], "turn_deg": 35.0,
+        "steering": { "node": "Steering", "axis": [0.0, 0.3584, -0.9336], "turn_deg": 36.0,
                       "left_hand": [-19.22, -12.38, 22.2], "right_hand": [19.12, -12.38, 22.21],
                       "left_grip": [-0.739, -0.555, -0.381], "right_grip": [0.741, -0.553, -0.38], "grip_radius": 0.95 },
         "pedals": { "crank": "B21Veh_Crank", "left": "B21Veh_PedalL", "right": "B21Veh_PedalR", "metres_per_turn": 5.13 },
@@ -27,9 +28,9 @@
       },
       "sounds": { "horn": { "start_sndr": "B21_Vehicles.esp|00083D" } },
       "physics": {
-        "chassis": { "mass": 90.0, "torque_roll_factor": 0.0 },
-        "driver_input": { "steer_seconds": 0.3 },
-        "steering": { "max_steering_angle_deg": 35.0, "max_speed_full_steering_angle_kmh": 12.0 },
+        "chassis": { "mass": 90.0, "torque_roll_factor": 0.0, "unit_inertia_yaw": 0.1 },
+        "driver_input": { "steer_seconds": 0.2 },
+        "steering": { "max_steering_angle_deg": 36.0, "max_speed_full_steering_angle_kmh": 15.0 },
         "engine": { "max_torque": 2.0 },
         "transmission": { "top_speed_kmh": 30.0 },
         "wheel": { "radius": 0.3517, "width": 0.0304, "mass": 2.0, "friction": 1.2 },

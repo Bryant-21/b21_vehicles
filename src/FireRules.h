@@ -15,6 +15,21 @@ inline constexpr float kDefaultShare = 0.25F;
 // A burning vehicle that is wrecked keeps its fire this long over the explosion, then the char shader is left.
 inline constexpr float kWreckSeconds = 8.0F;
 
+struct Symptoms {
+    bool steam = false, sparks = false, smoke = false;
+    float severity = 0, fuelUse = 1.0F;
+};
+
+inline Symptoms SymptomsOf(const Config& c, std::optional<float> condition, bool leaks)
+{
+    if (!c.fuel || c.fuelType == fuel::Type::kFood || IsCreature(c) || !condition || *condition <= 0 || *condition >= 0.65F) return {};
+    const bool liquid = c.fuelType == fuel::Type::kCoolant || c.fuelType == fuel::Type::kOil;
+    const bool smoke = *condition < kSmokePercent / 100.0F;
+    const float severity = std::clamp((0.5F - *condition) / (0.5F - kFirePercent / 100.0F), 0.0F, 1.0F);
+    return {.steam = liquid && !smoke, .sparks = !liquid || smoke, .smoke = smoke, .severity = severity,
+        .fuelUse = 1.0F + (leaks && liquid ? 0.15F * severity : 0.0F)};
+}
+
 // One burning vehicle's state between frames: how long its wreck has left to burn, none until it is wrecked.
 struct Burning {
     std::optional<float> wreckLeft;

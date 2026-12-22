@@ -29,6 +29,8 @@
       "rider": {
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.846, -0.534], "turn_deg": 90.0,
                       "left_hand": [-12.17, 3.75, 5.94], "right_hand": [12.17, 3.75, 5.94], "grip_radius": 1.2 },
+        "floor": 48.4,
+        "footrest": { "left": [-21.0, -35.5, 48.4], "right": [20.4, -35.5, 48.4] },
         "lean_deg_per_g": 10.0
       },
       "physics": {

@@ -46,8 +46,8 @@ struct Chunk {
     RE::BSTriShape* shape = nullptr;
     void* templateData = nullptr;
     Kind kind = Kind::kTyre;
-    // The cell whose 3D it hangs under, by id (a runtime cell can be freed before the marks fade), and that 3D as it was
-    // then (an unloaded cell's is gone: compared, never used).
+    // The cell whose 3D it hangs under, by id (a runtime cell can be freed before the marks fade), and its attach node
+    // as it was then (an unloaded cell's is gone: compared, never used).
     std::uint32_t cell = 0;
     RE::NiNode* parent = nullptr;
     std::vector<skid::StripPoint> points;
@@ -155,7 +155,8 @@ void UpdateNode(RE::NiAVObject* node)
     node->Update(update);
 }
 
-// FO4 draws nothing merely attached under a cell's 3D: what is no reference's has to join the dynamic visibility query.
+// With Previs active, DrawWorld::MainAccum draws the visibility query's results and not the portal graph, so the shape
+// joins the query; with Previs off no query runs (DrawWorld::DoUmbraQuery) and it is culled under DynamicNode instead.
 void ShowInWorld(RE::BSTriShape* shape, bool shown)
 {
     using Fn = void (*)(RE::BSPrecomputedVisibility::MultiCellVisibilityData*, RE::NiAVObject*);
@@ -166,10 +167,21 @@ void ShowInWorld(RE::BSTriShape* shape, bool shown)
 
 RE::TESObjectCELL* CellOf(const Chunk& c) { return c.cell ? RE::TESForm::GetFormByID<RE::TESObjectCELL>(c.cell) : nullptr; }
 
+RE::NiNode* CellAttachNode(const RE::TESObjectCELL* cell)
+{
+    auto* cell3D = cell && cell->loadedData ? cell->loadedData->cell3D.get() : nullptr;
+    if (!cell3D) return nullptr;
+    // cell3D's first 10 children are fixed engine buckets; non-Previs culling skips arbitrary NiNodes appended directly
+    // to cell3D, whereas slot 4 (DynamicNode) is registered in BSPortalGraph and culled whenever Previs is inactive.
+    if (cell3D->children.data() && cell3D->children.capacity() > 4)
+        if (auto* dynamic = cell3D->children[4] ? cell3D->children[4]->IsNode() : nullptr) return dynamic;
+    return cell3D;
+}
+
 bool Attached(const Chunk& c)
 {
     const auto* cell = c.root && c.parent && c.root->parent == c.parent ? CellOf(c) : nullptr;
-    return cell && cell->loadedData && cell->loadedData->cell3D.get() == c.parent;
+    return cell && CellAttachNode(cell) == c.parent;
 }
 
 // Takes the chunk out of the scene and forgets its strip; its clone is kept for the next strip.
@@ -225,9 +237,9 @@ void Draw(Chunk& c)
         c.shape->local.MakeIdentity();
     }
     if (!c.root->parent) {
-        auto* cell = CellOf(c);
-        if (!cell || !cell->loadedData || !cell->loadedData->cell3D) return;
-        c.parent = cell->loadedData->cell3D.get();
+        auto* parent = CellAttachNode(CellOf(c));
+        if (!parent) return;
+        c.parent = parent;
         c.parent->AttachChild(c.root.get(), true);
         ShowInWorld(c.shape, true);
     }

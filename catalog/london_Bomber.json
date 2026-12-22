@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesLondon.esp|000C80": {
-      "editor_id": "B21_VehLon_Bomber",
+      "editor_id": "B21_VehLon_Bomber", "enclosed": true,
+      "hulk_frames": {"LondonWorldSpace.esm|06D084": [180, -0.6, 5.5]},
       "build_class": "advanced_aircraft",
       "trunk": 200,
       "dock": { "mark": [0.0, -505.0, 0.0], "roof": true },

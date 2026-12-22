@@ -100,14 +100,32 @@ std::optional<std::size_t> PlaceOnTrailer(const Trailer& t, bool fits, Taken&& t
 // Whether a vehicle of `box` bounds may be parked on it: one that stands on its wheels, with nothing behind it but a dog's cart.
 inline bool Takes(const Trailer::Carry& carry, const Config& c, const Box& box)
 {
-    return !c.boat && !c.airship && !c.mech && !c.plane && !c.rotor && !c.hover && (!c.trailer || c.trailer->dog) && box.max.x - box.min.x <= carry.width &&
-           box.max.y - box.min.y <= carry.length;
+    return !c.boat && !c.airship && !c.mech && !c.plane && !c.rotor && !c.hover && !c.rider.sidecar && (!c.trailer || c.trailer->dog) &&
+           box.max.x - box.min.x <= carry.width && box.max.y - box.min.y <= carry.length;
 }
 
 // Where its origin goes, the trailer's frame: its front end against the stop, between the rails, on its wheels.
 inline Vec3 StandsOn(const Trailer::Carry& carry, const Config& c, const Box& box)
 {
     return carry.front + Vec3{-0.5F * (box.min.x + box.max.x), -box.max.y, c.stance};
+}
+
+inline bool OnFlatbed(const Trailer::Carry& deck, const Config& c, const Box& box, Vec3 at, const Basis& turn)
+{
+    if (!Takes(deck, c, box) || turn.c2.z < 0.95F || std::abs(at.z - c.stance - deck.front.z) > 20.0F) return false;
+    for (const float x : {box.min.x, box.max.x})
+        for (const float y : {box.min.y, box.max.y}) {
+            const Vec3 p = at + turn.Apply({x, y, 0}) - deck.front;
+            if (std::abs(p.x) > deck.width * 0.5F || p.y > 0 || p.y < -deck.length) return false;
+        }
+    return true;
+}
+
+// The whole arc, so a long vehicle straddling the hinge keeps the truck parked.
+inline bool AcrossRamp(const Trailer::Carry::Ramp& ramp, const Box& box, Vec3 at, const Basis& turn)
+{
+    const Box sweep{{-ramp.halfWidth, -ramp.length, -ramp.length * 0.6F}, {ramp.halfWidth, 0, ramp.length}};
+    return TakesPlace(sweep, ramp.pivot.hinge, 0, box, at, Heading(turn.c1), 0);
 }
 
 // What becomes of a vehicle's trailer: placed (or kept, put back behind if adrift), kept as it is (none placed), or

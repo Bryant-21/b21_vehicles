@@ -25,6 +25,7 @@
 namespace vehicles::vats {
 namespace {
 using parts::Kind;
+using parts::Part;
 
 constexpr std::uint32_t kRecord = 'VPRT';
 // The vehicles round the player whose parts can be shot off (game units): beyond VATS's own range (fVATSMaxEngageDistance),
@@ -115,14 +116,6 @@ struct Layout {
     RE::BGSBodyPart* Body(std::size_t i) { return reinterpret_cast<RE::BGSBodyPart*>(bodies[i]->data()); }
 };
 
-struct Part {
-    float damage = 0;
-    bool off = false;
-    Kind kind = Kind::kBody;
-    // Which side of the model it is on (-1 left, 1 right), set when it comes off.
-    std::int8_t side = 0;
-};
-
 struct Hit {
     std::uint32_t ref;
     std::uint8_t part;
@@ -168,14 +161,15 @@ struct Tracked {
 // B21_Veh_TyreBurst and B21_Veh_PartBreak.
 constexpr std::uint32_t kTyreBurst = 0xE32, kPartBreak = 0xE33;
 
-// [Vehicles] bVehicleParts. Off, every hook passes straight on.
+// [Vehicles] bVehiclePartDamage, independent of the Gunner encounter's hull.
 std::atomic<bool> enabled{false};
+std::atomic<std::uint32_t> crewTarget{0};
 
 // All below; the hit hook and the co-save handler run off the main thread.
 std::mutex lock;
 std::unordered_map<const Config*, Layout> layouts;
 // Vehicle reference -> its damaged parts by node.
-std::unordered_map<std::uint32_t, std::map<std::string, Part>> damaged;
+parts::Damage damaged;
 std::vector<Hit> hits;
 std::vector<Tracked> tracked;
 float scan = 0;
@@ -241,12 +235,14 @@ std::vector<RE::ObjectRefHandle> Gather()
 // Only a vehicle someone else drives: still, empty ones cluttered VATS (play test 2026-12-11).
 std::uintptr_t CollectTargets(bool restricted)
 {
-    if (!enabled) return originalCollectTargets(restricted);
+    const auto crew = crewTarget.load();
+    if (!enabled && !crew) return originalCollectTargets(restricted);
     gathered.clear();
-    {
+    if (auto* ref = crew ? Lookup(crew) : nullptr; ref && !Wrecked(*ref)) gathered.push_back(ref->GetHandle());
+    if (enabled) {
         const std::scoped_lock guard(lock);
         for (const auto& vehicle : tracked)
-            if (auto* ref = vehicle.driven ? Lookup(vehicle.ref) : nullptr) gathered.push_back(ref->GetHandle());
+            if (auto* ref = vehicle.driven && vehicle.ref != crew ? Lookup(vehicle.ref) : nullptr) gathered.push_back(ref->GetHandle());
     }
     collecting = true;
     const auto result = originalCollectTargets(restricted);
@@ -284,7 +280,7 @@ CollectPartsFn originalCollectParts = nullptr;
 std::uintptr_t CollectParts(void* menu)
 {
     const auto result = originalCollectParts(menu);
-    if (!enabled) return result;
+    if (!enabled && !crewTarget) return result;
     auto* ref = SelectedTarget(menu);
     const auto* config = ref ? VehicleConfig(*ref) : nullptr;
     auto* root = ref ? ref->Get3D() : nullptr;
@@ -294,7 +290,7 @@ std::uintptr_t CollectParts(void* menu)
     const std::scoped_lock guard(lock);
     auto& layout = LayoutOf(*config);
     list.data()[0].part = layout.Body(0);
-    if (At<bool>(menu, kOnePart)) return result;
+    if (!enabled || At<bool>(menu, kOnePart)) return result;
     for (std::size_t i = 1; i < layout.parts.size(); ++i) {
         auto* node = root->GetObjectByName(RE::BSFixedString(layout.parts[i].node));
         if (!node || Hidden(node) || node->worldBound.fRadius <= 0) continue;
@@ -403,7 +399,8 @@ std::optional<Loss> Take(const Hit& hit)
     auto* ref = Lookup(hit.ref);
     const auto* config = ref ? VehicleConfig(*ref) : nullptr;
     auto* root = ref ? ref->Get3D() : nullptr;
-    if (!config || !root || Wrecked(*ref) || GodMode() || Rides(hit.shooter, *ref)) return {};
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!config || !root || Wrecked(*ref) || (config->airship && InvulnerableAirship()) || (GodMode() && player && RiddenBy(*player) == ref) || Rides(hit.shooter, *ref)) return {};
     const auto& layout = LayoutOf(*config);
     if (hit.part >= layout.parts.size()) return {};
     const auto& part = layout.parts[hit.part];
@@ -483,35 +480,28 @@ void PublishWheels()
 void Save(const F4SE::SerializationInterface* serial)
 {
     const std::scoped_lock guard(lock);
-    if (!serial->OpenRecord(kRecord, 1)) return;
-    for (const auto& [id, parts] : damaged)
-        for (const auto& [node, part] : parts) {
-            serial->WriteRecordData(id);
-            serial->WriteRecordData(static_cast<std::uint32_t>(node.size()));
-            serial->WriteRecordData(node.data(), static_cast<std::uint32_t>(node.size()));
-            serial->WriteRecordData(part.damage);
-            serial->WriteRecordData(part.off);
-            serial->WriteRecordData(part.kind);
-            serial->WriteRecordData(part.side);
+    if (damaged.empty() || !serial->OpenRecord(kRecord, 1)) return;
+    for (const auto& [id, nodes] : damaged)
+        for (const auto& [node, part] : nodes) {
+            if (node.empty() || node.size() > parts::kMaxNodeBytes) continue;
+            const auto size = static_cast<std::uint32_t>(node.size());
+            if (!serial->WriteRecordData(id) || !serial->WriteRecordData(size) || !serial->WriteRecordData(node.data(), size) ||
+                !serial->WriteRecordData(part.damage) || !serial->WriteRecordData(part.off) || !serial->WriteRecordData(part.kind) ||
+                !serial->WriteRecordData(part.side)) {
+                spdlog::error("vehicles: failed to write VPRT damage for {:08X}", id);
+                return;
+            }
         }
 }
 
-bool Load(const F4SE::SerializationInterface* serial, std::uint32_t type, std::uint32_t version, std::uint32_t)
+bool Load(const F4SE::SerializationInterface* serial, std::uint32_t type, std::uint32_t version, std::uint32_t length)
 {
     if (type != kRecord) return false;
     const std::scoped_lock guard(lock);
     // Off, the parts a save had lost are back.
     if (version != 1 || !enabled) return true;
-    std::uint32_t id = 0, length = 0;
-    while (serial->ReadRecordData(id) == 4 && serial->ReadRecordData(length) == 4 && length <= 256) {
-        std::string node(length, '\0');
-        Part part;
-        if (serial->ReadRecordData(node.data(), length) != length || serial->ReadRecordData(part.damage) != 4 || serial->ReadRecordData(part.off) != 1 ||
-            serial->ReadRecordData(part.kind) != 1 || serial->ReadRecordData(part.side) != 1)
-            break;
-        // A vehicle from a plugin no longer loaded is dropped.
-        if (const auto resolved = serial->ResolveFormID(id)) damaged[*resolved][node] = part;
-    }
+    if (!parts::ReadDamage(*serial, length, damaged))
+        spdlog::warn("vehicles: malformed VPRT co-save ({} bytes), kept complete entries before the error", length);
     dirty = true;
     return true;
 }
@@ -544,10 +534,20 @@ static void Install()
         spdlog::error("vehicles: VATS does not target vehicles and shots take no parts off");
 }
 
+void SetCrewTarget(std::uint32_t id)
+{
+    if (id) Install();
+    crewTarget = id;
+}
+
 void SetEnabled(bool on)
 {
     if (on) Install();
-    if (enabled.exchange(on) == on || on) return;
+    if (enabled.exchange(on) && !on) ResetParts();
+}
+
+void ResetParts()
+{
     const std::scoped_lock guard(lock);
     for (const auto& [id, parts] : damaged)
         if (auto* ref = Lookup(id)) ShowLost(*ref, parts, true);
@@ -577,7 +577,6 @@ void Frame(float delta)
         PublishTargets();
         if (std::exchange(dirty, false)) PublishWheels();
     }
-    static REL::Relocation<void (*)(RE::TESObjectREFR*, float, bool)> damageObject{ids::DamageObject};
     for (const auto& loss : losses) {
         auto* ref = Lookup(loss.ref);
         if (!ref) continue;
@@ -589,7 +588,7 @@ void Frame(float delta)
             gunfire::Explode(*explosion, *cell, loss.shooter.get().get(), nullptr, ToVec(node->worldBound.center), FromNi(root->world.rotate));
         else gunfire::StartSound(fusionframework::forms::LookupForm<RE::BGSSoundDescriptorForm>(loss.kind == Kind::kWheel ? kTyreBurst : kPartBreak, "B21_Vehicles.esp"), node);
         // The vehicles' damage hook divides it again.
-        damageObject(ref, loss.damage * Durability(), false);
+        DamageUnresisted(*ref, loss.damage * Durability());
     }
 }
 

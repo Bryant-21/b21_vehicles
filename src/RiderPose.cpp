@@ -1,6 +1,7 @@
 #include "pch.h"
 
 #include "NiBasis.h"
+#include "RideGun.h"
 #include "RiderPose.h"
 #include "RiderRules.h"
 #include "RiderSolve.h"
@@ -27,6 +28,7 @@ using namespace solve;
 struct GunPart {
     RE::NiPointer<RE::NiAVObject> node;
     RE::NiTransform rest;
+    float slideScale;
 };
 
 // A posed rider. `rig`, `asked` and `parts` are written by the main thread and read by whichever thread updates the
@@ -37,6 +39,9 @@ struct Rider {
     std::atomic<const RE::BSFlattenedBoneTree*> posed{nullptr};
     RE::NiPointer<RE::NiAVObject> gun;
     std::vector<GunPart> parts;
+    // The tree's world at the last pose, and the pose HoldLast kept from it (each bone from the tree's world).
+    RE::NiTransform drawn;
+    std::vector<RE::NiTransform> held;
 };
 std::mutex lock;
 std::array<Rider, kSlots> riders;
@@ -133,6 +138,20 @@ const RE::BIPOBJECT* HeldGun(const RE::BipedAnim& biped)
     return nullptr;
 }
 
+// The bolt is stationary in most pistol clips, including the revolvers. Travel relative to the 10mm's WPNFireSingleReady.
+float SlideScale(const RE::BGSObjectInstance& pistol)
+{
+    const auto* keywords = static_cast<const RE::BGSKeywordForm*>(pistol.object->As<RE::TESObjectWEAP>());
+    const auto has = [&](std::uint32_t id) {
+        const auto* keyword = RE::TESForm::GetFormByID<RE::BGSKeyword>(id);
+        return keyword && keywords->HasKeyword(keyword, pistol.instanceData.get());
+    };
+    if (has(0x04C7EA)) return 1.0F;  // AnimsFP10mm
+    if (has(0x0DC8E8)) return 0.72F;  // AnimsDeliverer
+    if (has(0x0723A1) && !has(0x03F89B)) return 1.14F;  // AnimsReceiverHandmadePipeSA, without AnimsLargeMag
+    return 0;
+}
+
 // A gun's moving parts (WeaponBolt, WeaponMagazine, WeaponTrigger...) hang under nodes whose locals the character graph
 // writes, from the skeleton's bones of those names. A seated rider with the weapon holstered plays no clip of it, and
 // the graph gives them the skeleton's own rest instead: the bolt and magazine a hand's width off and the trigger turned
@@ -141,19 +160,36 @@ const RE::BIPOBJECT* HeldGun(const RE::BipedAnim& biped)
 std::vector<GunPart> PartsOf(const RE::BIPOBJECT& gun)
 {
     std::vector<GunPart> parts;
-    const char* path = gun.part->GetModel();
     RE::BSModelDB::DBTraits::ArgsType args{};
     args.prepareAfterLoad = true;
     args.performProcess = true;
     args.loadTextures = true;
-    RE::NiPointer<RE::NiNode> model;
-    if (!path || !*path || RE::BSModelDB::Demand(path, &model, args) != RE::BSResource::ErrorCode::kNone || !model) return parts;
+    std::vector<RE::NiPointer<RE::NiNode>> models;
+    const auto add = [&](const char* path) {
+        RE::NiPointer<RE::NiNode> model;
+        if (path && *path && RE::BSModelDB::Demand(path, &model, args) == RE::BSResource::ErrorCode::kNone && model)
+            models.push_back(std::move(model));
+    };
+    // The 10mm's base is a dummy. Its fitted receiver supplies the moving nodes, as on other modular pistols.
+    if (gun.modExtra && gun.modExtra->values) {
+        for (const auto& entry : gun.modExtra->GetIndexData()) {
+            if (entry.disabled) continue;
+            if (const auto* mod = RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(entry.objectID)) add(mod->GetModel());
+        }
+    }
+    add(gun.part->GetModel());
     RE::BSVisit::TraverseScenegraphObjects(gun.partClone.get(), [&](RE::NiAVObject* object) {
         if (object != gun.partClone.get() && std::string_view(object->name.c_str()).starts_with("Weapon")) {
-            if (const auto* rest = model->GetObjectByName(object->name)) parts.push_back({RE::NiPointer<RE::NiAVObject>(object), rest->local});
+            for (const auto& model : models) {
+                const auto* rest = model->GetObjectByName(object->name);
+                if (!rest) continue;
+                parts.push_back({RE::NiPointer<RE::NiAVObject>(object), rest->local, object->name == "WeaponBolt" ? SlideScale(gun.parent) : 0.0F});
+                break;
+            }
         }
         return RE::BSVisitControl::kContinue;
     });
+    spdlog::debug("vehicles: {:08X} rider gun, {} models, {} moving nodes", gun.parent.object->GetFormID(), models.size(), parts.size());
     return parts;
 }
 
@@ -173,7 +209,7 @@ void FollowNodes(RE::NiAVObject& object)
 // The gun gets there through a node pass from the WEAPON node, given the local of its posed world for that pass only,
 // as B21_DualWield places its guns: that pass also places the parts from their model's locals. Each node keeps the
 // previous world the engine's pass gave it, or the motion vectors smear the gun under TAA (B21_DualWield's SecondPass).
-void PlaceGun(RE::BSFlattenedBoneTree& tree, const Rig& r, const std::vector<GunPart>& parts, RE::NiUpdateData& data, std::uint32_t flags)
+void PlaceGun(RE::BSFlattenedBoneTree& tree, const Rig& r, const std::vector<GunPart>& parts, float slide, RE::NiUpdateData data, std::uint32_t flags)
 {
     auto* node = r.weapon >= 0 ? tree.bone[r.weapon].node.get() : nullptr;
     auto* parent = node ? node->parent : nullptr;
@@ -194,8 +230,12 @@ void PlaceGun(RE::BSFlattenedBoneTree& tree, const Rig& r, const std::vector<Gun
     node->local.rotate = ToNi(Compose(Transposed(axes), FromNi(node->world.rotate)));
     node->local.translate = ToNi(axes.ApplyInverse(ToVec(node->world.translate) - ToVec(parent->world.translate)) * (1.0F / scale));
     node->local.scale = node->world.scale / scale;
-    for (const auto& [part, rest] : parts) part->local = rest;
+    for (const auto& part : parts) {
+        part.node->local = part.rest;
+        part.node->local.translate.y -= slide * part.slideScale;
+    }
     FollowNodes(*node);
+    data.flags &= ~1u;
     node->UpdateDownwardPass(data, flags);
     node->local = animated;
     // Bit for bit the posed world, which is how the next pass's Unpose knows it as this file's.
@@ -217,10 +257,16 @@ void AfterPass(RE::BSFlattenedBoneTree& tree, RE::NiUpdateData& data, std::uint3
     const std::scoped_lock guard(lock);
     auto* rider = Find(tree);
     if (!rider) return;
-    auto& [rig, asked, _, gunOf, parts] = *rider;
+    auto& [rig, asked, _, gunOf, parts, drawnPose, heldPose] = *rider;
     const bool keeps = rig.kept.size() == static_cast<std::size_t>(tree.boneCount);
     for (std::int32_t index = 0; keeps && index < tree.boneCount; ++index) rig.kept[index].before = tree.bone[index].world;
-    Apply(tree, rig, asked);
+    if (asked.mounting) ApplyMount(tree, rig, asked);
+    else Apply(tree, rig, asked);
+    if (const float held = asked.mounting ? asked.mounting->held : 0.0F; held > 0 && rider->held.size() == static_cast<std::size_t>(tree.boneCount)) {
+        for (std::int32_t index = 0; index < tree.boneCount; ++index)
+            tree.bone[index].world = Mixed(tree.bone[index].world, OutOf(tree.world, rider->held[index]), held);
+    }
+    rider->drawn = tree.world;
     // The nodes get the finished pose in one write each: the player's Havok Cloth job (CBBE's physics body, the cloth
     // tails of modded races) reads them from another thread, and caught between the solve's turns it drew those
     // meshes twisted across the seat.
@@ -233,7 +279,7 @@ void AfterPass(RE::BSFlattenedBoneTree& tree, RE::NiUpdateData& data, std::uint3
     }
     const bool gun = asked.aim && rig.weapon >= 0;
     if (keeps) Carry(tree, rig, data, gun ? rig.weapon : -1);
-    if (gun) PlaceGun(tree, rig, parts, data, flags);
+    if (gun) PlaceGun(tree, rig, parts, asked.shot.slide, data, flags);
 }
 
 }  // namespace
@@ -248,7 +294,7 @@ void Install()
 void Set(RE::Actor& rider, const Pose& pose, std::size_t slot)
 {
     if (slot >= kSlots) return;
-    auto& [rig, asked, posed, gun, parts] = riders[slot];
+    auto& [rig, asked, posed, gun, parts, drawnPose, heldPose] = riders[slot];
     const auto& biped = rider.GetBiped(pose.firstPerson);
     auto* root = biped ? biped->GetRoot() : nullptr;
     const auto* tree = root ? RE::BSUtilities::GetFlattenedBoneTree(root) : nullptr;
@@ -275,6 +321,11 @@ void Set(RE::Actor& rider, const Pose& pose, std::size_t slot)
         rig = tree ? Build(*tree) : Rig{};
     }
     asked = pose;
+    if (pose.aim) {
+        asked.shot = ridegun::Motion(rider, pose.firstPerson);
+        asked.stock = ridegun::Stock(rider);
+        asked.handling = ridegun::Handling(rider);
+    }
     posed.store(tree, std::memory_order_relaxed);
 }
 
@@ -354,6 +405,18 @@ void Clear(std::size_t slot)
     riders[slot].rig.carried.clear();
     riders[slot].parts.clear();
     riders[slot].gun.reset();
+}
+
+void HoldLast(std::size_t slot)
+{
+    if (slot >= kSlots) return;
+    const std::scoped_lock guard(lock);
+    auto& rider = riders[slot];
+    rider.held.clear();
+    for (const auto& kept : rider.rig.kept) {
+        if (!kept.posed) return rider.held.clear();
+        rider.held.push_back(Into(rider.drawn, kept.after));
+    }
 }
 
 }

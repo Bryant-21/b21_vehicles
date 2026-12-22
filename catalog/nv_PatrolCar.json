@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesNV.esp|000909": {
-      "editor_id": "B21_VehNV_PatrolCar",
+      "editor_id": "B21_VehNV_PatrolCar", "enclosed": true,
+      "hulk_frames": {"FNV.esm|152AFE": [180, -5.4, -0.1], "FNV.esm|174E01": [180, -5.4, -0.1], "FNV.esm|148A47": [180, -5.4, -0.1]},
       "build_class": "car",
       "hulks": ["FNV.esm|152AFE", "FNV.esm|174E01", "FNV.esm|148A47"],
       "reorient": { "strength": 10.0, "damping": 4.0 },
@@ -11,7 +12,7 @@
       "wreck": "B21_VehiclesNV.esp|000A10", "repair": { "steel": 18, "rubber": 8, "oil": 4, "gears": 4, "screws": 8, "circuitry": 3 },
       "chase_distance": 700.0,
       "first_person_eye": [0.0, -5.0, -1.5],
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.433, 0.251, 0.196] }, { "marker": "PassengerSeat", "offset": [0.433, 0.251, 0.196] }, { "offset": [0.357, -0.564, 0.196] }, { "offset": [-0.357, -0.564, 0.196] } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.433, 0.251, 0.196] }, { "marker": "PassengerSeat", "offset": [0.433, 0.251, 0.196], "gun": [50, 100, 20], "rifle": [50, 100, 20], "footrest": { "left": [20, 47, 33.91], "right": [41, 47, 33.91] }, "dog": [-2, 45, 33.91], "dog_facing_deg": -95 }, { "offset": [0.357, -0.564, 0.196], "floor": 34.34, "footrest": { "left": [6, -16.4, 34.34], "right": [48, -16.4, 34.34] } }, { "offset": [-0.357, -0.564, 0.196], "floor": 34.34, "footrest": { "left": [-48, -16.4, 34.34], "right": [-6, -16.4, 34.34] } } ],
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0, "suspension_strength": 29.0,
           "damping_compression": 4.18, "damping_relaxation": 4.18 },
@@ -20,7 +21,8 @@
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.5 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5 }
       ],
-      "rider": { "roof": 117.8,
+      "rider": { "roof": 117.8, "floor": 33.91,
+        "footrest": { "left": [-48, 49, 33.91], "right": [-12, 49, 33.91] },
         "steering": { "node": "SteeringWheel", "axis": [0.001, 0.937, -0.349], "turn_deg": 80.0,
                       "left_hand": [-14.56, 2.95, 7.88], "right_hand": [14.57, 2.92, 7.88], "grip_radius": 1.24 },
         "lean_deg_per_g": 10.0

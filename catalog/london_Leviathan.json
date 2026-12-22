@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesLondon.esp|000B00": {
-      "editor_id": "B21_VehLon_Leviathan",
+      "editor_id": "B21_VehLon_Leviathan", "enclosed": true,
+      "hulk_frames": {"LondonWorldSpace.esm|23190A": [-90, -0.1, 0.0], "LondonWorldSpace.esm|231909": [-90, -1.3, 1.8], "LondonWorldSpace.esm|23190B": [-90, -0.4, -1.8], "LondonWorldSpace.esm|23190C": [-90, -1.6, 5.7], "LondonWorldSpace.esm|23190D": [-90, -1.9, 1.5], "LondonWorldSpace.esm|23190E": [-90, -2.3, -3.1], "LondonWorldSpace.esm|23190F": [-90, -0.1, 0.0]},
       "build_class": "big_road",
       "paints": [{ "name": "Clean" }, { "name": "Red", "swap": "B21_VehiclesLondon.esp|000B01" },
         { "name": "Black", "swap": "B21_VehiclesLondon.esp|000B02" }, { "name": "Beige", "swap": "B21_VehiclesLondon.esp|000B03" },
@@ -31,7 +32,8 @@
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.25 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.25 }
       ],
-      "rider": { "roof": 243.5,
+      "rider": { "roof": 243.5, "floor": 111.6,
+        "footrest": { "left": [-10, 231, 111.6], "right": [10, 231, 111.6] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.923, -0.384], "turn_deg": 100.0,
                       "left_hand": [-12.7, 2.82, 6.77], "right_hand": [12.7, 2.82, 6.77], "grip_radius": 1.94 },
         "lean_deg_per_g": 10.0

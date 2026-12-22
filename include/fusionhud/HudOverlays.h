@@ -172,10 +172,11 @@ namespace fusionui::screens::hud {
         bool critical = false;  // the CRITICAL hint
         float age = 0.0F;       // drives the selected label's pulse
         bool hintBar = true;    // the real-time VATS hints; FO4's VATSMenu draws its own bindings instead
+        float top = 0.0F;       // no label anchor above this stage y: FO4's Awareness bar sits there
     };
     // Two passes push each visible part after the first away from the others' points (radius 120), capped at 75.
-    // Returns each part's label anchor.
-    inline std::vector<ImVec2> VatsLayout(std::span<const VatsPart> parts) {
+    // Returns each part's label anchor, none above top.
+    inline std::vector<ImVec2> VatsLayout(std::span<const VatsPart> parts, float top = 0.0F) {
         constexpr float kRadius = 120.0F, kCap = 75.0F;
         std::vector<ImVec2> offsets(parts.size(), ImVec2{0, 0});
         for (int pass = 0; pass < 2; ++pass)
@@ -194,7 +195,7 @@ namespace fusionui::screens::hud {
         for (std::size_t i = 0; i < parts.size(); ++i) {
             auto o = offsets[i];
             if (const float length = std::sqrt(o.x * o.x + o.y * o.y); length > kCap) o = {o.x * kCap / length, o.y * kCap / length};
-            anchors.push_back({parts[i].at.x + o.x, parts[i].at.y + o.y});
+            anchors.push_back({parts[i].at.x + o.x, std::max(parts[i].at.y + o.y, top)});
         }
         return anchors;
     }

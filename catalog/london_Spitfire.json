@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesLondon.esp|000C60": {
-      "editor_id": "B21_VehLon_Spitfire",
+      "editor_id": "B21_VehLon_Spitfire", "enclosed": true,
+      "hulk_frames": {"LondonWorldSpace.esm|09D9C5": [0, -0.1, 3.6]},
       "build_class": "light_aircraft",
       "trunk": 10,
       "health": 900, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 1.2, "fuel_type": "coolant",

@@ -228,6 +228,7 @@ std::string RefusalText(lift::Refusal why)
     case lift::Refusal::kRidden: return i18n::Text("Someone is in it.");
     case lift::Refusal::kDocked: return i18n::Text("It is docked at the Airship.");
     case lift::Refusal::kCovered: return i18n::Text("Something is in the way.");
+    case lift::Refusal::kTooHeavy: return i18n::Text("It is too heavy to lift.");
     case lift::Refusal::kNone: break;
     }
     return {};
@@ -343,6 +344,37 @@ void LetVehicleGo()
     Notify(i18n::Text("Load dropped").c_str());
 }
 
+// An airship's hook (its `hook`, a mod's part): the fire key takes the parked vehicle under it or lets it go. It has no Havok
+// vehicle, which a crane finds loose things through, so it takes vehicles only. `hookDrop`: how far under the helm the load's
+// bottom hangs, which the ship keeps off the ground.
+void UpdateShipHook(Drive& d, RE::TESObjectREFR& ship, RE::NiAVObject& root, float delta)
+{
+    d.hookDrop = 0;
+    const auto under = [&root](const RE::NiAVObject* node) {
+        for (; node; node = node->parent)
+            if (node == &root) return true;
+        return false;
+    };
+    if (d.config->hook.node.empty()) return d.shipHook.reset();
+    if (!under(d.shipHook.get())) d.shipHook.reset(root.GetObjectByName(RE::BSFixedString(d.config->hook.node)));
+    if (!d.shipHook) return;
+    const Vec3 at = ToVec(d.shipHook->world.translate);
+    const float heading = Heading(FromNi(d.shipHook->world.rotate).c1);
+    if (std::exchange(d.hookAsked, false)) {
+        if (HoldsVehicle()) LetVehicleGo();
+        else if (auto* cell = ship.GetParentCell()) {
+            std::string why;
+            bool took = false;
+            for (const auto& [start, end] : hook::Picks(at, d.config->hook.reach))
+                if ((took = TakeVehicle(d, *cell, ship, heading, at, start, end, std::nullopt, why))) break;
+            Notify((took ? i18n::Text("Load hooked") : !why.empty() ? why : i18n::Text("Nothing loose under the hook")).c_str());
+        }
+    }
+    CarryVehicle(d, heading, at, delta);
+    if (const auto held = std::ranges::find(lifted, true, &Lifted::held); held != lifted.end())
+        d.hookDrop = lift::Below(ToVec(root.world.translate).z - at.z, held->hang, held->box);
+}
+
 // Its saucer was left standing on it.
 bool Pinned(const Lifted& l)
 {
@@ -368,7 +400,7 @@ bool StepLifted(Lifted& l, float delta)
     }
     // Someone got in: it is theirs to drive, out of the air if need be.
     if (PlayerDrives(*ref) || NpcDriven(*ref)) return GiveBackGroups(l, *ref), true;
-    if (l.held && drive && drive->built && drive->built->hook) return false;
+    if (l.held && drive && ((drive->built && drive->built->hook) || drive->shipHook)) return false;
     l.held = false;
     if (Destroyed(*ref)) {
         GiveBackGroups(l, *ref);

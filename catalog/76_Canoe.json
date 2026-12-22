@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_Vehicles76.esp|000882": {
       "editor_id": "B21_Veh76_Canoe",
+      "hulk_frames": {"SeventySix.esm|10CE82": [180, -1.3, -0.0], "SeventySix.esm|004200": [180, -1.3, -0.0]},
       "build_class": "pedal",
       "hulks": ["SeventySix.esm|10CE82", "SeventySix.esm|004200"],
       "trunk": 40,
@@ -12,9 +13,9 @@
       "chase_distance": 500.0,
       "boat": { "draft": 9.0, "half_beam": 24.0, "half_length": 150.0, "propeller": [0.0, -80.0, 4.0],
                 "thrust": 0.6, "top_speed_kmh": 11.0, "turn_deg_per_s": 20.0, "turns_at_rest": true, "spray": false },
-      "seats": [ { "marker": "SternSeat", "offset": [0.0, 0.0, 0.0] }, { "marker": "BowSeat", "offset": [0.0, 2.62, -0.054] } ],
+      "seats": [ { "marker": "SternSeat", "offset": [0.0, 0.0, 0.0] }, { "marker": "BowSeat", "offset": [0.0, 2.62, -0.054], "gun": [-60, 150, 8], "rifle": [-100, 100, 8], "rise": 20, "floor": 7.7, "footrest": { "left": [-4.5, 97, 13.7], "right": [4.5, 97, 13.7] }, "dog": [0, 20, 9.4] } ],
       "rider": { "lean_deg_per_g": 0.0,
-                 "feet": { "left": [-10.0, -70.0, 9.5], "right": [10.0, -70.0, 9.5] },
+                 "feet": { "left": [-10.0, -70.0, 12.1], "right": [10.0, -70.0, 12.4] },
                  "paddle": { "node": "B21Veh_Paddle", "centre": [0.0, -82.0, 62.0], "hands": 17.5, "blade": 81.1, "grip_radius": 1.4,
                              "shift": 16.0, "ahead": 10.0, "sweep_deg": 30.0, "dip_deg": 52.0, "twist_deg": 35.0, "lean_deg": 15.0,
                              "min_strokes_per_min": 22.0, "max_strokes_per_min": 36.0 } },

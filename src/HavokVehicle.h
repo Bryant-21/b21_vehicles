@@ -386,11 +386,12 @@ struct VehicleObjects {
     WheelInfo wheelsInfo[kMaxWheels]{};
     bool isFixed[kMaxWheels]{};
     float steeringAngles[kMaxWheels]{};
-    // Each wheel's ArchStop, for the wheel collide callback (0 = none).
     float archStops[kMaxWheels]{};
+    bool splitTyre[kMaxWheels]{};
     // The vehicle's FormID (0 for a trailer): its wheel casts look up the wheels shot off (VatsBridge.h LostWheels),
     // whoever drives it.
     std::uint32_t ref = 0;
+    float parkedSeconds = 0.0F, parkedZ = 0.0F;
 };
 
 struct Vtables {
@@ -496,6 +497,7 @@ inline void Assemble(VehicleObjects& o, const Config& config, const std::vector<
         o.springs[i] = {cast.strength, w.dampingCompression, w.dampingRelaxation};
         // An aircraft's gear keeps its travel for landings.
         o.archStops[i] = rayCast && !config.plane && !config.rotor ? ArchStop(w) : 0.0F;
+        o.splitTyre[i] = !config.leanNode.empty() && w.trackOffset != 0.0F;
     }
 
     auto& v = o.instance;

@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesLondon.esp|0008E0": {
-      "editor_id": "B21_VehLon_CutlassHardtop",
+      "editor_id": "B21_VehLon_CutlassHardtop", "enclosed": true,
+      "hulk_frames": {"LondonWorldSpace.esm|050E68": [-90, 0.3, -0.9], "LondonWorldSpace.esm|050E70": [-90, -0.5, -2.6], "LondonWorldSpace.esm|1564CA": [-90, -0.3, -0.6]},
       "build_class": "car",
       "paints": [{ "name": "Clean" }, { "name": "Blue and Cream", "swap": "B21_VehiclesLondon.esp|0008E1" },
         { "name": "Black and Red", "swap": "B21_VehiclesLondon.esp|0008E2" }, { "name": "Red and Cream", "swap": "B21_VehiclesLondon.esp|0008E3" },
@@ -23,7 +24,7 @@
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "suspension_strength": 45.2, "damping_compression": 3.87, "damping_relaxation": 2.26 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "suspension_strength": 45.2, "damping_compression": 3.87, "damping_relaxation": 2.26 }
       ],
-      "rider": { "roof": 114.4,
+      "rider": { "roof": 114.4, "floor": 27.1,
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.985, -0.174], "turn_deg": 90.0,
                       "left_hand": [-18.79, 1.89, 10.69], "right_hand": [18.79, 1.89, 10.69], "grip_radius": 2.0 },
         "lean_deg_per_g": 10.0

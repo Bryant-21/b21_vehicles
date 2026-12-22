@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesLondon.esp|0008A0": {
-      "editor_id": "B21_VehLon_Limo",
+      "editor_id": "B21_VehLon_Limo", "enclosed": true,
+      "hulk_frames": {"LondonWorldSpace.esm|2FC5E2": [90, 0.1, 0.7]},
       "build_class": "car",
       "reorient": { "strength": 10.0, "damping": 4.0 },
       "trunk": 150,
@@ -11,14 +12,15 @@
       "hulks": ["LondonWorldSpace.esm|2FC5E2"],
       "chase_distance": 800.0,
       "first_person_eye": [0.0, 4.0, -0.2],
-      "seats": [ { "offset": [0.411, 0.643, 0.214] }, { "offset": [-0.411, 0.643, 0.214] }, { "offset": [-0.4, -1.686, 0.207] }, { "offset": [0.4, -1.686, 0.207] } ],
+      "seats": [ { "offset": [0.411, 0.643, 0.214] }, { "offset": [-0.411, 0.643, 0.214], "footrest": { "left": [-39, 89, 31.8], "right": [-23, 89, 31.8] } }, { "offset": [-0.4, -1.686, 0.207], "dog": [-52, -52, 33.3], "dog_facing_deg": -60 }, { "offset": [0.4, -1.686, 0.207], "footrest": { "left": [20, -74, 31.8], "right": [38, -74, 31.8] } } ],
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0, "suspension_strength": 28.9 },
         { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.0, "suspension_strength": 28.9 },
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "suspension_strength": 32.8 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "suspension_strength": 32.8 }
       ],
-      "rider": { "roof": 131.65,
+      "rider": { "roof": 131.65, "floor": 31.8,
+        "footrest": { "left": [23, 89, 31.8], "right": [39, 89, 31.8] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.905, -0.425], "turn_deg": 90.0,
                       "left_hand": [-16.55, 4.05, 8.65], "right_hand": [16.54, 4.07, 8.65], "grip_radius": 1.52 },
         "lean_deg_per_g": 10.0

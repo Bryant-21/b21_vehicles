@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_VehiclesNV.esp|000900": {
       "editor_id": "B21_VehNV_Motorcycle",
+      "hulk_frames": {"FNV.esm|077B40": [-90, -0.1, -0.3], "FNV.esm|1088F5": [-90, -0.1, -0.3], "FNV.esm|077B45": [-90, -14.0, -6.7], "FO3.esm|077B40": [-90, -0.1, -0.3], "FO3.esm|077B45": [-90, -14.0, -6.7]},
       "build_class": "small_motor",
       "hulks": ["FNV.esm|077B40", "FNV.esm|1088F5", "FNV.esm|077B45", "FO3.esm|077B40", "FO3.esm|077B45"],
       "kept_wrecks": ["FO3.esm|0941F1", "FO3.esm|0A3296"],
@@ -14,21 +15,23 @@
       "chase_distance": 350.0,
       "flood_depth": 45.0,
       "first_person_eye": [0.0, -11.0, -9.5], "first_person_pitch": 7,
-      "seats": [ { "offset": [0.0, 0.0, 0.0] }, { "offset": [-0.043, -0.6, 0], "feet": {"left": [-15.0, -30.0, 22.0], "right": [26.0, -30.0, 22.0]}, "gun": [40, 150] } ],
+      "seats": [ { "offset": [0.0, 0.0, 0.0] }, { "offset": [-0.043, -0.6, 0], "feet": {"left": [-21, -26, 31.2], "right": [30, -26, 29.8]}, "dog": [5, -38, 61.4], "gun": [40, 150] } ],
       "wheels": [
         { "node": "WheelF", "axle": 0, "steers": true, "track_offset": -0.35, "suspension_strength": 30.1,
           "damping_compression": 2.1, "damping_relaxation": 2.1 },
         { "node": "WheelF", "axle": 0, "steers": true, "track_offset": 0.35, "suspension_strength": 30.1,
           "damping_compression": 2.1, "damping_relaxation": 2.1 },
-        { "node": "WheelR", "axle": 1, "handbrake": true, "track_offset": -0.35 },
-        { "node": "WheelR", "axle": 1, "handbrake": true, "track_offset": 0.35 }
+        { "node": "WheelR", "axle": 1, "handbrake": true, "friction": 1.55, "track_offset": -0.35 },
+        { "node": "WheelR", "axle": 1, "handbrake": true, "friction": 1.55, "track_offset": 0.35 }
       ],
       "rider": { "arm_reach": 0.98, "gun": true,
-        "steering": { "node": "Steering", "axis": [0.0, 0.6266, -0.7793], "turn_deg": 28.0,
+        "steering": { "node": "Steering", "axis": [0.0, 0.6266, -0.7793], "turn_deg": 40.0,
                       "left_hand": [-25.58, 5.08, 1.06], "right_hand": [26.2, 5.05, 1.09],
                       "left_grip": [-0.942, -0.328, -0.074], "right_grip": [0.942, -0.329, -0.072], "grip_radius": 1.2 },
-        "feet": { "left": [-15.5, 28.0, 17.0], "right": [26.1, 28.0, 17.0] },
-        "lean_deg_per_g": -18.0, "looseness": 0.7
+        "footpeg_model": "B21_Vehicles\\Mods\\nv_Motorcycle\\nv_MotorcyclePegs01.nif",
+        "feet": { "left": [-18, -3.5, 34.4], "right": [28, -3.5, 34.5] },
+        "crash_g": 4,
+        "lean_deg_per_g": -8.0, "looseness": 0.7
       },
       "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[5.33, 70.68, 68.79]] },
         "exhaust": "B21_Vehicles.esp|000DF4", "exhausts": [{ "at": [24.1, -99.7, 10.6], "along": [0, -1, 0] }, { "at": [-7, -100, 11.7], "along": [0, -1, 0] }] },
@@ -37,9 +40,9 @@
         "engine_start": { "start_sndr": "B21_Vehicles.esp|0008C3", "loops_after": 1.0 }, "motor": { "start_sndr": "B21_Vehicles.esp|00084B", "stop_sndr": "B21_Vehicles.esp|0008C4", "rtpc": "rpm", "pitch": [0.8, 1.3] }
       },
       "physics": {
-        "chassis": { "mass": 300.0, "torque_roll_factor": 0.0, "unit_inertia_pitch": 0.29, "unit_inertia_roll": 0.06 },
-        "driver_input": { "steer_seconds": 0.3 },
-        "steering": { "max_steering_angle_deg": 28.0, "max_speed_full_steering_angle_kmh": 25.0 },
+        "chassis": { "mass": 300.0, "torque_roll_factor": 0.0, "unit_inertia_yaw": 0.25, "unit_inertia_pitch": 0.29, "unit_inertia_roll": 0.06 },
+        "driver_input": { "steer_seconds": 0.2 },
+        "steering": { "max_steering_angle_deg": 40.0, "max_speed_full_steering_angle_kmh": 20.0 },
         "engine": { "max_torque": 48.0 },
         "transmission": { "top_speed_kmh": 120.0 },
         "wheel": { "radius": 0.38, "width": 0.17, "mass": 10.0, "friction": 1.3 },

@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesLondon.esp|000840": {
-      "editor_id": "B21_VehLon_Ambassador",
+      "editor_id": "B21_VehLon_Ambassador", "enclosed": true,
+      "hulk_frames": {"LondonWorldSpace.esm|0936A4": [-90, 0.7, 0.8], "LondonWorldSpace.esm|0936A6": [-90, 0.1, 1.0], "LondonWorldSpace.esm|0936A7": [-90, 0.1, -1.1], "LondonWorldSpace.esm|2A902B": [-90, 0.2, -2.3], "LondonWorldSpace.esm|0B655E": [-90, 0.1, -2.3]},
       "build_class": "car",
       "paints": [{ "name": "Clean" }, { "name": "White and Blue", "swap": "B21_VehiclesLondon.esp|000841" },
         { "name": "Black", "swap": "B21_VehiclesLondon.esp|000842" }, { "name": "Blue", "swap": "B21_VehiclesLondon.esp|000843" },
@@ -20,14 +21,15 @@
         "LondonWorldSpace.esm|2A902B", "LondonWorldSpace.esm|0B655E"],
       "chase_distance": 600.0,
       "first_person_eye": [0.0, 3.0, -0.3],
-      "seats": [ { "offset": [0.461, 0.0, 0.121] }, { "offset": [-0.461, 0.0, 0.121] }, { "offset": [-0.4, -1.243, 0.257] }, { "offset": [0.4, -1.243, 0.257] } ],
+      "seats": [ { "offset": [0.461, 0.0, 0.121] }, { "offset": [-0.461, 0.0, 0.121] }, { "offset": [-0.4, -1.243, 0.257], "footrest": { "left": [-40, -43, 26.3], "right": [-23, -43, 26.3] } }, { "offset": [0.4, -1.243, 0.257], "footrest": { "left": [23, -43, 26.3], "right": [40, -43, 26.3] } } ],
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0, "suspension_strength": 32.0 },
         { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.0, "suspension_strength": 32.0 },
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "suspension_strength": 42.0 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "suspension_strength": 42.0 }
       ],
-      "rider": { "roof": 128.1,
+      "rider": { "roof": 128.1, "floor": 26.3,
+        "footrest": { "left": [24, 44, 26.3], "right": [41, 44, 26.3] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.974, -0.227], "turn_deg": 90.0,
                       "left_hand": [-12.7, 1.66, 7.14], "right_hand": [12.7, 1.66, 7.14], "grip_radius": 1.92 },
         "lean_deg_per_g": 10.0

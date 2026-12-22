@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_VehiclesLondon.esp|000B80": {
       "editor_id": "B21_VehLon_BoudiccaA",
+      "hulk_frames": {"LondonWorldSpace.esm|2946A4": [180, -0.5, 0.1]},
       "build_class": "small_motor",
       "paints": [
         { "name": "Clean" },
@@ -25,18 +26,20 @@
       "chase_distance": 380.0,
       "flood_depth": 40.0,
       "first_person_eye": [0.0, -12.0, -9.8],
-      "seats": [{ "offset": [0.0, 0.0, 0.0] }, { "offset": [0.0, -0.4, 0.027], "feet": {"left": [-18.0, -44.0, 22.0], "right": [18.0, -44.0, 22.0]}, "gun": [40, 150] }],
+      "seats": [{ "offset": [0.0, 0.0, 0.0] }, { "offset": [0.0, -0.4, 0.027], "feet": {"left": [-20.0, -37.0, 27.25], "right": [20.0, -37.0, 25.55]}, "gun": [40, 150] }],
       "wheels": [
         { "node": "WheelF", "axle": 0, "steers": true, "track_offset": -0.35, "suspension_strength": 27.6, "damping_compression": 2.1, "damping_relaxation": 2.1 },
         { "node": "WheelF", "axle": 0, "steers": true, "track_offset": 0.35, "suspension_strength": 27.6, "damping_compression": 2.1, "damping_relaxation": 2.1 },
-        { "node": "WheelR", "axle": 1, "handbrake": true, "track_offset": -0.35 },
-        { "node": "WheelR", "axle": 1, "handbrake": true, "track_offset": 0.35 }
+        { "node": "WheelR", "axle": 1, "handbrake": true, "friction": 1.4, "track_offset": -0.35 },
+        { "node": "WheelR", "axle": 1, "handbrake": true, "friction": 1.4, "track_offset": 0.35 }
       ],
       "rider": {
         "arm_reach": 0.98,
-        "steering": { "node": "Steering", "axis": [0.0, 0.6429, -0.7659], "turn_deg": 28.0, "left_hand": [-27.27, -22.2, 10.11], "right_hand": [27.27, -22.2, 10.11], "left_grip": [-0.247, -0.969, 0.0], "right_grip": [0.247, -0.969, 0.0], "grip_radius": 1.6 },
-        "feet": { "left": [-15.0, 8.0, 14.5], "right": [15.0, 8.0, 14.5] },
-        "lean_deg_per_g": -18.0,
+        "steering": { "node": "Steering", "axis": [0.0, 0.6429, -0.7659], "turn_deg": 40.0, "left_hand": [-27.27, -22.2, 10.11], "right_hand": [27.27, -22.2, 10.11], "left_grip": [-0.247, -0.969, 0.0], "right_grip": [0.247, -0.969, 0.0], "grip_radius": 1.6 },
+        "footpeg_model": "B21_Vehicles\\Mods\\london_Boudicca\\BoudiccaPegs01.nif",
+        "feet": { "left": [-20.7, 11.5, 14.65], "right": [20.7, 11.5, 15.0] },
+        "crash_g": 4,
+        "lean_deg_per_g": -8.0,
         "looseness": 0.7
       },
       "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[0.0, 47.5, 77.56]] },
@@ -50,9 +53,9 @@
         "motor": { "start_sndr": "B21_Vehicles.esp|00084B", "stop_sndr": "B21_Vehicles.esp|0008C4", "rtpc": "rpm", "pitch": [0.8, 1.3] }
       },
       "physics": {
-        "chassis": { "mass": 300.0, "torque_roll_factor": 0.0, "unit_inertia_pitch": 0.4, "unit_inertia_roll": 0.06 },
-        "driver_input": { "steer_seconds": 0.3 },
-        "steering": { "max_steering_angle_deg": 28.0, "max_speed_full_steering_angle_kmh": 25.0 },
+        "chassis": { "mass": 300.0, "torque_roll_factor": 0.0, "unit_inertia_yaw": 0.28, "unit_inertia_pitch": 0.4, "unit_inertia_roll": 0.06 },
+        "driver_input": { "steer_seconds": 0.2 },
+        "steering": { "max_steering_angle_deg": 40.0, "max_speed_full_steering_angle_kmh": 22.0 },
         "engine": { "max_torque": 50.0 },
         "transmission": { "top_speed_kmh": 125.0 },
         "wheel": { "radius": 0.384, "width": 0.142, "mass": 10.0, "friction": 1.3 },

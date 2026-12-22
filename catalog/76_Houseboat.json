@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles76.esp|0008F0": {
-      "editor_id": "B21_Veh76_Houseboat",
+      "editor_id": "B21_Veh76_Houseboat", "enclosed": true,
+      "hulk_frames": {"SeventySix.esm|7EEC08": [0, -0.0, 0.3], "SeventySix.esm|826DEB": [0, -0.0, 0.3], "SeventySix.esm|818BFF": [0, -0.5, -16.4]},
       "build_class": "big_boat",
       "hulks": ["SeventySix.esm|7EEC08", "SeventySix.esm|826DEB", "SeventySix.esm|818BFF"],
       "trunk": 400,
@@ -12,8 +13,8 @@
       "chase_distance": 1200.0,
       "boat": { "draft": 25.0, "half_beam": 150.0, "half_length": 340.0, "propeller": [0.0, -414.75, 15.1], "propeller_spin": { "nodes": ["B21Veh_PropellerL", "B21Veh_PropellerR"], "axis": [0.0, 1.0, 0.0], "rpm": 400.0 },
                 "thrust": 1.0, "top_speed_kmh": 20.0, "turn_deg_per_s": 15.0 },
-      "seats": [ { "marker": "Helm", "offset": [0.0, 0.0, 0.0] }, { "marker": "AftDeck", "stand": true, "offset": [0.511, -7.8, 0.169] }, { "offset": [2.797, -6.801, 0.171], "stand": true }, { "offset": [-0.06, -6.801, 0.171], "stand": true }, { "offset": [2.797, -8.372, 0.171], "stand": true }, { "offset": [-0.06, -8.372, 0.171], "stand": true } ],
-      "rider": {
+      "seats": [ { "marker": "Helm", "offset": [0.0, 0.0, 0.0] }, { "marker": "AftDeck", "stand": true, "offset": [0.511, -7.8, 0.169], "floor": 91.8 }, { "offset": [2.797, -6.801, 0.171], "stand": true, "floor": 91.8 }, { "offset": [-0.06, -6.801, 0.171], "stand": true, "floor": 91.8 }, { "offset": [2.797, -8.372, 0.171], "stand": true, "floor": 91.8 }, { "offset": [-0.06, -8.372, 0.171], "stand": true, "floor": 91.8 } ],
+      "rider": { "floor": 74.3, "footrest": { "left": [-105.8, 299, 74.3], "right": [-85.8, 299, 74.3] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.573, -0.82], "turn_deg": 90.0,
                       "left_hand": [-15.18, 7.19, 5.02], "right_hand": [15.18, 7.19, 5.02], "grip_radius": 2.3 },
         "lean_deg_per_g": 0.0, "roof": 294.4

@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_VehiclesLondon.esp|000BE0": {
       "editor_id": "B21_VehLon_BoudiccaBSidecar",
+      "hulk_frames": {"LondonWorldSpace.esm|2946A7": [180, -0.2, 0.1]},
       "build_class": "strange",
       "paints": [
         { "name": "Clean" },
@@ -25,8 +26,8 @@
       "first_person_eye": [0.0, -12.0, -9.8],
       "seats": [
         { "offset": [0.0, 0.0, 0.0] },
-        { "offset": [-0.886, -0.1, -0.514], "footrest": { "left": [-64.0, 24.0, 18.0], "right": [-60.0, 24.0, 18.0] }, "gun": [-60, 10], "dog": [-56.0, -9.0, 26.0] },
-        { "offset": [0.0, -0.4, 0.027], "feet": {"left": [-18.0, -44.0, 22.0], "right": [18.0, -44.0, 22.0]}, "gun": [40, 150] }
+        { "offset": [-0.800, -0.1, -0.514], "footrest": { "left": [-67, 3, 17.9], "right": [-45, 3, 17.9] }, "gun": [-60, 10], "dog": [-56, -15, 26.9], "floor": 17.9 },
+        { "offset": [0.0, -0.4, 0.027], "feet": {"left": [-20.0, -37.0, 27.25], "right": [20.0, -37.0, 25.55]}, "gun": [40, 150] }
       ],
       "wheels": [
         { "node": "HoverF", "axle": 0, "steers": true, "track_offset": -0.3 },
@@ -38,7 +39,8 @@
       "rider": {
         "arm_reach": 0.98,
         "steering": { "node": "Steering", "axis": [0.0, 0.6429, -0.7659], "turn_deg": 28.0, "left_hand": [-27.27, -22.2, 10.11], "right_hand": [27.27, -22.2, 10.11], "left_grip": [-0.247, -0.969, 0.0], "right_grip": [0.247, -0.969, 0.0], "grip_radius": 1.6 },
-        "feet": { "left": [-15.0, 8.0, 14.5], "right": [15.0, 8.0, 14.5] },
+        "footpeg_model": "B21_Vehicles\\Mods\\london_Boudicca\\BoudiccaPegs01.nif",
+        "feet": { "left": [-20.7, 11.5, 14.65], "right": [20.7, 11.5, 15.0] },
         "lean_deg_per_g": -8.0,
         "looseness": 0.7
       },

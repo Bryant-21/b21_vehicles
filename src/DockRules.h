@@ -83,6 +83,7 @@ inline Refusal RefusalOf(const FromBay& a)
 // The workshop items that take a vehicle of `box` bounds (Builds), for the terminal of one that does not.
 inline std::string PlacesFor(const Config& config, const Box& box)
 {
+    if (IsCreature(config)) return i18n::Text("Needs a Brahmin and Horse Pen");
     if (config.airship) return i18n::Text("Needs a mooring tower");
     if (config.boat) return i18n::Text("Needs a pier");
     if (config.rotor) return i18n::Text("Needs a helipad or landing strip");
@@ -190,15 +191,27 @@ inline float SpinLeft(float time, float rate)
     return rate * left * left / (2.0F * kFoldFrom);
 }
 
-// Whether the dock is of the vehicle's kind: an arm beside the deck, or the top of the ship. A flight deck takes both.
-inline bool Takes(const Dock& dock, const Docking& docking) { return dock.deck || dock.roof == docking.roof; }
+inline bool HasDavits(const Config& c) { return c.editorId == "B21_Veh_Constitution"; }
+inline bool Takes(const Dock& dock, const Docking& docking) { return dock.davit == docking.davit && (dock.deck || dock.roof == docking.roof); }
 
-// A ship's docks: an airship's, or those on a carrier's deck.
 inline std::span<const Dock> DocksOf(const Config& c)
 {
     if (c.airship) return c.airship->docks;
     if (IsCarrier(c)) return c.boat->ferry->docks;
+    if (HasDavits(c)) {
+        static const std::array stern{Dock{.at = {{0, -1398, 747.5F}, 90.0F * kDegToRad}, .exit = {0, -1110, 853}, .davit = true}};
+        return stern;
+    }
     return {};
+}
+
+// A launch deck's aircraft flies straight off ahead, so one moored at `other`, ahead of it within this much to either side,
+// is in its way.
+inline constexpr float kLaunchLane = 700.0F;
+inline bool InLaunchPath(const Dock& from, const Dock& other)
+{
+    const Vec3 local = RotateZ(-from.at.heading).ApplyInverse(other.at.at - from.at.at);
+    return local.y > 1.0F && std::abs(local.x) < kLaunchLane;
 }
 
 // Whether a vehicle stands on the dock on its wheels, landing from astern and leaving ahead; and how high over the ship's
@@ -216,10 +229,17 @@ inline float SideOf(const Dock& dock, const Docking& docking)
 // Its heading there, in the airship's frame: splayed about the arm's grip.
 inline float HeadingOf(const Dock& dock, const Docking& docking) { return dock.at.heading + SideOf(dock, docking) * docking.splayDeg * kDegToRad; }
 
+// At the bottom of the winch the rowboat drifts clear of the stern before its oars swing out.
+inline constexpr float kSternWaterline = 406.0F, kDrift = 3.0F, kDavitReach = 500.0F, kDavitDrop = 152.0F;
+
 // Where a vehicle whose model point `mark` sits on the dock has its origin, in the airship's frame. A level one's mark is
 // that of one coming in from the right. `leaving` is a roof one's take-off.
 inline Vec3 Place(const Dock& dock, const Docking& docking, float time, bool leaving = false)
 {
+    if (dock.davit) {
+        const float lift = Ease((time - kDrift) / (kDocked - kDrift));
+        return {dock.at.at.x, std::lerp(-1700.0F, dock.at.at.y, Ease(time / kDrift)), std::lerp(kSternWaterline - docking.mark.z, dock.at.at.z, lift)};
+    }
     if (Stands(dock, docking)) {
         const float left = 1.0F - Ease(time / kDocked), along = dock.deck ? kDeckAlong : kRoofAlong;
         return dock.at.at + RotateZ(-dock.at.heading).Apply(Vec3{0, (leaving ? along : -along) * left * left, kRoofUp * left} - (dock.deck ? Vec3{} : docking.mark));

@@ -40,10 +40,14 @@ inline Bill DefaultBill(std::uint32_t health)
 // Rebuilding a wreck (its own model back, full health) costs this many full repairs, all at once: one, as repairing
 // it from nothing would.
 inline constexpr float kRebuildFactor = 1.0F;
-// The share of full health one B21_CND repair kit puts back, and one improved kit.
-inline constexpr float kKitShare = 0.5F, kImprovedKitShare = 1.0F;
+// The B21_CND repair kits a full repair or a wreck's rebuild takes, and the improved kits, unless the vehicle's
+// catalog sets `repair_kits`; each kit puts back that share of full health.
+inline constexpr std::uint32_t kKitsForFull = 2, kImprovedKitsForFull = 1;
+inline constexpr float kKitShare = 1.0F / kKitsForFull, kImprovedKitShare = 1.0F / kImprovedKitsForFull;
 // Under this missing share a vehicle counts as whole: nothing to repair.
 inline constexpr float kWhole = 0.005F;
+// What the improved kits of a full repair bring a vehicle to, as B21_CND's do for gear.
+inline constexpr float kOverRepaired = 1.5F;
 
 // What one way of repairing does now: the health share after it and what it takes. `possible` false: nothing to
 // repair, or the player lacks what it needs (the costs are then what a full repair or the rebuild would take).
@@ -56,24 +60,30 @@ struct Plan {
 
 inline bool Whole(float share) { return share >= 1.0F - kWhole; }
 
-// With kits each putting back `share` of full health: as many as the missing share needs (the last may be part
-// spent), up to `have`; a wreck needs all its rebuild's at once.
-inline Plan KitPlan(float condition, bool wreck, float share, std::uint32_t have)
+inline std::uint32_t StimpakCost(bool creature, std::optional<float> condition)
+{
+    return creature && condition && !Whole(*condition) ? 1u : 0u;
+}
+
+// With kits each putting back `share` of `full` (1, or kOverRepaired): as many as the missing share needs (the last may
+// be part spent), up to `have`; a wreck needs all its rebuild's at once.
+inline Plan KitPlan(float condition, bool wreck, float share, std::uint32_t have, float full = 1.0F)
 {
     Plan out;
     if (share <= 0.0F) return out;
     if (wreck) {
         out.kits = static_cast<std::uint32_t>(std::ceil(kRebuildFactor / share - 1e-4F));
-        out.after = 1.0F;
+        out.after = full;
         out.possible = have >= out.kits;
         return out;
     }
-    condition = std::clamp(condition, 0.0F, 1.0F);
-    const auto needed = static_cast<std::uint32_t>(std::ceil((1.0F - condition) / share - 1e-4F));
+    condition = std::max(condition, 0.0F);
+    const float missing = std::max(full - condition, 0.0F), kit = share * full;
+    const auto needed = static_cast<std::uint32_t>(std::ceil(missing / kit - 1e-4F));
     out.kits = std::min(needed, have);
-    out.possible = !Whole(condition) && out.kits > 0;
+    out.possible = missing > kWhole && out.kits > 0;
     if (!out.possible) out.kits = needed;
-    out.after = out.possible ? std::min(1.0F, condition + static_cast<float>(out.kits) * share) : condition;
+    out.after = out.possible ? std::min(full, condition + static_cast<float>(out.kits) * kit) : condition;
     return out;
 }
 
@@ -117,6 +127,8 @@ struct Way {
     Plan plan, full;
     std::uint32_t kitsHeld = 0;
     Bill scrapHeld{};
+    // The kits are B21_CND's vehicle kits alone (its separate kits on): the page names them so.
+    bool vehicleKits = false;
     // God mode's: a scrap way whose bill is empty.
     bool free = false;
 };
@@ -124,7 +136,7 @@ struct Way {
 // Above the page's rows: the condition, or that a wreck is rebuilt whole.
 inline std::string Status(float condition, bool wreck)
 {
-    return wreck ? i18n::Text("Wrecked: full rebuild") : i18n::Format("Condition {:.0f}%", std::clamp(condition, 0.0F, 1.0F) * 100.0F);
+    return wreck ? i18n::Text("Wrecked: full rebuild") : i18n::Format("Condition {:.0f}%", std::max(condition, 0.0F) * 100.0F);
 }
 
 // A row's scrap lines: each part `need` asks for, against what the player holds.
@@ -146,9 +158,12 @@ inline menu::Option Describe(const Way& way, float condition, bool wreck, bool p
 {
     const bool kit = way.method != Method::kScrap, improved = way.method == Method::kImprovedKit;
     const auto& plan = way.plan;
-    menu::Option out{.label = improved ? i18n::Text("Improved kits") : kit ? i18n::Text("Repair kits") : i18n::Text("Scrap")};
+    menu::Option out{.label = !kit ? i18n::Text("Scrap")
+        : way.vehicleKits ? (improved ? i18n::Text("Improved vehicle kits") : i18n::Text("Vehicle kits"))
+        : improved ? i18n::Text("Improved kits") : i18n::Text("Repair kits")};
     out.enabled = plan.possible && putsOutFire;
-    if (!wreck && Whole(condition)) {
+    // An improved kit still has something to do for a whole vehicle.
+    if (!wreck && Whole(condition) && !way.full.possible) {
         out.cost = i18n::Text("Nothing to repair");
         return out;
     }
@@ -157,13 +172,14 @@ inline menu::Option Describe(const Way& way, float condition, bool wreck, bool p
         out.cost = wreck ? i18n::Text("Rebuild (free)") : i18n::Text("Repair to 100% (free)");
         return out;
     }
-    if (kit) out.needs.push_back({improved ? i18n::Text("Improved repair kits") : i18n::Text("Repair kits"), way.full.kits, way.kitsHeld});
+    if (kit) out.needs.push_back({way.vehicleKits ? (improved ? i18n::Text("Improved vehicle repair kits") : i18n::Text("Vehicle repair kits"))
+                                  : improved ? i18n::Text("Improved repair kits") : i18n::Text("Repair kits"), way.full.kits, way.kitsHeld});
     else out.needs = ScrapNeeds(way.full.scrap, way.scrapHeld);
     if (!plan.possible) out.cost = !kit ? i18n::Text("Need more scrap")
         : way.full.kits == 1 ? i18n::Format("Need {} kit (have {})", way.full.kits, way.kitsHeld)
         : i18n::Format("Need {} kits (have {})", way.full.kits, way.kitsHeld);
     else if (wreck) out.cost = i18n::Text("Rebuild");
-    else if (Whole(plan.after)) out.cost = i18n::Text("Repair to 100%");
+    else if (Whole(plan.after)) out.cost = i18n::Format("Repair to {:.0f}%", plan.after * 100.0F);
     else out.cost = i18n::Format("Repairs {:.0f}%", (plan.after - condition) * 100.0F);
     if (plan.possible && !putsOutFire) out.note = i18n::Text("Too little to put the fire out");
     return out;
@@ -309,17 +325,18 @@ inline std::vector<std::uint32_t> TakeSplit(const std::vector<std::uint32_t>& he
 struct MapMark {
     std::uint32_t world = 0;
     float x = 0, y = 0, z = 0;
-    std::string label;
+    std::string label, icon;
 };
 // The map logs every marker message, so a vehicle's goes again only once it has moved this far (game units, ~3.6 m).
 inline constexpr float kMapMoveUnits = 256.0F;
 
-// Whether `now` needs sending: never sent, another worldspace, renamed, or moved past kMapMoveUnits.
-inline bool MapStale(const MapMark* sent, const MapMark& now)
+// The icon atlas may finish loading after a parked vehicle's first update.
+inline bool MapStale(const MapMark* sent, const MapMark& now, bool fastTravel = false)
 {
     if (!sent) return true;
     const float dx = now.x - sent->x, dy = now.y - sent->y, dz = now.z - sent->z;
-    return now.world != sent->world || now.label != sent->label || dx * dx + dy * dy + dz * dz > kMapMoveUnits * kMapMoveUnits;
+    const float threshold = fastTravel ? 0.0F : kMapMoveUnits;
+    return now.world != sent->world || now.label != sent->label || now.icon != sent->icon || dx * dx + dy * dy + dz * dz > threshold * threshold;
 }
 // The sound a terminal's build plays, as a vanilla workbench's craft: for a land vehicle or aircraft the steel
 // component's crafting sound (c_Steel's CUSD, UIModsComponentsMetalHeavy 020A53), for a boat the water component's

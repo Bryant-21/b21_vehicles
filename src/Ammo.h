@@ -17,6 +17,12 @@ namespace vehicles::ammo {
 // [Vehicles] bAmmo. Off: every gun refills for free.
 void SetEnabled(bool on);
 bool Enabled();
+// [Vehicles] bTankShells. Off: cannons with a catalog `shell` load and fire their cannonballs; no shell or missile is sold
+// or looted (B21_Veh_TankShellsChanceNone, both shell lists' ChanceNone, goes to 100).
+void SetShells(bool on);
+bool Shells();
+// Data loaded: the weapon vendors' ammo list (LLI_Vendor_Ammo_WeaponStore) gets the shell list.
+void StockVendors();
 // Plugin load, for fusionframework::cosave::Add.
 fusionframework::cosave::Handler CoSave();
 // Each frame (main thread): forgets what a vehicle deleted since had, before a new reference can get its form id.

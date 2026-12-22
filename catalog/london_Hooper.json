@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesLondon.esp|000940": {
-      "editor_id": "B21_VehLon_Hooper",
+      "editor_id": "B21_VehLon_Hooper", "enclosed": true,
+      "hulk_frames": {"LondonWorldSpace.esm|250C70": [90, -0.1, -0.1], "LondonWorldSpace.esm|250C6F": [90, 0.1, -0.0], "LondonWorldSpace.esm|250C6E": [90, -0.0, 0.7]},
       "build_class": "car",
       "paints": [{ "name": "Red" }, { "name": "Yellow", "swap": "B21_VehiclesLondon.esp|000941" },
         { "name": "Light Green", "swap": "B21_VehiclesLondon.esp|000942" }, { "name": "Light Blue", "swap": "B21_VehiclesLondon.esp|000943" },
@@ -24,6 +25,8 @@
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "suspension_strength": 50.9, "damping_compression": 4.36, "damping_relaxation": 2.55 }
       ],
       "rider": {
+        "floor": 23.2,
+        "footrest": { "left": [-10, -4, 23.2], "right": [10, -4, 23.2] },
         "steering": { "node": "SteeringWheel", "axis": [0.001, 0.927, -0.375], "turn_deg": 90.0,
                       "left_hand": [-16.58, 3.61, 8.88], "right_hand": [16.59, 3.56, 8.88], "grip_radius": 2.04 },
         "lean_deg_per_g": 10.0

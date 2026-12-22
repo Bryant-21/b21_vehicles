@@ -2,7 +2,7 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles76.esp|000871": {
-      "editor_id": "B21_Veh76_FlyingCar",
+      "editor_id": "B21_Veh76_FlyingCar", "enclosed": true,
       "build_class": "hover",
       "trunk": 100,
       "health": 800, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 1.5, "fuel_type": "coolant",
@@ -14,14 +14,14 @@
                  "flight": { "cruise_kmh": 160.0, "boost_kmh": 200.0, "climb": 9.0, "sink": 8.0, "turn_deg_per_s": 60.0 } },
       "boost": true,
       "boost_tuning": { "forward_max_speed": 55.0 },
-      "seats": [ { "marker": "DriverSeat", "offset": [0.0, 0.143, 0.0] }, { "marker": "RearSeat", "offset": [0.0, -0.886, 0.0] } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [0.0, 0.143, 0.0] }, { "marker": "RearSeat", "offset": [0.0, -0.886, 0.0], "dog": [-17, -29, 13.8], "dog_facing_deg": -90 } ],
       "wheels": [
         { "node": "HoverWheelFL", "axle": 0, "steers": true },
         { "node": "HoverWheelFR", "axle": 0, "steers": true },
         { "node": "HoverWheelRL", "axle": 1 },
         { "node": "HoverWheelRR", "axle": 1 }
       ],
-      "rider": { "roof": 99.2,
+      "rider": { "roof": 99.2, "floor": 12.3,
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.98, -0.2], "turn_deg": 80.0,
                       "left_hand": [-12.12, 1.4, 6.86], "right_hand": [12.12, 1.4, 6.86], "grip_radius": 2.0 },
         "lean_deg_per_g": 10.0

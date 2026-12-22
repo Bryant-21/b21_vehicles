@@ -6,13 +6,13 @@
 #include <string>
 #include <vector>
 
-// A garage's terminal (helipad, carport, motor pool, pier, or one on its own; the airship's mooring tower): Fusion UI's crafting
-// bench (fusionui::screens::workbench), as FO4's workbenches: tabs to buy a vehicle, modify or store one parked near or recall one, the
+// A garage's terminal (helipad, carport, motor pool, pier, or one on its own; the airship's mooring tower and shipyard): Fusion UI's crafting
+// bench (fusionui::screens::workbench), as FO4's workbenches: tabs to buy a vehicle, modify or store one parked near, recall or board one, the
 // tab's rows in a list, the selected one's model beside it (Repair.cpp draws it there from Shown), its price, red where the
 // player is short. Engine-free: Repair.cpp fills the pages and does what is picked.
 namespace vehicles::baymenu {
 
-enum class Tab : std::uint8_t { kBuy, kModify, kStore, kRecall };
+enum class Tab : std::uint8_t { kBuy, kModify, kStore, kRecall, kBoard };
 
 // A slot of the vehicle being modified and its options, the fitted one marked by its `detail`.
 struct Slot {
@@ -37,6 +37,8 @@ struct Pages {
     menu::Page storage;
     // The player's vehicles the terminal brings back.
     menu::Page recalls;
+    // The aircraft in a shipyard's docks, to board.
+    menu::Page board;
 };
 
 struct View {
@@ -51,6 +53,8 @@ struct View {
 struct Pick {
     Tab tab = Tab::kBuy;
     int row = -1, slot = -1, option = -1;
+    int catalogIndex = -1;
+    int OptionIndex() const { return catalogIndex >= 0 ? catalogIndex : option; }
     bool operator==(const Pick&) const = default;
 };
 
@@ -61,6 +65,8 @@ void Register(void (*picked)(Pick pick));
 void Open(View view);
 // Any thread: the pages again after a pick.
 void SetPages(Pages pages);
+// Any thread.
+void Close();
 
 // The selection whose model the menu shows and where: the screen's share from its top left and of its height. No row
 // while the menu is closed. Any thread.

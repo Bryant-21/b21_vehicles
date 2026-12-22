@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesNV.esp|00090A": {
-      "editor_id": "B21_VehNV_RocketCar",
+      "editor_id": "B21_VehNV_RocketCar", "enclosed": true,
+      "hulk_frames": {"FNV.esm|022893": [-90, 0.0, 0.1], "FNV.esm|025FDC": [-90, 1.3, -0.7], "FO3.esm|022893": [-90, 0.0, 0.1], "FO3.esm|025FDC": [-90, 1.3, -0.7], "FO3.esm|025FEC": [-90, 1.3, -0.7], "FO3.esm|0B2958": [-90, 0.0, 0.1]},
       "build_class": "strange",
       "hulks": ["FNV.esm|022893", "FNV.esm|025FDC", "FO3.esm|022893", "FO3.esm|025FDC", "FO3.esm|025FEC", "FO3.esm|0B2958"],
       "reorient": { "strength": 10.0, "damping": 4.0 },
@@ -19,7 +20,8 @@
         { "node": "WheelR", "axle": 1, "handbrake": true, "radius": 0.257, "width": 0.157, "track_offset": 0.3, "suspension_strength": 18.7,
           "damping_compression": 2.99, "damping_relaxation": 2.99 }
       ],
-      "rider": { "roof": 94.2,
+      "rider": { "roof": 94.2, "floor": 30.57,
+        "footrest": { "left": [-11, 111, 30.57], "right": [11, 111, 30.57] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.82, -0.573], "turn_deg": 80.0,
                       "left_hand": [-10.6, 3.49, 5.02], "right_hand": [10.59, 3.52, 5.02], "grip_radius": 1.23 },
         "lean_deg_per_g": 10.0

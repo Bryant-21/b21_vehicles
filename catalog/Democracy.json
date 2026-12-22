@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles.esp|000C71": {
-      "editor_id": "B21_Veh_Democracy",
+      "editor_id": "B21_Veh_Democracy", "enclosed": true,
+      "allow_power_armor": true,
       "needs_plugin": "DLCCoast.esm",
       "build_class": "flagship",
       "dock_build": { "Fallout4.esm|00000F": 6000, "Fallout4.esm|075FE4": 3 },

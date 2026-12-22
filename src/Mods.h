@@ -14,6 +14,8 @@ namespace vehicles::mods {
 // Before the catalogs' vehicles are set up (ReadVehicleData).
 void Load();
 const Library& All();
+RE::NiPointer<RE::NiNode> PlainPart(RE::NiNode& model);
+RE::NiPointer<RE::NiNode> LoadPart(const std::string& path, const Config& config, const char* where);
 
 // `vehicle`'s config with its mods fitted, `own` (its base's) with none. Any thread; what it returns is never freed.
 const Config& With(const RE::TESObjectREFR& vehicle, const Config& own);
@@ -24,9 +26,16 @@ const Config& With(const std::vector<std::string>& ids, const Config& own);
 std::vector<std::string> Of(const RE::TESObjectREFR& vehicle);
 // Fits exactly `ids`, on a vehicle nobody drives. Main thread.
 void Set(RE::TESObjectREFR& vehicle, std::vector<std::string> ids);
+// Whether the Launch Deck's runway now holds walkers. Main thread.
+bool SyncLaunchDeck(RE::TESObjectREFR& vehicle, const Config& config);
 
+bool Pending(const RE::TESObjectREFR& vehicle);
+
+// The existing nearby-reference pass also sees scriptless poles, which can skip TESObjectLoadedEvent.
+void ObserveCloth(RE::TESObjectREFR& ref);
 // Each frame (main thread), before garage::Update paints: puts the mods' parts on vehicles whose 3D (re)loaded.
 void Update();
+void ResetModels();
 // Puts `ids`' parts on a model that has never been drawn (the garage's preview) of the vehicle `own` is the config of.
 void DressModel(RE::NiAVObject& model, const Config& own, const std::vector<std::string>& ids);
 

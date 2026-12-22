@@ -3,19 +3,17 @@
 #include "RiderRules.h"
 #include "VehicleRules.h"
 
-// When a raider gang rides in on the player (NpcDrive.inl, [Vehicles] bRaiderBikers, off by default), and when what it
+// When a raider gang rides in on the player (NpcDrive.inl, [Vehicles] bRaiderEncounters), and when what it
 // leaves behind is removed. Game units (70 a metre) and seconds.
 namespace vehicles {
-// The early features' settings ([Vehicles] bRideGun, bRaiderBikers, bVehicleParts, bVehicleHealthBar,
-// bOwnVehicleHealthBar, bPassengerGuns) where the file does not say; the shipped
-// file says the same.
-inline constexpr bool kRideGunDefault = false, kRaiderBikersDefault = false, kVehiclePartsDefault = false,
-                      kVehicleHealthBarDefault = false, kOwnVehicleHealthBarDefault = false, kPassengerGunsDefault = false;
+inline constexpr bool kRideGunDefault = true, kRaiderBikersDefault = true, kVehiclePartsDefault = false,
+                      kVehicleHealthBarDefault = true, kPassengerGunsDefault = true;
 }
 
 namespace vehicles::gang {
 
 inline constexpr int kSmallest = 2, kLargest = 4;
+inline constexpr float kReserveSeconds = 5.0F, kRetreatSeconds = 4.0F, kRetreatHealth = 0.45F;
 // Outdoor play from one gang gone to the next one riding in; only moments that allow one count (MayRideIn).
 inline constexpr float kWaitShortest = 25.0F * 60.0F, kWaitLongest = 50.0F * 60.0F;
 // Not during the prologue or a new character's first steps.
@@ -31,13 +29,48 @@ inline constexpr float kLeftBehind = 10000.0F, kLeftSeconds = 60.0F;
 
 // What the player is in the middle of. `grounded`: on foot or in a ground vehicle.
 struct Moment {
-    bool commonwealth = false, settlement = false, combat = false, talking = false, grounded = true;
+    bool commonwealth = false, wastes = false, settlement = false, combat = false, talking = false, grounded = true;
     int level = 1;
 };
 
-inline bool MayRideIn(const Moment& m)
+inline bool MayManeuver(const Moment& m)
 {
-    return m.commonwealth && !m.settlement && !m.combat && !m.talking && m.grounded && m.level >= kLowestLevel;
+    return !m.settlement && !m.talking && m.grounded && m.level >= kLowestLevel;
+}
+
+inline bool MayRideIn(const Moment& m) { return (m.commonwealth || m.wastes) && !m.combat && MayManeuver(m); }
+
+inline constexpr float kFlareChance = 0.20F, kEndFight = 15.0F;
+inline constexpr int kFlareBikes = 2, kEdgeTries = 5;
+
+struct FlareClock {
+    float wait = 0, quiet = 0;
+
+    void Step(bool combat, float dt)
+    {
+        wait = std::max(0.0F, wait - dt);
+        if (quiet > 0) quiet = combat ? kEndFight : std::max(0.0F, quiet - dt);
+    }
+
+    bool Try(const Moment& m, float roll)
+    {
+        if (wait > 0 || quiet > 0 || !m.commonwealth || !m.combat || !MayManeuver(m)) return false;
+        quiet = kEndFight;
+        return roll < kFlareChance;
+    }
+};
+
+// Leave room for both bikes and the riders standing beside them, including at negative cell coordinates.
+inline Vec3 FarEdge(Vec3 player, int attempt)
+{
+    constexpr float half = kExteriorCellUnits * 0.5F, inset = 320.0F;
+    constexpr float offsets[kEdgeTries]{0, -700, 700, -1400, 1400};
+    const auto [x, y] = ExteriorCell(player);
+    const Vec3 middle{static_cast<float>(x) * kExteriorCellUnits + half, static_cast<float>(y) * kExteriorCellUnits + half, player.z};
+    const Vec3 from = player - middle;
+    const bool eastWest = std::abs(from.x) > std::abs(from.y);
+    const float across = (eastWest ? from.x : from.y) < 0 ? half - inset : inset - half;
+    return middle + (eastWest ? Vec3{across, offsets[attempt], 0} : Vec3{offsets[attempt], across, 0});
 }
 
 // `roll`: 0 up to 1.

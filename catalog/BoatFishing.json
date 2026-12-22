@@ -11,8 +11,10 @@
       "chase_distance": 1500.0,
       "boat": { "draft": 110.0, "half_beam": 150.0, "half_length": 480.0, "propeller": [0.0, -690.0, 54.0], "propeller_spin": { "node": "B21Veh_Propeller", "axis": [0.0, 1.0, 0.0], "rpm": 300.0 },
                 "thrust": 1.5, "top_speed_kmh": 30.0, "turn_deg_per_s": 25.0 },
-      "seats": [ { "marker": "Helm", "offset": [0.0, 0.0, 0.0] }, { "marker": "AftDeck", "stand": true, "offset": [-1.429, -6.429, -0.7] }, { "offset": [1.429, -6.429, -0.7], "stand": true }, { "offset": [1.429, -5.001, -0.7], "stand": true }, { "offset": [-1.429, -5.001, -0.7], "stand": true }, { "offset": [1.429, -3.572, -0.7], "stand": true }, { "offset": [-1.429, -3.572, -0.7], "stand": true } ],
-      "rider": { "lean_deg_per_g": 0.0, "roof": 393.5 },
+      "first_person_eye": [0.0, 0.0, 16.375],
+      "seats": [ { "marker": "Helm", "offset": [0.0, 0.0, -0.23395781] }, { "marker": "AftDeck", "stand": true, "offset": [-1.429, -6.429, -0.7] }, { "offset": [1.429, -6.429, -0.7], "stand": true }, { "offset": [1.429, -5.001, -0.7], "stand": true }, { "offset": [-1.429, -5.001, -0.7], "stand": true }, { "offset": [1.429, -3.572, -0.7], "stand": true }, { "offset": [-1.429, -3.572, -0.7], "stand": true } ],
+      "rider": { "lean_deg_per_g": 0.0, "roof": 393.5, "floor": 196.875,
+                 "footrest": { "left": [-12.0, 207.0, 196.875], "right": [12.0, 207.0, 196.875] } },
       "sounds": {
         "water_idle": { "start_sndr": "B21_Vehicles.esp|000C60", "rtpc": "speed", "throttle_db": [-40, 40] },
         "water": { "start_sndr": "B21_Vehicles.esp|000C61", "rtpc": "speed", "pitch": [0.8, 1.2], "throttle_db": [40, -40] }, "horn": { "start_sndr": "B21_Vehicles.esp|000836" },

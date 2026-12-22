@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_Vehicles.esp|000961": {
       "editor_id": "B21_Veh_BoatTrawler",
+      "hulk_frames": {"Fallout4.esm|11B609": [-90, -0.8, 0.1], "SeventySix.esm|11B609": [-90, -1.5, 2.3]},
       "build_class": "big_boat",
       "hulks": ["Fallout4.esm|11B609", "SeventySix.esm|11B609"],
       "trunk": 300,
@@ -11,8 +12,10 @@
       "chase_distance": 1500.0,
       "boat": { "draft": 110.0, "half_beam": 150.0, "half_length": 480.0, "propeller": [0.0, -596.0, 75.0], "propeller_spin": { "node": "B21Veh_Propeller", "axis": [0.0, 1.0, 0.0], "rpm": 300.0 },
                 "thrust": 1.5, "top_speed_kmh": 30.0, "turn_deg_per_s": 25.0 },
-      "seats": [ { "marker": "Helm", "offset": [0.0, 0.0, 0.0] }, { "marker": "AftDeck", "stand": true, "offset": [-1.429, -7.571, -0.751] }, { "offset": [1.429, -7.572, -0.752], "stand": true }, { "offset": [1.429, -6.144, -0.752], "stand": true }, { "offset": [-1.429, -6.144, -0.752], "stand": true }, { "offset": [1.429, -4.715, -0.752], "stand": true }, { "offset": [-1.429, -4.715, -0.752], "stand": true } ],
-      "rider": { "lean_deg_per_g": 0.0, "roof": 390.1 },
+      "first_person_eye": [0.0, 0.0, 16.5],
+      "seats": [ { "marker": "Helm", "offset": [0.0, 0.0, -0.23574375] }, { "marker": "AftDeck", "stand": true, "offset": [-1.429, -7.571, -0.751] }, { "offset": [1.429, -7.572, -0.752], "stand": true }, { "offset": [1.429, -6.144, -0.752], "stand": true }, { "offset": [-1.429, -6.144, -0.752], "stand": true }, { "offset": [1.429, -4.715, -0.752], "stand": true }, { "offset": [-1.429, -4.715, -0.752], "stand": true } ],
+      "rider": { "lean_deg_per_g": 0.0, "roof": 390.1, "floor": 209.75,
+                 "footrest": { "left": [-12.0, 237.0, 209.75], "right": [12.0, 237.0, 209.75] } },
       "sounds": {
         "water_idle": { "start_sndr": "B21_Vehicles.esp|000C60", "rtpc": "speed", "throttle_db": [-40, 40] },
         "water": { "start_sndr": "B21_Vehicles.esp|000C61", "rtpc": "speed", "pitch": [0.8, 1.2], "throttle_db": [40, -40] },

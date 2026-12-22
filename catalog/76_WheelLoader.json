@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles76.esp|000876": {
-      "editor_id": "B21_Veh76_WheelLoader",
+      "editor_id": "B21_Veh76_WheelLoader", "enclosed": true,
+      "hulk_frames": {"SeventySix.esm|004EB1": [0, 0.0, -0.0]},
       "build_class": "heavy",
       "hulks": ["SeventySix.esm|004EB1"],
       "paints": [{ "name": "Yellow" }, { "name": "Black", "swap": "SeventySix.esm|06713E" }, { "name": "Red", "swap": "SeventySix.esm|067141" }, { "name": "Blue", "swap": "SeventySix.esm|34D510" }, { "name": "Rusty", "swap": "SeventySix.esm|06714C" }],
@@ -19,7 +20,7 @@
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.25 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.25 }
       ],
-      "rider": { "roof": 316.0,
+      "rider": { "roof": 316.0, "floor": 197.4, "footrest": { "left": [-8, 81, 197.4], "right": [8, 81, 197.4] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.407, -0.914], "turn_deg": 90.0,
                       "left_hand": [-15.44, 8.14, 3.62], "right_hand": [15.44, 8.14, 3.62], "grip_radius": 0.9 },
         "lean_deg_per_g": 10.0

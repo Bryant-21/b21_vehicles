@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles76.esp|00087C": {
-      "editor_id": "B21_Veh76_ShuttleBus",
+      "editor_id": "B21_Veh76_ShuttleBus", "enclosed": true,
+      "hulk_frames": {"SeventySix.esm|196D44": [-90, 0.0, 0.2], "SeventySix.esm|196D46": [-90, 0.0, 0.5], "SeventySix.esm|196D48": [-90, 0.0, 0.5], "SeventySix.esm|3B523F": [-90, 0.0, 0.5], "SeventySix.esm|7283E2": [-90, 0.0, 0.5], "SeventySix.esm|2FFF36": [-90, 2.1, -1.1]},
       "build_class": "big_road",
       "paints": [{ "name": "Whitespring" }, { "name": "White", "swap": "B21_Vehicles76.esp|0008D0" }, { "name": "Green", "swap": "B21_Vehicles76.esp|0008D1" }, { "name": "School", "swap": "B21_Vehicles76.esp|0008D2" }],
       "reorient": { "strength": 10.0, "damping": 4.0 },
@@ -13,7 +14,7 @@
         "SeventySix.esm|7283E2", "SeventySix.esm|2FFF36"],
       "chase_distance": 1100.0,
       "first_person_eye": [0.0, -13.0, -3.0],
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.739, 1.746, 1.176] }, { "marker": "PassengerSeat", "offset": [0.857, 0.714, 1.063] }, { "offset": [-0.858, 0.714, 1.063] }, { "offset": [0.857, -0.286, 1.063] }, { "offset": [-0.858, -0.286, 1.063] }, { "offset": [0.857, -1.286, 1.063] }, { "offset": [-0.858, -1.286, 1.063] }, { "offset": [0.857, -2.214, 1.063] }, { "offset": [-0.858, -2.214, 1.063] } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.739, 1.746, 1.176] }, { "marker": "PassengerSeat", "offset": [0.857, 0.714, 1.063], "dog": [0, 72, 77.9] }, { "offset": [-0.858, 0.714, 1.063], "footrest": { "left": [-63, 86, 76.4], "right": [-47, 86, 76.4] } }, { "offset": [0.857, -0.286, 1.063] }, { "offset": [-0.858, -0.286, 1.063] }, { "offset": [0.857, -1.286, 1.063] }, { "offset": [-0.858, -1.286, 1.063] }, { "offset": [0.857, -2.214, 1.063], "floor": 87.1, "footrest": { "left": [50, -118, 87.1], "right": [70, -118, 87.1] } }, { "offset": [-0.858, -2.214, 1.063], "floor": 87.1, "footrest": { "left": [-70, -118, 87.1], "right": [-50, -118, 87.1] } } ],
       "back": true,
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0 },
@@ -23,7 +24,7 @@
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "width": 0.646, "suspension_strength": 47.19,
           "damping_compression": 8.49, "damping_relaxation": 8.49 }
       ],
-      "rider": { "roof": 243.4,
+      "rider": { "roof": 243.4, "floor": 76.4, "footrest": { "left": [-61.7, 158, 76.4], "right": [-41.7, 158, 76.4] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.443, -0.896], "turn_deg": 120.0,
                       "left_hand": [-13.17, 6.82, 3.37], "right_hand": [13.17, 6.81, 3.37], "grip_radius": 1.14 },
         "lean_deg_per_g": 10.0

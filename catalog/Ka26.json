@@ -2,25 +2,33 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles.esp|0009A0": {
-      "editor_id": "B21_Veh_Ka26",
+      "editor_id": "B21_Veh_Ka26", "enclosed": true,
+      "hulk_frames": {"B21_VehicleWrecks_Commonwealth.esl|000830": [0, 0.4, 1.6], "B21_VehicleWrecks_FarHarbor.esl|000830": [0, 0.4, 1.6], "B21_VehicleWrecks_NukaWorld.esl|000830": [0, 0.4, 1.6]},
       "hulks": ["B21_VehicleWrecks_Commonwealth.esl|000830", "B21_VehicleWrecks_FarHarbor.esl|000830", "B21_VehicleWrecks_NukaWorld.esl|000830"],
       "build_class": "light_aircraft",
-      "paints": [{ "name": "White" }, { "name": "Red", "swap": "B21_Vehicles.esp|0009A1" }, { "name": "Orange", "swap": "B21_Vehicles.esp|0009A2" },
+      "paints": [{ "name": "Rusted" }, { "name": "White", "swap": "B21_Vehicles.esp|0009AD" },
+        { "name": "Red", "swap": "B21_Vehicles.esp|0009A1" }, { "name": "Orange", "swap": "B21_Vehicles.esp|0009A2" },
         { "name": "Yellow", "swap": "B21_Vehicles.esp|0009A3" }, { "name": "Green", "swap": "B21_Vehicles.esp|0009A4" }, { "name": "Blue", "swap": "B21_Vehicles.esp|0009A5" },
         { "name": "Sky Blue", "swap": "B21_Vehicles.esp|0009A6" }, { "name": "Grey", "swap": "B21_Vehicles.esp|0009A7" }, { "name": "Black", "swap": "B21_Vehicles.esp|0009A8" },
         { "name": "Army", "swap": "B21_Vehicles.esp|0009A9" }, { "name": "Blue Stripe", "swap": "B21_Vehicles.esp|0009AA" },
-        { "name": "Red Rocket", "swap": "B21_Vehicles.esp|0009AB" }, { "name": "Poseidon Energy", "swap": "B21_Vehicles.esp|0009AC" }],
+        { "name": "Red Rocket", "swap": "B21_Vehicles.esp|0009AB" }, { "name": "Poseidon Energy", "swap": "B21_Vehicles.esp|0009AC" },
+        { "name": "Red Shift", "swap": "B21_Vehicles.esp|0009AE" }],
       "trunk": 100,
       "health": 1200, "explosion": "Fallout4.esm|023D3B", "wreck": "B21_Vehicles.esp|000BE0", "fuel_rate": 1.5, "fuel_type": "coolant",
       "repair": { "steel": 25, "rubber": 6, "oil": 8, "gears": 8, "screws": 12, "circuitry": 5 },
       "chase_distance": 1100.0,
       "first_person_eye": [0.0, -17.0, -3.0],
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.371, 1.714, 0.493] }, { "marker": "PassengerSeat", "offset": [0.371, 1.714, 0.493] }, { "offset": [0.372, 0.714, 0.207] }, { "offset": [-0.371, 0.714, 0.207] } ],
+      "seats": [
+        { "marker": "DriverSeat", "offset": [-0.371, 1.714, 0.493] },
+        { "marker": "PassengerSeat", "offset": [0.371, 1.714, 0.493], "footrest": { "left": [15.0, 176.0, 66.0], "right": [37.0, 176.0, 66.0] } },
+        { "offset": [0.5, 0.714, 0.258], "facing_deg": -90, "floor": 39.7, "footrest": { "left": [-5.0, 40.0, 39.7], "right": [-5.0, 60.0, 41.4] } },
+        { "offset": [-0.5, -0.17, 0.22], "facing_deg": 90, "floor": 36.3, "footrest": { "left": [5.0, -2.0, 38.55], "right": [5.0, -22.0, 37.7] }, "dog": [31.0, -42.0, 37.8] }
+      ],
       "rider": {
         "steering": { "node": "Stick", "axis": [0.0, 1.0, 0.0], "turn_deg": 10.0, "pitch_deg": 10.0,
                       "left_hand": [0.0, -13.0, 31.5], "right_hand": [0.0, -13.0, 40.0],
                       "left_grip": [0.0, 0.0, -1.0], "right_grip": [0.0, 0.0, -1.0], "grip_radius": 1.5 },
-        "feet": { "left": [-37.0, 176.0, 66.0], "right": [-15.0, 176.0, 66.0] }
+        "floor": 66.0, "footrest": { "left": [-37.0, 176.0, 66.0], "right": [-15.0, 176.0, 66.0] }
       },
       "dock": { "mark": [0.0, 350.0, -300.0], "level": true },
       "dock_build": { "Fallout4.esm|00000F": 1000 },

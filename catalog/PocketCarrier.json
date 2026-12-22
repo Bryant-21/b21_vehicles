@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles.esp|000FB0": {
+      "editor_id": "B21_Veh_PocketCarrier", "enclosed": true,
+      "allow_power_armor": true, "one": true,
+      "build_class": "flagship",
+      "dock_build": { "Fallout4.esm|00000F": 7000, "Fallout4.esm|075FE4": 4 },
+      "trunk": 200,
+      "health": 10000, "explosion": "Fallout4.esm|023D3B", "wreck": "B21_Vehicles.esp|000FB1", "fuel_rate": 2.0,
+      "repair": { "steel": 100, "rubber": 8, "oil": 12, "gears": 14, "screws": 20, "circuitry": 12 }, "repair_kits": { "basic": 0, "improved": 2 },
+      "hide_driver": true,
+      "first_person": false,
+      "chase_distance": 5400.0,
+      "sounds": {
+        "motor": { "start_sndr": "Fallout4.esm|18C255", "rtpc": "throttle", "pitch": [0.95, 1.25] },
+        "flight": { "start_sndr": "Fallout4.esm|0A0F4B", "rtpc": "throttle", "pitch": [1.0, 1.2] }
+      },
+      "seats": [ { "marker": "Helm", "offset": [0.0, 0.0, 0.0] },
+                 { "offset": [-2.0574, -2.286, 0.0], "stand": true, "floor": 0.0 }, { "offset": [2.0574, -2.286, 0.0], "stand": true, "floor": 0.0 } ],
+      "airship": {
+        "cruise_kmh": 85.0, "boost_kmh": 135.0, "accel": 1.8, "climb": 8.0, "sink": 6.0, "vertical": 3.0, "turn_deg_per_s": 8.0, "turn_accel_deg_per_s2": 4.0,
+        "hull_min": [-900.0, -2400.0, -315.0], "hull_max": [900.0, 985.0, 1221.0],
+        "exit": [0.0, -200.0, 20.0],
+        "cabin": { "door": [0.0, -425.0, 0.0, 0.0], "deck": [0.0, -245.0, 6.0, 180.0],
+                   "hatch": "B21_VehiclesPrydwen.esp|004203", "exits": ["B21_VehiclesPrydwen.esp|004204"],
+                   "marker": "B21_VehiclesPrydwen.esp|004205", "arrival": "B21_VehiclesPrydwen.esp|004206" },
+        "top_deck": [0.0, 400.0, 1240.0, 180.0],
+        "docks": [ { "at": [0.0, -800.0, 1220.0, 0.0], "exit": [0.0, 400.0, 1240.0], "deck": true, "launch": true } ],
+        "jets": { "ahead_deg": 75.0, "nodes": [ { "node": "JetFR", "axis": [1.0, 0.0, 0.0] }, { "node": "JetFL", "axis": [1.0, 0.0, 0.0] },
+                                                { "node": "JetAR", "axis": [1.0, 0.0, 0.0] }, { "node": "JetAL", "axis": [1.0, 0.0, 0.0] } ] },
+        "props": { "rpm": 108, "nodes": [ { "node": "BigProp01", "axis": [0.0, 1.0, 0.0] }, { "node": "BigProp002", "axis": [0.0, 1.0, 0.0] },
+                                          { "node": "BigProp003", "axis": [0.0, 1.0, 0.0] }, { "node": "BigProp004", "axis": [0.0, 1.0, 0.0] } ] }
+      }
+    }
+  }
+}

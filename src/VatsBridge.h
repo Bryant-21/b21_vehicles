@@ -7,12 +7,16 @@
 
 namespace RE { class TESObjectREFR; }
 
-// [Vehicles] bVehicleParts: a shot part of a catalog vehicle (PartRules.h) takes its share of the damage and comes off at
+// [Vehicles] bVehiclePartDamage: a shot part of a catalog vehicle (PartRules.h) takes its share of the damage and comes off at
 // its share of the vehicle's health, and VATS targets the vehicles others drive and their parts. Which parts are off is kept in the co-save until a repair. Main thread, except
 // the hit queue and the co-save handler.
 namespace vehicles::vats {
 // Main thread. The first time on installs the hooks; off, every part is back on and forgotten.
 void SetEnabled(bool on);
+// Before loading another save, while the old references and their hidden parts are still available.
+void ResetParts();
+// Even with optional part damage off, the Gunner crew's hull is a target.
+void SetCrewTarget(std::uint32_t id);
 // Plugin load, for fusionframework::cosave::Add.
 fusionframework::cosave::Handler CoSave();
 // Every frame: the parts the hits since the last frame took off, and the ones off kept hidden on a reloaded 3D.

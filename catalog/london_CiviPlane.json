@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesLondon.esp|000CA0": {
-      "editor_id": "B21_VehLon_CiviPlane",
+      "editor_id": "B21_VehLon_CiviPlane", "enclosed": true,
+      "hulk_frames": {"LondonWorldSpace.esm|192C9B": [0, -0.2, 0.3]},
       "build_class": "light_aircraft",
       "trunk": 100,
       "health": 1000, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 1.2, "fuel_type": "coolant",

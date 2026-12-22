@@ -7,6 +7,8 @@
 #include "GarageRules.h"
 #include "Gunfire.h"
 #include "Loot.h"
+#include "Mods.h"
+#include "Owned.h"
 #include "Repair.h"
 #include "Settings.h"
 #include "VehicleMenu.h"
@@ -153,9 +155,48 @@ void ApplySwap(RE::NiAVObject& root, std::uint32_t swapId)
     queue(tasks, &root, swap, std::numeric_limits<float>::max(), true, true);
 }
 
+void PaintHelmet(RE::NiAVObject& root, std::uint32_t swapId)
+{
+    using PaintModelFn = const char* (*)(std::uint32_t, const char*);
+    static const auto resolve = [] {
+        const auto core = REX::W32::GetModuleHandleW(L"FusionFramework.dll");
+        return core ? reinterpret_cast<PaintModelFn>(REX::W32::GetProcAddress(core, "FusionFramework_PaintModel")) : nullptr;
+    }();
+    const auto* path = swapId && resolve ? resolve(swapId, "B21_Vehicles\\LibertyPrime01.nif#HEAD") : nullptr;
+    auto* current = root.GetObjectByName(kPrimeHelmet);
+    if (!path && !current) return;
+    auto* inside = root.GetObjectByName("Internals:2");
+    auto* outside = root.GetObjectByName("Externals:3");
+    auto* bone = root.GetObjectByName("HEAD");
+    if (!inside || !outside || !bone || !bone->IsNode()) return;
+    if (current) {
+        if (!path) {
+            inside->SetAppCulled(current->GetAppCulled());
+            outside->SetAppCulled(current->GetAppCulled());
+            bone->IsNode()->DetachChild(current);
+        }
+        return;
+    }
+    auto model = LoadModel(path);
+    if (!model || model->children.empty()) return;
+    auto helmet = mods::PlainPart(*model);
+    helmet->name = kPrimeHelmet;
+    helmet->SetAppCulled(inside->GetAppCulled());
+    // The garage loads a hidden model. AttachChild would cache every shape as hidden (see mods::DressModel).
+    constexpr std::uint64_t kAppCulled = 1;
+    const auto hidden = root.flags.flags & kAppCulled;
+    root.flags.flags &= ~kAppCulled;
+    bone->IsNode()->AttachChild(helmet.get(), true);
+    inside->SetAppCulled(true);
+    outside->SetAppCulled(true);
+    UpdateNode(&root);
+    root.flags.flags |= hidden;
+}
+
 // Paints `root` with `swapId` and keeps the first property it swapped as the witness.
 void PaintRoot(Dressed& held, RE::NiAVObject& root, std::uint32_t swapId)
 {
+    PaintHelmet(root, swapId);
     ApplySwap(root, swapId);
     held.root.reset(&root);
     held.witness.reset();
@@ -235,20 +276,20 @@ void Repaint(RE::TESObjectREFR* ref, Dressed& held, std::uint32_t from, std::uin
 // One entry of the open menu: its view and what it does.
 struct Item {
     menu::Entry entry;
-    void (*chosen)(RE::TESObjectREFR&) = nullptr;
-    MenuPage (*page)(RE::TESObjectREFR&) = nullptr;
-    bool (*take)(RE::TESObjectREFR&, std::size_t) = nullptr;
+    std::function<void(RE::TESObjectREFR&)> chosen;
+    std::function<MenuPage(RE::TESObjectREFR&)> page;
+    std::function<bool(RE::TESObjectREFR&, std::size_t)> take;
 };
 
 // A vehicle's own entries, then the other features' that show for `ref`; with no config (a world wreck) theirs only.
 std::vector<Item> Entries(RE::TESObjectREFR& ref, const Config* config)
 {
     std::vector<Item> items;
-    for (const auto entry : config ? MenuEntries(*config, Wrecked(ref)) : std::vector<Entry>{}) {
+    for (const auto entry : config ? MenuEntries(*config, Wrecked(ref), HasCoats(*config) && owned::Owns(ref)) : std::vector<Entry>{}) {
         switch (entry) {
         case Entry::kCustomize: items.push_back({{i18n::Text("Customize"), menu::Kind::kCustomize}}); break;
         case Entry::kRename: items.push_back({{i18n::Text("Rename"), menu::Kind::kRename}}); break;
-        case Entry::kTrunk: items.push_back({{i18n::Text("Trunk"), menu::Kind::kPick}, &OpenTrunk}); break;
+        case Entry::kTrunk: items.push_back({{IsCreature(*config) ? i18n::Text("Saddlebags") : i18n::Text("Trunk"), menu::Kind::kPick}, &OpenTrunk}); break;
         }
     }
     for (const auto& other : others)
@@ -256,7 +297,7 @@ std::vector<Item> Entries(RE::TESObjectREFR& ref, const Config* config)
     return items;
 }
 
-enum class Row : std::uint8_t { kHorn, kDrive };
+enum class Row : std::uint8_t { kHorn, kDrive, kCoat };
 
 // The open menu's vehicle, entries and Customize rows (main thread).
 struct Open {
@@ -311,6 +352,10 @@ void Change(int row, int value)
     if (!config || row < 0 || static_cast<std::size_t>(row) >= open.rows.size() || value < 0) return;
     const auto index = static_cast<std::size_t>(value);
     const auto kind = open.rows[static_cast<std::size_t>(row)];
+    if (kind == Row::kCoat) {
+        if (HasCoats(*config) && owned::Owns(*ref) && !Wrecked(*ref)) SetPaint(*ref, index);
+        return;
+    }
     if (kind == Row::kDrive) {
         if (index >= kDriveRow.size()) return;
         // Taken by the drive's next frame (DriveShare).
@@ -338,7 +383,8 @@ std::string vehicleLabel, salvageLabel;
 // (a world wreck's Restore and Loot) reads R) Salvage.
 std::string_view Label(RE::TESObjectREFR& ref)
 {
-    if (VehicleConfig(ref)) return vehicleLabel;
+    if (VehicleConfig(ref) || std::ranges::any_of(others, [&](const MenuEntry& other) { return other.vehicle && other.shown(ref); }))
+        return vehicleLabel;
     std::string_view found;
     for (const auto& other : others)
         if (other.shown(ref)) {
@@ -378,7 +424,7 @@ std::string_view OfferChoice(RE::TESObjectREFR& picked, std::uint32_t listedChoi
 void Chosen(RE::TESObjectREFR& ref)
 {
     // Not a vehicle, with one entry that runs at once (a pump's Collect): no menu.
-    if (!VehicleConfig(ref))
+    if (!VehicleConfig(ref) && Label(ref) != vehicleLabel)
         if (auto items = Entries(ref, nullptr); items.size() == 1 && items[0].chosen && !items[0].page) return items[0].chosen(ref);
     ShowMenu(ref);
 }
@@ -518,6 +564,8 @@ void Update()
 {
     const std::scoped_lock guard(lock);
     if (std::exchange(reverted, false)) {
+        for (auto& [id, held] : painted)
+            if (held.body.root) PaintHelmet(*held.body.root, 0);
         painted.clear();
         reloading.clear();
     }
@@ -547,10 +595,11 @@ void Update()
             it = picks.erase(it);
             continue;
         }
-        if (ref && !VehicleConfig(*ref)) ref = nullptr;
+        const auto* config = ref ? VehicleConfig(*ref) : nullptr;
+        if (!config) ref = nullptr;
         auto& held = painted[id];
-        // A wreck is its hulk model, which no paint fits.
-        Dress(ref, held.body, ref && !Wrecked(*ref) ? it->second.paint : 0);
+        // A downed mount keeps its own skin while wrecks use separate hulk models.
+        Dress(ref, held.body, ref && (!Wrecked(*ref) || HasCoats(*config)) ? it->second.paint : 0);
         Dress(ref && it->second.trailerPaint ? TrailerFor(*ref) : nullptr, held.trailer, it->second.trailerPaint);
         ++it;
     }
@@ -584,7 +633,13 @@ void ShowMenu(RE::TESObjectREFR& vehicle)
         menu::Open(std::move(view));
         return;
     }
-    if (config->sounds.contains("horn")) {
+    if (HasCoats(*config)) {
+        menu::Row r{i18n::Text("Coat")};
+        for (const auto& coat : config->paints) r.values.push_back(i18n::Text(coat.name));
+        r.index = static_cast<int>(PaintIndex(vehicle));
+        view.rows.push_back(std::move(r));
+        open.rows.push_back(Row::kCoat);
+    } else if (config->sounds.contains("horn")) {
         menu::Row r{i18n::Text("Horn"), {i18n::Text("Default")}};
         for (std::size_t i = 1; i <= kHorns.size(); ++i) {
             r.values.push_back(i18n::Text(kHorns[i - 1].name));
@@ -635,6 +690,7 @@ std::size_t TrailerPaintIndex(const RE::TESObjectREFR& vehicle)
 void PaintModel(RE::NiAVObject& model, const Paint& paint)
 {
     const auto* swap = RE::TESForm::GetFormByID<RE::BGSMaterialSwap>(SwapId(paint));
+    PaintHelmet(model, swap ? swap->GetFormID() : 0);
     // Not queued and no render passes cleared (SwapLands): a model never drawn has none.
     if (swap && originalApplySwap) originalApplySwap(&model, swap, std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), nullptr);
 }

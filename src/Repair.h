@@ -18,16 +18,23 @@ class TESObjectREFR;
 // into a working vehicle, painted the hulk's colour, for more scrap and, for some, Fusion Cores. The other Restore,
 // on a vehicle painted post-war (GarageRules.h Prewar), repaints it pre-war for paint cans, acid and coolant. Main thread.
 namespace vehicles::repair {
+std::uint32_t TakeFuelOil(RE::TESObjectREFR& vehicle, std::uint32_t wanted, bool scrapJunk);
 // kGameDataReady, after vehicles::Load: the vehicle menu's Repair entry, shown on a damaged vehicle or a wreck, and
 // Restore, shown on a world wreck (a precombined one, which has no pick of its own, is aimed at by its bounds).
 void Register();
+// Swaps the vehicle items the player bought from the traveling trader for the vehicles. False when one had no room.
+bool DeliverFromTrader(RE::TESObjectREFR& truck);
 // vehicles::Load, from [Vehicles] fRestoreCost: scales RestoreBill.
 void SetRestoreScale(float scale);
 // From [Vehicles] bPrecombinedWrecks: off, a precombined wreck is no Wreck, so it gets no prompt at all.
 void SetPrecombined(bool on);
+// From [Vehicles] bHidePrecombinedWrecks: on, restoring a precombined wreck hides it (FusionFramework's precombined
+// service) and puts the vehicle in its place.
+void SetHidePrecombined(bool on);
 enum class RestoreWrecks { kAll, kBikes, kNone };
 // From [Vehicles] sRestoreWrecks: all, bikes or none; anything else is all.
 void SetRestoreWrecks(std::string_view which);
+bool Precombined(const RE::TESObjectREFR& ref);
 // The vehicle a placed vanilla wreck stands for: one of the catalogs' hulks, not disabled or deleted. A precombined one
 // is restored beside itself (it cannot be hidden) and aimed at by its bounds (Repair.cpp).
 RE::TESFurniture* Wreck(RE::TESObjectREFR& wreck);
@@ -40,6 +47,7 @@ void OpenBayTerminal(RE::TESObjectREFR& bay);
 void UpdateBayModel();
 // Its health as a share of full (0 a wreck), for a bar; 1 with health off or for anything but a vehicle.
 float Condition(const RE::TESObjectREFR& vehicle);
+void HealMount(RE::TESObjectREFR& vehicle);
 // The Repair page for `vehicle` now: its condition (Status), then a row per way (Describe): each B21_CND kit (when
 // B21_CND is loaded), then scrap. Empty with health off or for anything but a vehicle.
 menu::Page Page(RE::TESObjectREFR& vehicle);

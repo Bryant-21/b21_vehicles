@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesLondon.esp|000B20": {
-      "editor_id": "B21_VehLon_Bedford",
+      "editor_id": "B21_VehLon_Bedford", "enclosed": true,
+      "hulk_frames": {"LondonWorldSpace.esm|1C182C": [-90, 0.0, -0.0], "LondonWorldSpace.esm|25EDE5": [-90, -1.0, 5.8]},
       "build_class": "big_road",
       "paints": [{ "name": "Blue" }, { "name": "Green", "swap": "LondonWorldSpace.esm|25EDE7" },
         { "name": "Red", "swap": "LondonWorldSpace.esm|25EDE8" }],
@@ -13,7 +14,7 @@
       "hulks": ["LondonWorldSpace.esm|1C182C", "LondonWorldSpace.esm|25EDE5"],
       "chase_distance": 1100.0,
       "first_person_eye": [0.0, -11.0, -2.4],
-      "seats": [ { "offset": [-0.843, 3.629, 1.243] }, { "offset": [0.843, 3.629, 1.243] }, { "offset": [0.229, 3.629, 1.243] } ],
+      "seats": [ { "offset": [-0.843, 3.629, 1.243] }, { "offset": [0.843, 3.629, 1.243], "footrest": { "left": [49, 294, 80.0], "right": [69, 294, 80.0] }, "dog": [58, 277, 132.5] }, { "offset": [0.229, 3.629, 1.243], "footrest": { "left": [6, 294, 80.0], "right": [26, 294, 80.0] } } ],
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0, "width": 0.364, "suspension_strength": 40.08,
           "damping_compression": 7.21, "damping_relaxation": 7.21 },
@@ -22,7 +23,8 @@
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.5 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5 }
       ],
-      "rider": { "roof": 220.6,
+      "rider": { "roof": 220.6, "floor": 80.0,
+        "footrest": { "left": [-69, 294, 80.0], "right": [-49, 294, 80.0] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.422, -0.907], "turn_deg": 100.0,
                       "left_hand": [-15.33, 8.03, 3.73], "right_hand": [15.33, 8.03, 3.73], "grip_radius": 1.71 },
         "lean_deg_per_g": 10.0

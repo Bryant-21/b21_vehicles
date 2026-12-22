@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesNV.esp|000940": {
-      "editor_id": "B21_VehNV_CityLiner",
+      "editor_id": "B21_VehNV_CityLiner", "enclosed": true,
+      "hulk_frames": {"FO3.esm|014E79": [180, -0.0, 0.0], "FO3.esm|003A18": [180, 0.1, 2.2]},
       "build_class": "big_road",
       "hulks": ["FO3.esm|014E79", "FO3.esm|003A18"],
       "reorient": { "strength": 10.0, "damping": 4.0 },

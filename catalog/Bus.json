@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles.esp|000950": {
-      "editor_id": "B21_Veh_Bus",
+      "editor_id": "B21_Veh_Bus", "enclosed": true,
+      "hulk_frames": {"Fallout4.esm|2041B8": [-90, -0.0, 1.4], "Fallout4.esm|2041B9": [-90, -0.1, -0.1], "Fallout4.esm|2041B7": [-90, -0.0, 0.6], "Fallout4.esm|21509B": [-90, -0.1, 0.7], "DLCNukaWorld.esm|00A568": [-90, -0.1, 0.8], "DLCNukaWorld.esm|00A56B": [-90, -0.1, 0.1], "DLCNukaWorld.esm|00A569": [-90, -0.1, 1.1], "DLCNukaWorld.esm|013425": [-90, 0.1, -1.4], "DLCNukaWorld.esm|01342A": [-90, 0.1, -1.4], "DLCNukaWorld.esm|01342B": [-90, 0.1, -1.4], "DLCNukaWorld.esm|01342C": [-90, -0.1, -1.7], "DLCNukaWorld.esm|013432": [-90, -0.1, -1.7], "DLCNukaWorld.esm|013433": [-90, -0.1, -1.7], "SeventySix.esm|2041B8": [-90, -0.0, 0.2], "SeventySix.esm|2041B9": [-90, -0.0, 0.1], "SeventySix.esm|2041B7": [-90, -0.0, 0.4], "SeventySix.esm|21509B": [-90, -0.1, 0.4], "SeventySix.esm|52206F": [-90, -0.1, 0.7], "SeventySix.esm|112998": [-90, -0.1, 2.7], "SeventySix.esm|112999": [-90, -0.1, 0.8], "SeventySix.esm|11299A": [-90, -0.1, 0.5], "SeventySix.esm|112EC5": [-90, 0.0, -1.0], "SeventySix.esm|112EC7": [-90, 0.0, -1.0], "SeventySix.esm|112EC8": [-90, -0.0, -1.5]},
       "build_class": "big_road",
       "reorient": { "strength": 10.0, "damping": 4.0 },
       "trunk": 600, "paints": [{ "name": "Rusty" }, { "name": "Rusty School", "swap": "B21_Vehicles.esp|000952" }],
@@ -17,7 +18,17 @@
         "SeventySix.esm|112EC5", "SeventySix.esm|112EC7", "SeventySix.esm|112EC8"],
       "chase_distance": 1400.0,
       "first_person_eye": [0.0, -13.0, -3.0], "first_person_pitch": 5,
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.559, 4.96, 1.901] }, { "marker": "PassengerSeat", "offset": [1.0, 3.429, 1.697] }, { "offset": [-1.145, 3.431, 1.697] }, { "offset": [1.141, 2.285, 1.697] }, { "offset": [-1.145, 2.285, 1.697] }, { "offset": [1.141, -1.572, 1.697] }, { "offset": [-1.145, -1.572, 1.697] }, { "offset": [1.141, -2.715, 1.697] }, { "offset": [-1.145, -2.715, 1.697] }, { "offset": [1.141, -3.858, 1.697] }, { "offset": [-1.145, -3.858, 1.697] } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.559, 4.96, 1.901] },
+        { "marker": "PassengerSeat", "offset": [1.23, 3.429, 1.697], "facing_deg": -90, "dog": [10, 240, 125.4] },
+        { "offset": [-1.23, 3.431, 1.697], "facing_deg": 90 },
+        { "offset": [1.23, 2.285, 1.697], "facing_deg": -90 },
+        { "offset": [-1.23, 2.285, 1.697], "facing_deg": 90 },
+        { "offset": [1.23, -1.572, 1.697], "facing_deg": -90 },
+        { "offset": [-1.23, -1.572, 1.697], "facing_deg": 90 },
+        { "offset": [1.23, -2.715, 1.697], "facing_deg": -90 },
+        { "offset": [-1.23, -2.715, 1.697], "facing_deg": 90 },
+        { "offset": [1.23, -3.858, 1.697], "facing_deg": -90 },
+        { "offset": [-1.23, -3.858, 1.697], "facing_deg": 90 } ],
       "back": true,
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0, "suspension_strength": 17.91,
@@ -32,6 +43,7 @@
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5 }
       ],
       "rider": { "roof": 294.0,
+        "floor": 123.9, "footrest": { "left": [-50.1, 382, 123.9], "right": [-28.1, 382, 123.9] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.501, -0.865], "turn_deg": 120.0,
                       "left_hand": [-13.29, 6.65, 3.85], "right_hand": [13.29, 6.63, 3.85], "grip_radius": 1.27 },
         "lean_deg_per_g": 10.0

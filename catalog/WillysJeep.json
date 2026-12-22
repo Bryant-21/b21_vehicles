@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles.esp|000FB2": {
+      "editor_id": "B21_Veh_WillysJeep",
+      "hulks": ["B21_VehicleWrecks_Commonwealth.esl|000834"],
+      "wreck_loot": "B21_Vehicles.esp|000FD1",
+      "build_class": "car",
+      "paints": [{ "name": "Clean" },
+        { "name": "Rusted", "swap": "B21_Vehicles.esp|000FCC" },
+        { "name": "Dirty", "swap": "B21_Vehicles.esp|000FC3" },
+        { "name": "Enclave", "swap": "B21_Vehicles.esp|000FC4" },
+        { "name": "Minutemen", "swap": "B21_Vehicles.esp|000FC5" },
+        { "name": "Brotherhood", "swap": "B21_Vehicles.esp|000FC6" },
+        { "name": "NCR", "swap": "B21_Vehicles.esp|000FC7" },
+        { "name": "Caesar's Legion", "swap": "B21_Vehicles.esp|000FC8" },
+        { "name": "Gunners", "swap": "B21_Vehicles.esp|000FC9" },
+        { "name": "U.S. Army", "swap": "B21_Vehicles.esp|000FCA" },
+        { "name": "B21", "swap": "B21_Vehicles.esp|000FCB" },
+        { "name": "Red Shift", "swap": "B21_Vehicles.esp|000FCE" }],
+      "reorient": { "strength": 10.0, "damping": 4.0 },
+      "trunk": 100,
+      "health": 800, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 1.0, "fuel_type": "oil",
+      "wreck": "B21_Vehicles.esp|000FB3", "repair": { "steel": 16, "rubber": 8, "oil": 4, "gears": 4, "screws": 8, "circuitry": 2 },
+      "chase_distance": 535.0,
+      "flood_depth": 78.0,
+      "first_person_eye": [0.0, -11.0, -1.0], "first_person_pitch": 8.0,
+      "seats": [ { "offset": [-0.38, -0.45, 0.44] },
+        { "offset": [0.38, -0.45, 0.44], "gun": [-20, 150], "rifle": [20, 100, 25], "floor": 43, "footrest": { "left": [17.6, 18, 43], "right": [35.6, 18, 43] } },
+        { "offset": [0.0, -1.524, 0.44], "gun": [20, 100, 12], "rifle": [20, 100, 12], "rise": 20, "dog": [0, -103.2, 66.7], "floor": 48, "footrest": { "left": [-9, -66, 48], "right": [9, -66, 48] } } ],
+      "wheels": [
+        { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.25 },
+        { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.25 },
+        { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.25 },
+        { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.25 }
+      ],
+      "rider": { "gun": true, "floor": 43, "footrest": { "left": [-36, 16, 44], "right": [-18, 16, 44] },
+        "steering": { "node": "SteeringWheel", "axis": [0.0, 0.7397, -0.673], "turn_deg": 80.0,
+                      "left_hand": [-15.56, 6.05, 6.65], "right_hand": [15.56, 6.05, 6.65], "grip_radius": 0.94 },
+        "lean_deg_per_g": 10.0
+      },
+      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[-32.21, 107.95, 77.16], [32.21, 107.95, 77.16]] } },
+      "sounds": { "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" }, "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" },
+        "horn": { "start_sndr": "B21_Vehicles.esp|000834" },
+        "engine_start": { "start_sndr": "B21_Vehicles.esp|0008C0", "loops_after": 0.7 },
+        "idle": { "start_sndr": "B21_Vehicles.esp|0008C1", "rtpc": "rpm", "pitch": [1.0, 1.5] },
+        "motor": { "start_sndr": "B21_Vehicles.esp|00084E", "stop_sndr": "B21_Vehicles.esp|0008C2", "rtpc": "rpm", "pitch": [1.1, 1.8] }
+      },
+      "physics": {
+        "chassis": { "mass": 1100.0, "torque_roll_factor": 0.3 },
+        "driver_input": { "steer_seconds": 0.3 },
+        "steering": { "max_steering_angle_deg": 30.0, "max_speed_full_steering_angle_kmh": 25.0, "shown_steering_angle_deg": 20.0 },
+        "engine": { "max_torque": 85.0 },
+        "transmission": { "top_speed_kmh": 100.0 },
+        "wheel": { "radius": 0.465, "width": 0.2352, "mass": 19.0, "friction": 1.2 },
+        "suspension": { "suspension_length": 0.24, "suspension_sag": 0.10, "suspension_strength": 35.0,
+                        "damping_compression": 3.5, "damping_relaxation": 2.5 }
+      }
+    }
+  }
+}

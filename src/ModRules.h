@@ -15,11 +15,13 @@
 namespace vehicles::mods {
 
 // Where a part hangs on a vehicle: a connect point of its model (BSConnectPoint::Parents, "P-Roof"), or, for a model
-// without one (a conversion's), the file's `points`: `at` and `yawDeg` in `node`'s frame (empty: the model's root).
+// without one, the file's `points` in `node`'s frame (empty: the model's root). A mount's spine can have any axis up.
 struct Point {
     std::string node;
     Vec3 at;
     float yawDeg = 0, scale = 1.0F;
+    bool wheelDrop = false;
+    float pitchDeg = 0, rollDeg = 0;
 };
 
 // A model a mod adds: at `point`, or on the wheels in place of their own shapes (`wheelRadius` and `wheelWidth`, the
@@ -37,10 +39,14 @@ enum class Needs : std::uint8_t {
     kSprings,  // a car's suspension: four wheels or more, no leaning, no tracks, no trailer
     kWheels,   // it stands on wheels, whatever else it does: no boat, hover car or tracks
     kDogCart,  // it tows a dog cart
+    kWheelie,  // a motorbike that can wheelie, while [Vehicles] devRiderStunts is on (Wheelies)
+    kFuel,     // it burns something, whatever drives it
 };
 
 struct Mod {
-    std::string id, slot, name, note;
+    std::string id, slot, name, note, occupies;
+    // `requires`: a plugin that must be loaded for the mod to be offered at all (Mods.cpp Load).
+    std::string plugin;
     // It fits the vehicles of these classes and the ones named, but none of `except`.
     std::vector<BuildClass> classes;
     std::vector<FormKey> vehicles, except;
@@ -109,13 +115,18 @@ inline bool Keys(const Json& from, const char* key, std::vector<FormKey>& out)
     return true;
 }
 
+// The co-save keeps fitted mods by id, this long at the most (Mods.cpp).
+inline constexpr std::size_t kLongestId = 256;
+
 inline std::optional<Mod> ParseMod(const std::string& id, const Json& j)
 {
-    if (!j.is_object() || id.empty()) return std::nullopt;
+    if (!j.is_object() || id.empty() || id.size() > kLongestId) return std::nullopt;
     Mod out{.id = id};
     Read(j, "slot", out.slot);
     Read(j, "name", out.name);
     Read(j, "note", out.note);
+    Read(j, "occupies", out.occupies);
+    Read(j, "requires", out.plugin);
     if (out.slot.empty() || out.name.empty()) return std::nullopt;
     const auto& fits = Group(j, "fits");
     if (const auto it = fits.find("classes"); it != fits.end() && it->is_array())
@@ -128,7 +139,7 @@ inline std::optional<Mod> ParseMod(const std::string& id, const Json& j)
     Read(fits, "points", out.byPoints);
     std::string needs;
     Read(fits, "needs", needs);
-    static const std::map<std::string, Needs> kinds{{"", Needs::kNothing}, {"engine", Needs::kEngine}, {"springs", Needs::kSprings}, {"wheels", Needs::kWheels}, {"dog_cart", Needs::kDogCart}};
+    static const std::map<std::string, Needs> kinds{{"", Needs::kNothing}, {"engine", Needs::kEngine}, {"springs", Needs::kSprings}, {"wheels", Needs::kWheels}, {"dog_cart", Needs::kDogCart}, {"wheelie", Needs::kWheelie}, {"fuel", Needs::kFuel}};
     const auto kind = kinds.find(needs);
     if (kind == kinds.end()) return std::nullopt;
     out.needs = kind->second;
@@ -231,7 +242,10 @@ inline void AddFile(Library& all, const nlohmann::json& document)
                 Read(value, "node", point.node);
                 Read(value, "at", point.at);
                 Read(value, "yaw_deg", point.yawDeg);
+                Read(value, "pitch_deg", point.pitchDeg);
+                Read(value, "roll_deg", point.rollDeg);
                 Read(value, "scale", point.scale);
+                Read(value, "wheel_drop", point.wheelDrop);
             }
             all.points[*form].try_emplace(name, point);
         }
@@ -248,8 +262,10 @@ inline bool Meets(const Config& c, Needs needs)
     const bool ground = !c.wheels.empty() && !c.plane && !c.rotor && !c.boat && !c.hover && !c.airship && !c.mech;
     switch (needs) {
     case Needs::kNothing: return true;
+    case Needs::kFuel: return c.fuel;
     case Needs::kEngine: return ground && c.fuel && c.physics.maxTorque > 0.0F;
     case Needs::kDogCart: return c.trailer && c.trailer->dog;
+    case Needs::kWheelie: return riderStunts && ground && c.fuel && !c.leanNode.empty() && !c.swing && Hops(c);
     case Needs::kWheels: return !c.wheels.empty() && !c.boat && !c.hover && !c.airship && !c.mech && c.tracks.empty() && !c.skidSteer;
     case Needs::kSprings: break;
     }
@@ -335,15 +351,23 @@ inline std::vector<const Slot*> SlotsOf(const Library& all, const Config& vehicl
     return out;
 }
 
-// `ids`, each the mod it names: one no file has any more or that does not fit is left out, and of two in one slot the
-// first stays.
+// Different slots can claim the same space, e.g. a loaded rack and a roof turret.
+inline const Mod* BlockedBy(const Mod& choice, std::span<const Mod* const> fitted)
+{
+    if (!choice.occupies.empty())
+        for (const auto* mod : fitted)
+            if (choice.slot != mod->slot && choice.occupies == mod->occupies) return mod;
+    return nullptr;
+}
+
+// Keep the first valid choice for each slot and mounting space in a save.
 inline std::vector<const Mod*> Fitted(const Library& all, std::span<const std::string> ids, const Config& vehicle)
 {
     std::vector<const Mod*> out;
     for (const auto& id : ids) {
         const auto found = all.mods.find(id);
         if (found == all.mods.end() || !Fits(found->second, vehicle)) continue;
-        if (std::ranges::find(out, found->second.slot, &Mod::slot) == out.end()) out.push_back(&found->second);
+        if (std::ranges::find(out, found->second.slot, &Mod::slot) == out.end() && !BlockedBy(found->second, out)) out.push_back(&found->second);
     }
     return out;
 }

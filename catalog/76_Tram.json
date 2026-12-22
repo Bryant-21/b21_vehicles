@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_Vehicles76.esp|000883": {
       "editor_id": "B21_Veh76_Tram",
+      "hulk_frames": {"SeventySix.esm|004EB7": [0, 0.0, 0.0]},
       "build_class": "big_road",
       "hulks": ["SeventySix.esm|004EB7"],
       "paints": [{ "name": "Yellow" }, { "name": "Black", "swap": "SeventySix.esm|06713E" }, { "name": "Red", "swap": "SeventySix.esm|067141" }, { "name": "Blue", "swap": "SeventySix.esm|34D510" }, { "name": "Rusty", "swap": "SeventySix.esm|06714C" }],
@@ -12,7 +13,7 @@
       "wreck": "B21_Vehicles76.esp|000A0D", "repair": { "steel": 20, "rubber": 8, "oil": 4, "gears": 5, "screws": 8, "circuitry": 2 },
       "chase_distance": 600.0,
       "first_person_eye": [0.0, -13.0, -2.8],
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.686, -1.143, -0.214] }, { "marker": "PassengerSeat", "offset": [0.686, -1.143, -0.214], "footrest": { "left": [41.4, -18.0, 14.2], "right": [54.6, -18.0, 14.2] }, "gun": [-20, 100] }, { "offset": [0.686, -1.8, 0.872], "stand": true }, { "offset": [-0.686, -1.8, 0.872], "stand": true } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.686, -1.143, -0.214] }, { "marker": "PassengerSeat", "offset": [0.686, -1.143, -0.214], "gun": [-20, 100], "rifle": [20, 100, 20], "footrest": { "left": [41.4, -18.0, 14.2], "right": [54.6, -18.0, 14.2] }, "floor": 14.2, "dog": [48, 15, 15.7] }, { "offset": [0.686, -1.8, 0.872], "stand": true, "floor": 61 }, { "offset": [-0.686, -1.8, 0.872], "stand": true, "floor": 61 } ],
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0,
           "suspension_strength": 73.05, "damping_compression": 2.75, "damping_relaxation": 2.75 },
@@ -26,7 +27,7 @@
       "rider": {
         "steering": { "node": "Steering", "axis": [0.0, 0.924, -0.383], "turn_deg": 90.0,
                       "left_hand": [-13.25, 2.93, 7.07], "right_hand": [13.25, 2.93, 7.07], "grip_radius": 0.69 },
-        "feet": { "left": [-54.6, -18.0, 14.2], "right": [-41.4, -18.0, 14.2] },
+        "floor": 14.2, "footrest": { "left": [-54.6, -18.0, 14.2], "right": [-41.4, -18.0, 14.2] },
         "lean_deg_per_g": 10.0
       },
       "physics": {

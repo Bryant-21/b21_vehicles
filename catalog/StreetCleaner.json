@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_Vehicles.esp|000DA0": {
       "editor_id": "B21_Veh_StreetCleaner",
+      "hulk_frames": {"Fallout4.esm|180A4A": [0, 0.0, 0.2], "SeventySix.esm|180A4A": [0, 0.0, 0.0], "SeventySix.esm|692A07": [0, 0.0, 0.0]},
       "build_class": "car",
       "hulks": ["Fallout4.esm|180A4A", "SeventySix.esm|180A4A", "SeventySix.esm|692A07"],
       "reorient": { "strength": 10.0, "damping": 4.0 },
@@ -26,7 +27,8 @@
       "rider": {
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.779, -0.628], "turn_deg": 90.0,
                       "left_hand": [-11.6, 4.2, 5.22], "right_hand": [11.6, 4.2, 5.22], "grip_radius": 1.54 },
-        "feet": { "left": [-16.0, -52.0, 39.8], "right": [16.0, -52.0, 39.8] },
+        "floor": 39.82,
+        "footrest": { "left": [-16.0, -52.0, 39.82], "right": [16.0, -52.0, 39.82] },
         "lean_deg_per_g": 10.0
       },
       "physics": {

@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles.esp|000822": {
-      "editor_id": "B21_Veh_Van",
+      "editor_id": "B21_Veh_Van", "enclosed": true,
+      "hulk_frames": {"Fallout4.esm|081107": [-90, -3.3, -4.9], "Fallout4.esm|204812": [-90, -3.3, -4.9], "Fallout4.esm|063878": [-90, -3.2, -2.8], "Fallout4.esm|204814": [-90, -3.2, -2.8], "Fallout4.esm|0821CC": [-90, -0.1, 0.6], "Fallout4.esm|204813": [-90, -0.1, 0.6], "SeventySix.esm|063878": [-90, -2.6, -2.7], "SeventySix.esm|081107": [-90, -3.3, -4.9], "SeventySix.esm|0821CC": [-90, -0.0, 0.0], "SeventySix.esm|204812": [-90, -3.3, -4.9], "SeventySix.esm|204813": [-90, -0.0, 0.0], "SeventySix.esm|204814": [-90, -2.6, -2.7], "SeventySix.esm|5B7479": [-90, -0.0, 0.0], "SeventySix.esm|630B3F": [-90, -3.3, -4.9], "SeventySix.esm|81D977": [-90, 0.0, 0.0]},
       "build_class": "car",
       "paints": [{ "name": "Vault-Tec" }, { "name": "Rusty White", "swap": "B21_Vehicles.esp|0008BB" }, { "name": "Rusty Blue", "swap": "B21_Vehicles.esp|0008BC" }],
       "reorient": { "strength": 10.0, "damping": 4.0 },
@@ -16,7 +17,8 @@
         "SeventySix.esm|81D977"],
       "chase_distance": 750.0,
       "first_person_eye": [0.0, -16.0, -3.0],
-      "seats": [ { "offset": [0.0, 0.0, 0.0] }, { "offset": [1.08, 0, 0] } ],
+      "seats": [ { "offset": [0.0, 0.0, 0.0] },
+        { "offset": [1.08, 0, 0], "footrest": { "left": [26, 166, 46.2], "right": [42, 166, 46.2] }, "dog": [0, 37, 59.1] } ],
       "back": true,
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0 },
@@ -25,6 +27,7 @@
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5 }
       ],
       "rider": { "roof": 167.8,
+        "floor": 46.2, "footrest": { "left": [-42, 166, 46.2], "right": [-26, 166, 46.2] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.5, -0.866], "turn_deg": 90.0,
                       "left_hand": [-13.32, 6.66, 3.84], "right_hand": [13.32, 6.66, 3.84], "grip_radius": 1.25 },
         "lean_deg_per_g": 10.0

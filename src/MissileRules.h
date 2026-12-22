@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BroadsideRules.h"
+#include "RiderRules.h"
 #include "VehicleRules.h"
 
 #include <algorithm>
@@ -10,6 +11,21 @@
 // Missiles lobbed from upright tubes (a catalog weapon with `lob`): a shot opens its tube's hatch, climbs straight out of
 // it, turns over and comes down where the view's way and pitch say. Pure math in game units and seconds; Vehicles.cpp does the firing.
 namespace vehicles::missile {
+
+// A guided missile's velocity one step on (command to line of sight): turned from its way toward `to` by at most
+// `maxTurn` radians in the plane of the two, its speed kept. Already within the turn it heads straight at `to`.
+inline Vec3 SteerToward(Vec3 velocity, Vec3 at, Vec3 to, float maxTurn)
+{
+    const float speed = velocity.Length(), reach = (to - at).Length();
+    if (speed <= 0 || reach <= 1e-3F || maxTurn <= 0) return velocity;
+    const Vec3 way = velocity * (1.0F / speed), want = (to - at) * (1.0F / reach);
+    const float angle = std::acos(std::clamp(Dot(way, want), -1.0F, 1.0F));
+    if (angle <= maxTurn) return want * speed;
+    const Vec3 side = Cross(way, want);
+    // Dead behind it the plane is any: it turns up over the top (or sideways when it flies straight up or down).
+    const Vec3 axis = side.Length() > 1e-5F ? Unit(side) : Unit(Cross(way, std::abs(way.z) < 0.99F ? kUp : kRight));
+    return AxisRotation(axis, maxTurn).Apply(way) * speed;
+}
 
 // A hatch takes kHatchSeconds to open its kHatchDeg, and stays open kHatchHold after its missile has left.
 inline constexpr float kHatchSeconds = 1.2F, kHatchHold = 2.5F, kHatchDeg = 100.0F;

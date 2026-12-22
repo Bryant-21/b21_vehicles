@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,9 +20,9 @@ struct Horn {
     std::string_view name;
     std::uint32_t local;
 };
-inline constexpr std::array<Horn, 14> kHorns{{{"Beeper", 0x830}, {"Motorcycle", 0x831}, {"Work Horn", 0x832}, {"Vintage", 0x833},
+inline constexpr std::array<Horn, 15> kHorns{{{"Beeper", 0x830}, {"Motorcycle", 0x831}, {"Work Horn", 0x832}, {"Vintage", 0x833},
     {"Classic", 0x834}, {"Compact", 0x835}, {"Air Horn", 0x836}, {"Big Rig", 0x837}, {"Truck", 0x838}, {"Industrial", 0x839},
-    {"Sedan", 0x83A}, {"Sports", 0x83B}, {"Clown", 0x83C}, {"Bike Bell", 0x83D}}};
+    {"Sedan", 0x83A}, {"Sports", 0x83B}, {"Clown", 0x83C}, {"Bike Bell", 0x83D}, {"Train Horn", 0x83E}}};
 
 // How many of `count` items weighing `unitWeight` each go into a trunk holding `stored` of its `capacity`. Weightless
 // ones all do.
@@ -33,8 +34,16 @@ inline std::uint32_t TrunkFits(float stored, float unitWeight, std::uint32_t cou
     return room <= 0.0 ? 0 : static_cast<std::uint32_t>(std::min<double>(count, std::floor(room / unitWeight)));
 }
 
-// Whether Customize has anything to choose: a horn or a drive layout. Paint is a garage's (Repair.cpp).
-inline bool Customizable(const Config& c) { return c.sounds.contains("horn") || DriveChoosable(c); }
+// Whether the player may open a vehicle's trunk: an NPC's (crewed, a raider gang's bike, Gunner Plaza's) only once it
+// is a wreck or theirs.
+inline bool TrunkOpens(bool wrecked, bool players, bool npcs) { return wrecked || players || !npcs; }
+
+inline bool HasCoats(const Config& c) { return IsCreature(c) && c.paints.size() > 1; }
+
+inline bool Customizable(const Config& c, bool owned = false)
+{
+    return HasCoats(c) ? owned : c.sounds.contains("horn") || DriveChoosable(c);
+}
 
 // Customize's Drive row: its values in DriveLayout's order, the first naming the catalog's own ("Default (Rear)").
 inline constexpr std::array<std::string_view, 4> kDriveRow{"Default", "Front", "Rear", "All wheels"};
@@ -42,10 +51,10 @@ inline constexpr std::array<std::string_view, 4> kDriveRow{"Default", "Front", "
 enum class Entry : std::uint8_t { kCustomize, kRename, kTrunk };
 
 // The menu's own entries (other features' follow them). A wreck is only searched.
-inline std::vector<Entry> MenuEntries(const Config& c, bool wrecked)
+inline std::vector<Entry> MenuEntries(const Config& c, bool wrecked, bool owned = false)
 {
     std::vector<Entry> entries;
-    if (!wrecked && Customizable(c)) entries.push_back(Entry::kCustomize);
+    if (!wrecked && Customizable(c, owned)) entries.push_back(Entry::kCustomize);
     if (!wrecked) entries.push_back(Entry::kRename);
     if (c.trunk > 0.0F) entries.push_back(Entry::kTrunk);
     return entries;
@@ -137,17 +146,27 @@ inline bool SharesAny(const std::vector<std::vector<std::string>>& looks, const 
     });
 }
 
+// The engine's "no colour remap" (BGSModelMaterialSwap::colorRemappingIndex, a swap entry's CNAM).
+inline constexpr float kNoRemap = std::numeric_limits<float>::max();
+
 // A restored world wreck keeps its colour: the paint whose swap shares the most replacement materials with the hulk's
 // own swap (`looks[i]`: paint i's replacements, `hulk`: the hulk's, both MaterialKey), if one shares more than every
-// other; else the first post-war paint (a hulk is post-war); else none (the model's own look).
+// other; among those that share as many, the one whose palette row (`remaps[i]`, its swap's) is nearest the hulk's
+// (`hulkRemap`, its base's MODC: vanilla's station wagons are one set of materials, a row each); else the first post-war
+// paint (a hulk is post-war); else none (the model's own look).
 inline std::optional<std::size_t> HulkPaint(const std::vector<Paint>& paints, const std::vector<std::vector<std::string>>& looks,
-    const std::vector<std::string>& hulk)
+    const std::vector<std::string>& hulk, const std::vector<float>& remaps = {}, float hulkRemap = kNoRemap)
 {
+    const auto gap = [&](std::size_t i) {
+        return i < remaps.size() && remaps[i] != kNoRemap && hulkRemap != kNoRemap ? std::abs(remaps[i] - hulkRemap) : kNoRemap;
+    };
     std::size_t best = 0, bestShared = 0, ties = 0;
+    float bestGap = kNoRemap;
     for (std::size_t i = 0; i < looks.size() && i < paints.size(); ++i) {
         const auto shared = static_cast<std::size_t>(std::ranges::count_if(looks[i], [&](const std::string& m) { return std::ranges::find(hulk, m) != hulk.end(); }));
-        if (shared > bestShared) best = i, bestShared = shared, ties = 0;
-        else if (shared && shared == bestShared) ++ties;
+        if (!shared || shared < bestShared) continue;
+        if (shared > bestShared || gap(i) < bestGap) best = i, bestShared = shared, bestGap = gap(i), ties = 0;
+        else if (gap(i) == bestGap) ++ties;
     }
     if (bestShared && !ties) return best;
     const auto postwar = std::ranges::find_if(paints, [](const Paint& p) { return !Prewar(p.name); });

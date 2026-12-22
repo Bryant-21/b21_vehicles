@@ -1,6 +1,8 @@
 #include "pch.h"
 
 #include "Repair.h"
+#include "Ammo.h"
+#include "AmmoRules.h"
 #include "UiText.h"
 #include "Fuel.h"
 #include "GameIDs.h"
@@ -8,6 +10,7 @@
 #include "BayMenu.h"
 #include "Garage.h"
 #include "Loot.h"
+#include "LootRules.h"
 #include "Mods.h"
 #include "NiBasis.h"
 #include "Owned.h"
@@ -16,28 +19,60 @@
 #include "RepairRules.h"
 #include "Settings.h"
 #include "TrailerRules.h"
+#include "FerryRules.h"
 #include "Vehicles.h"
 
 #include "fusionframework/Api.h"
+#include "fusionframework/CrosshairPick.h"
 #include "fusionframework/FormLookup.h"
+#include "fusionframework/contracts/B21CND.h"
 #include "fusionframework/contracts/B21Stash.h"
 #include "fusionframework/ModelPreview.h"
 #include "fusionframework/Hooks.h"
+#include "fusionframework/InputHandlers.h"
+#include "fusionframework/Precombined.h"
 
 #include <chrono>
 #include <cstring>
 #include <format>
 #include <limits>
 #include <optional>
+#include <random>
 #include <unordered_set>
 
 namespace vehicles::repair {
 namespace {
-RE::TESBoundObject* Kit(bool improved)
+RE::TESBoundObject* CndKit(std::uint32_t id)
 {
-    static auto* const plain = fusionframework::forms::LookupForm<RE::TESBoundObject>(0x000800, "B21_CND.esp");
-    static auto* const better = fusionframework::forms::LookupForm<RE::TESBoundObject>(0x000801, "B21_CND.esp");
-    return improved ? better : plain;
+    return fusionframework::forms::LookupForm<RE::TESBoundObject>(id, "B21_CND.esp");
+}
+
+// B21_CND's [RepairKits] bSeparateKits (B21CND_Api::separateRepairKits): its repair kits then mend weapons only.
+bool SeparateKits()
+{
+    static const B21CND_Api* api{};
+    if (!api) api = fusionframework::api::Find<B21CND_Api>(kB21CNDApi);
+    return FUSIONFRAMEWORK_API_HAS(api, separateRepairKits) && api->separateRepairKits();
+}
+
+// The kits that mend a vehicle, in the order they are spent: B21_CND's vehicle kits (000804, improved 000805) always,
+// then its repair kits (000800, 000801) unless separate kits keep those for weapons.
+std::vector<RE::TESBoundObject*> Kits(bool improved)
+{
+    static auto* const plain = CndKit(0x000800);
+    static auto* const better = CndKit(0x000801);
+    static auto* const vehicle = CndKit(0x000804);
+    static auto* const vehicleBetter = CndKit(0x000805);
+    std::vector<RE::TESBoundObject*> out;
+    if (auto* own = improved ? vehicleBetter : vehicle) out.push_back(own);
+    if (auto* kit = improved ? better : plain; kit && !SeparateKits()) out.push_back(kit);
+    return out;
+}
+
+// What the vehicle trader sells: the vehicle kits with separate kits on, else the repair kits.
+RE::TESBoundObject* SoldKit(bool improved)
+{
+    return SeparateKits() ? CndKit(improved ? 0x000805 : 0x000804) : CndKit(improved ? 0x000801 : 0x000800);
 }
 
 // c_Steel, c_Rubber, c_Oil, c_Gears, c_Screws, c_Circuitry, in Part order.
@@ -56,7 +91,7 @@ const std::array<RE::BGSComponent*, kParts>& Parts()
 // shared stash (TakeSplit); the player alone anywhere else. Scrap given back goes to the first.
 struct Stores {
     std::vector<RE::TESObjectREFR*> holders;
-    Stores(RE::PlayerCharacter& player) : holders{&player} {}
+    Stores(RE::TESObjectREFR& holder) : holders{&holder} {}
 };
 
 // A workshop item's settlement workbench: its WorkshopItemKeyword (054BA6) link, which Workshop::GetWorkshop reads.
@@ -198,9 +233,10 @@ void GiveScrap(const Stores& stores, const RE::BGSComponent* part, std::uint32_t
 }
 
 // Takes `need` of `part` as a workbench does: its own scrap first, then the junk with the least else in it; what an
-// item gives beyond the need, and its other components, come back as scrap. False if the stores ran out part way.
-bool TakePart(const Stores& stores, RE::BGSComponent* part, std::uint32_t need)
+// item gives beyond the need, and its other components, come back as scrap.
+std::uint32_t TakeUpTo(const Stores& stores, RE::BGSComponent* part, std::uint32_t wanted)
 {
+    auto need = wanted;
     while (need > 0) {
         RE::TESObjectMISC* best = nullptr;
         std::uint32_t bestYield = 0, bestOthers = 0;
@@ -219,16 +255,21 @@ bool TakePart(const Stores& stores, RE::BGSComponent* part, std::uint32_t need)
                 bestOthers = others;
             }
         });
-        if (!best) return false;
+        if (!best) break;
         const auto taken = Take(stores, best, (need + bestYield - 1) / bestYield);
-        if (!taken) return false;
+        if (!taken) break;
         const auto got = taken * bestYield, used = std::min(got, need);
         need -= used;
         GiveScrap(stores, part, got - used);
         for (const auto& entry : *best->componentData)
             if (entry.first != part) GiveScrap(stores, entry.first->As<RE::BGSComponent>(), taken * entry.second.i);
     }
-    return true;
+    return wanted - need;
+}
+
+bool TakePart(const Stores& stores, RE::BGSComponent* part, std::uint32_t need)
+{
+    return TakeUpTo(stores, part, need) == need;
 }
 
 bool TakeScrap(const Stores& stores, const Bill& bill)
@@ -240,19 +281,24 @@ bool TakeScrap(const Stores& stores, const Bill& bill)
 
 std::vector<Way> Ways(RE::TESObjectREFR& vehicle, RE::PlayerCharacter& player, float condition, bool wreck)
 {
+    const auto* config = VehicleConfig(vehicle);
+    if (!config || IsCreature(*config)) return {};
     if (GodMode()) return {Way{.method = Method::kScrap, .plan = FreePlan(condition, wreck), .free = true}};
     constexpr auto kAll = std::numeric_limits<std::uint32_t>::max();
     std::vector<Way> out;
     for (const bool improved : {false, true}) {
-        if (!Kit(improved)) continue;
+        const auto count = config->repairKits[improved];
+        const auto kits = Kits(improved);
+        if (!count || kits.empty()) continue;
         Way way{improved ? Method::kImprovedKit : Method::kKit};
-        way.kitsHeld = Held(player, Kit(improved));
-        const float share = improved ? kImprovedKitShare : kKitShare;
-        way.plan = KitPlan(condition, wreck, share, way.kitsHeld);
-        way.full = KitPlan(condition, wreck, share, kAll);
+        way.vehicleKits = SeparateKits();
+        for (auto* kit : kits) way.kitsHeld += Held(player, kit);
+        const float share = 1.0F / static_cast<float>(count);
+        const float full = improved ? kOverRepaired : 1.0F;
+        way.plan = KitPlan(condition, wreck, share, way.kitsHeld, full);
+        way.full = KitPlan(condition, wreck, share, kAll, full);
         out.push_back(way);
     }
-    const auto* config = VehicleConfig(vehicle);
     const auto bill = config->repairBill.value_or(DefaultBill(config->health));
     Way scrap{Method::kScrap};
     scrap.scrapHeld = ScrapHeld(player);
@@ -264,6 +310,14 @@ std::vector<Way> Ways(RE::TESObjectREFR& vehicle, RE::PlayerCharacter& player, f
     return out;
 }
 
+// A whole vehicle the player holds an improved kit for.
+bool CanOverRepair(RE::TESObjectREFR& vehicle, float condition)
+{
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player || GodMode() || condition >= kOverRepaired - kWhole || !VehicleConfig(vehicle)->repairKits[1]) return false;
+    return std::ranges::any_of(Kits(true), [&](const auto* kit) { return Held(*player, kit) > 0; });
+}
+
 // Below the fire stage (DamageStages) the vehicle burns down whatever it was given.
 bool PutsOutFire(const Plan& plan, bool wreck) { return wreck || plan.after * 100.0F > static_cast<float>(kFirePercent); }
 
@@ -271,7 +325,23 @@ bool PutsOutFire(const Plan& plan, bool wreck) { return wreck || plan.after * 10
 
 float restoreScale = 1.0F;
 bool precombinedOn = true;
+bool hidePrecombined = false;
 RestoreWrecks restoreWrecks = RestoreWrecks::kAll;
+}
+
+std::uint32_t TakeFuelOil(RE::TESObjectREFR& vehicle, std::uint32_t wanted, bool scrapJunk)
+{
+    auto* oil = Parts()[kOil];
+    if (!oil || !oil->scrapItem) return 0;
+    const std::array<RE::TESObjectREFR*, 2> holders{RE::PlayerCharacter::GetSingleton(), &vehicle};
+    auto need = wanted;
+    for (auto* holder : holders)
+        if (holder && need) need -= TakeFrom(*holder, oil->scrapItem, need);
+    // Exhaust both loose supplies before breaking anything. Return the other scrap to its owner.
+    if (scrapJunk)
+        for (auto* holder : holders)
+            if (holder && need) need -= TakeUpTo(*holder, oil, need);
+    return wanted - need;
 }
 
 // Drawn and colliding as part of its cell's precombined meshes (IsCombinedObjectRef): Disable() hides nothing.
@@ -287,6 +357,8 @@ RE::TESFurniture* Wreck(RE::TESObjectREFR& wreck)
     auto* vehicle = HulkVehicle(wreck);
     if (!vehicle || !wreck.GetParentCell() || wreck.IsDisabled() || wreck.IsDeleted()) return nullptr;
     if (!precombinedOn && Precombined(wreck)) return nullptr;
+    // Only with the setting on: an older FusionFramework.dll has no precombined service.
+    if (hidePrecombined && fusionframework::precombined::Hidden(wreck.GetFormID())) return nullptr;
     return vehicle;
 }
 
@@ -361,6 +433,15 @@ std::vector<std::string> Replacements(const RE::BGSMaterialSwap* swap)
     return out;
 }
 
+// The palette row `swap` paints with: its entries' colour remap (a swap gives one row), or none.
+float Remap(const RE::BGSMaterialSwap* swap)
+{
+    if (swap)
+        for (const auto& [original, entry] : swap->swapMap)
+            if (entry.colorRemappingIndex != garage::kNoRemap) return entry.colorRemappingIndex;
+    return garage::kNoRemap;
+}
+
 // The materials `wreck`'s 3D is drawn with, as MaterialKey (none for a precombined one, which has no 3D of its own).
 std::vector<std::string> DrawnMaterials(RE::TESObjectREFR& wreck)
 {
@@ -384,11 +465,15 @@ std::optional<std::size_t> HulkPaintOf(RE::TESObjectREFR& wreck, const RE::TESFu
     auto* base = wreck.GetObjectReference();
     const auto* model = base ? base->As<RE::BGSModelMaterialSwap>() : nullptr;
     std::vector<std::vector<std::string>> looks;
-    for (const auto& paint : paints)
-        looks.push_back(Replacements(paint.swap ? fusionframework::forms::LookupForm<RE::BGSMaterialSwap>(paint.swap->local, paint.swap->plugin) : nullptr));
+    std::vector<float> remaps;
+    for (const auto& paint : paints) {
+        const auto* swap = paint.swap ? fusionframework::forms::LookupForm<RE::BGSMaterialSwap>(paint.swap->local, paint.swap->plugin) : nullptr;
+        looks.push_back(Replacements(swap));
+        remaps.push_back(Remap(swap));
+    }
     auto hulk = Replacements(model ? model->swapForm : nullptr);
     if (!garage::SharesAny(looks, hulk)) hulk = DrawnMaterials(wreck);
-    return garage::HulkPaint(paints, looks, hulk);
+    return garage::HulkPaint(paints, looks, hulk, remaps, model ? model->colorRemappingIndex : garage::kNoRemap);
 }
 
 menu::Page RestorePage(RE::TESObjectREFR& wreck)
@@ -399,6 +484,39 @@ menu::Page RestorePage(RE::TESObjectREFR& wreck)
     const char* name = vehicle->GetFullName();
     return {.status = RestoreStatus(name && *name ? i18n::Text(name) : i18n::Text("vehicle")),
         .options = {DescribeRestore(RestoreCost(*vehicle), ScrapHeld(*player), RestoreItems(*vehicle, *player).needs, GodMode())}};
+}
+
+namespace {
+// B21_DestructibleWorld's local damage shows a chipped static by a temporary movable static of a base made at run time
+// (no plugin), placed exactly on it, and hides the static without disabling it: the pick names that stand-in.
+constexpr float kStandInSlack = 1.0F;
+
+bool MadeAtRunTime(const RE::TESObjectREFR& ref)
+{
+    const auto* base = ref.GetObjectReference();
+    return base && base->GetFormID() >> 24 == 0xFF;
+}
+
+template <class F>
+void ForEachOnSpot(RE::TESObjectREFR& ref, F&& visit)
+{
+    auto* tes = RE::TES::GetSingleton();
+    if (!tes) return;
+    tes->ForEachReferenceInRange(ref.data.location, kStandInSlack, [&](RE::TESObjectREFR* other) {
+        if (other && other != &ref) visit(*other);
+        return RE::BSContainer::ForEachResult::kContinue;
+    });
+}
+
+RE::TESObjectREFR* UnderStandIn(RE::TESObjectREFR* ref)
+{
+    if (!ref || !MadeAtRunTime(*ref) || HulkVehicle(*ref)) return ref;
+    RE::TESObjectREFR* wreck = ref;
+    ForEachOnSpot(*ref, [&](RE::TESObjectREFR& other) {
+        if (!MadeAtRunTime(other) && Wreck(other)) wreck = &other;
+    });
+    return wreck;
+}
 }
 
 // Takes the scrap, places the vehicle where the wreck stands, facing its way, and disables the wreck. The vehicle is
@@ -416,15 +534,21 @@ bool RestoreWreck(RE::TESObjectREFR& wreck, std::size_t option)
     const auto cost = RestoreCost(*vehicle);
     const auto ingredients = RestoreItems(*vehicle, *player);
     if (!free && !CanRestore(cost, ScrapHeld(*player), ingredients.needs)) return false;
-    // A precombined wreck cannot be hidden (its triangles are instances in the cell's merged meshes, its collision part
-    // of the cell's one combined physics mesh), so the vehicle is set down on clear ground beside it (FindRoom).
+    // A precombined wreck is hidden by FusionFramework's precombined service when the setting asks (its triangles are
+    // instances in the cell's merged meshes, its collision part of the cell's one combined physics mesh). Otherwise, or
+    // when its collision is not found, the vehicle is set down on clear ground beside it (FindRoom); a boat always is,
+    // on the nearest water. The vehicle's model is rarely in the hulk's frame (make_model.py turns each vanilla model
+    // nose to +Y): in place or beside, it stands as the hulk's frame turns and moves it.
+    const auto pose = PoseOverHulk(ToVec(wreck.data.location), wreck.data.angle.z, HulkFrameOf(wreck), wreck.refScale ? wreck.refScale / 100.0F : 1.0F);
     RE::NEW_REFR_DATA create;
-    create.location = wreck.data.location;
-    create.direction = {0.0F, 0.0F, wreck.data.angle.z};
-    const bool beside = Precombined(wreck);
+    create.location = ToNi(pose.origin);
+    create.direction = {0.0F, 0.0F, pose.heading};
+    const bool precombined = Precombined(wreck);
+    const bool hid = precombined && hidePrecombined && !VehicleConfig(*vehicle)->boat && fusionframework::precombined::Hide(wreck, "B21_Vehicles.esp");
+    const bool beside = precombined && !hid;
     if (beside) {
         GroundSearch stats;
-        const auto room = FindRoomBeside(*cell, *vehicle, ToVec(wreck.data.location), wreck.data.angle.z, ToVec(player->data.location), stats);
+        const auto room = FindRoomBeside(*cell, *vehicle, pose.origin, pose.heading, ToVec(player->data.location), stats);
         if (!room) {
             spdlog::info("vehicles: restore: no clear, level ground within {:.0f} of precombined wreck {:08X} for {}: {} spots tried, {} without "
                          "ground, {} not level (steepest {:.2f}, roughest {:.0f}), {} level but blocked",
@@ -443,6 +567,7 @@ bool RestoreWreck(RE::TESObjectREFR& wreck, std::size_t option)
     create.forcePersist = true;
     const auto placed = data->CreateReferenceAtLocation(create).get();
     if (!placed) {
+        if (hid) fusionframework::precombined::Show(wreck.GetFormID());
         const auto why = i18n::Text("The wreck could not be restored.");
         RE::SendHUDMessage::ShowHUDMessage(why.c_str(), nullptr, true, true);
         garage::Refuse(why);
@@ -455,13 +580,22 @@ bool RestoreWreck(RE::TESObjectREFR& wreck, std::size_t option)
             spdlog::error("vehicles: restore: the player ran out of {} part way", ingredients.needs[i].label);
     // A restored wreck keeps its colour.
     if (const auto paint = HulkPaintOf(wreck, *vehicle)) garage::SetPaint(*placed, *paint);
-    // A precombined one stays drawn; disabled, it is not offered again.
+    // A precombined one stays drawn unless hidden above; disabled, it is not offered again.
     wreck.Disable();
+    ForEachOnSpot(wreck, [](RE::TESObjectREFR& other) {
+        if (MadeAtRunTime(other)) other.Disable();
+    });
     loot::Restored(wreck);
+    static std::minstd_rand rng{std::random_device{}()};
+    if (VehicleConfig(*vehicle)->trunk > 0 && std::uniform_real_distribution<float>{0.0F, 1.0F}(rng) < loot::kRestoredAntifreezeChance)
+        if (auto* bottle = fusionframework::forms::LookupForm<RE::TESBoundObject>(0x060E73, "Fallout4.esm")) {
+            if (!placed->inventoryList) placed->CreateInventoryList(nullptr);
+            placed->AddObjectToContainer(bottle, {}, 1, nullptr, RE::ITEM_REMOVE_REASON::kNone);
+        }
     // The hulk's origin is not the vehicle's rest height (a hulk tipped on its side stands it in the air).
     Park(*placed, wreck);
     spdlog::info("vehicles: restored wreck {:08X} ({:08X}) into {:08X} ({}){}", wreck.GetFormID(), wreck.GetObjectReference()->GetFormID(),
-        placed->GetFormID(), VehicleConfig(*vehicle)->editorId, beside ? " beside it (precombined)" : "");
+        placed->GetFormID(), VehicleConfig(*vehicle)->editorId, beside ? " beside it (precombined)" : hid ? " in its place (precombined, hidden)" : "");
     RE::SendHUDMessage::ShowHUDMessage(i18n::Text("Vehicle restored").c_str(), nullptr, true, true);
     return true;
 }
@@ -516,7 +650,7 @@ RE::BGSComponent* Adhesive()
 std::optional<std::size_t> PrewarIndex(RE::TESObjectREFR& vehicle)
 {
     const auto* config = VehicleConfig(vehicle);
-    if (!config || Wrecked(vehicle)) return std::nullopt;
+    if (!config || garage::HasCoats(*config) || Wrecked(vehicle)) return std::nullopt;
     return garage::PrewarPaint(config->paints, garage::PaintIndex(vehicle));
 }
 
@@ -596,8 +730,9 @@ std::vector<Stat> WithAmmo(std::vector<Stat> stats, const Config& config, const 
 {
     std::vector<const RE::TESBoundObject*> seen;
     for (const auto& weapon : config.weapons) {
-        if (!weapon.ammo) continue;
-        const auto* ammo = fusionframework::forms::LookupForm<RE::TESBoundObject>(weapon.ammo->local, weapon.ammo->plugin);
+        const auto& key = ammo::AmmoKey(ammo::Shells(), weapon);
+        if (!key) continue;
+        const auto* ammo = fusionframework::forms::LookupForm<RE::TESBoundObject>(key->local, key->plugin);
         if (!ammo || std::ranges::find(seen, ammo) != seen.end()) continue;
         seen.push_back(ammo);
         const auto held = Held(stores, ammo);
@@ -609,7 +744,31 @@ std::vector<Stat> WithAmmo(std::vector<Stat> stats, const Config& config, const 
     return stats;
 }
 
+// The terminal whose menu is open, and what its rows stand for: the vehicles it builds, those parked near, those it
+// stores or could, those it recalls and those it boards (main thread).
+RE::ObjectRefHandle openBay;
+std::vector<RE::TESFurniture*> openBuilds;
+std::vector<RE::ObjectRefHandle> openParked, openStorage, openRecalls, openBoard;
+menu::Page openRecallsPage;
+// What kind of terminal it is: a workshop bay's, a mooring tower's, the shipyard's (or a carrier), a garage's, or none: the
+// vehicle's own menu opened Modify on it ([Vehicles] bModifyAnywhere), and `openBay` is the vehicle.
+enum class Terminal : std::uint8_t { kGarage, kBay, kTower, kShipyard, kVehicle };
+Terminal openKind = Terminal::kGarage;
+
+// The vehicles the open menu modifies: those parked at its terminal, or the vehicle itself while nothing refuses it.
+std::vector<RE::TESObjectREFR*> ModifiableNow(RE::TESObjectREFR& terminal)
+{
+    if (openKind != Terminal::kVehicle) return Modifiable(terminal);
+    return ModifyHereRefusal(terminal).empty() ? std::vector{&terminal} : std::vector<RE::TESObjectREFR*>{};
+}
+
 // --- The airship's shipyard terminal ----------------------------------------------------------------------------
+
+bool RowboatWinch(const RE::TESObjectREFR& terminal)
+{
+    const auto* config = VehicleConfig(terminal);
+    return config && dock::HasDavits(*config);
+}
 
 menu::Page BuildPage(RE::TESObjectREFR& terminal)
 {
@@ -618,7 +777,7 @@ menu::Page BuildPage(RE::TESObjectREFR& terminal)
     const auto bays = DockBays(ShipyardShip(terminal));
     const auto scrap = ScrapHeld(*player);
     menu::Page out{.status = BaysStatus(bays.free, bays.all)};
-    for (const auto* vehicle : DockBuilds()) {
+    for (const auto* vehicle : openBuilds) {
         const auto* config = VehicleConfig(*vehicle);
         out.options.push_back(DescribeBuild(BuildName(*vehicle), RestoreCost(*vehicle), scrap, ItemsOf(config->dockBuild, *player).needs, GodMode(),
             bays.free > 0));
@@ -630,7 +789,7 @@ menu::Page BuildPage(RE::TESObjectREFR& terminal)
 bool BuildVertibird(RE::TESObjectREFR& terminal, std::size_t option)
 {
     auto* player = RE::PlayerCharacter::GetSingleton();
-    const auto builds = DockBuilds();
+    const auto builds = DockBuilds(ShipyardShip(terminal));
     if (!player || option >= builds.size()) return false;
     auto& vehicle = *builds[option];
     const bool free = GodMode();
@@ -657,9 +816,16 @@ menu::Page RecallPage(RE::TESObjectREFR& terminal)
     auto* ship = ShipyardShip(terminal);
     const auto bays = DockBays(ship);
     menu::Page out{.status = BaysStatus(bays.free, bays.all)};
-    for (auto* aircraft : AircraftAway(ship))
+    openRecalls.clear();
+    for (auto* aircraft : AircraftAway(ship)) {
+        openRecalls.push_back(aircraft->GetHandle());
         out.options.push_back(dock::DescribeRecall(garage::DisplayName(*aircraft), WhereFrom(ship, *aircraft), DockRefusal(ship, *aircraft)));
+    }
     if (const auto lost = owned::OutOfReach()) out.options.push_back(dock::DescribeOutOfReach(lost));
+    if (out.options.empty()) {
+        if (RowboatWinch(terminal)) out.options.push_back({.label = i18n::Text("No rowboat to recall"), .enabled = false});
+        else out.options.push_back({.label = i18n::Text("No aircraft to recall"), .cost = i18n::Text("Your aircraft away from the docks are listed here."), .enabled = false});
+    }
     return out;
 }
 
@@ -677,16 +843,17 @@ bool RecallAircraft(RE::TESObjectREFR& terminal, std::size_t option)
 menu::Page BoardPage(RE::TESObjectREFR& terminal)
 {
     menu::Page out;
-    for (const auto* aircraft : AircraftDocked(ShipyardShip(terminal))) out.options.push_back({.label = garage::DisplayName(*aircraft), .cost = i18n::Text("Board")});
+    openBoard.clear();
+    // The build/recall refresh runs before the aircraft's model finishes loading.
+    for (auto* aircraft : AircraftDocked(ShipyardShip(terminal), true)) {
+        openBoard.push_back(aircraft->GetHandle());
+        out.options.push_back({.label = garage::DisplayName(*aircraft), .cost = i18n::Text("Board")});
+    }
+    if (out.options.empty()) {
+        if (RowboatWinch(terminal)) out.options.push_back({.label = i18n::Text("Winch empty"), .cost = i18n::Text("Build or recall a rowboat."), .enabled = false});
+        else out.options.push_back({.label = i18n::Text("No aircraft docked"), .cost = i18n::Text("Build or recall one to fly from the docks."), .enabled = false});
+    }
     return out;
-}
-
-bool BoardAircraft(RE::TESObjectREFR& terminal, std::size_t option)
-{
-    const auto docked = AircraftDocked(ShipyardShip(terminal));
-    if (option >= docked.size()) return false;
-    menu::Close();
-    return BoardDocked(*docked[option]);
 }
 
 // --- A workshop bay's terminal (helipad, carport, pier) ---------------------------------------------------------
@@ -709,13 +876,6 @@ menu::Page BayPage(RE::TESObjectREFR& bay)
     }
     return out;
 }
-
-// The terminal whose menu is open, and what its rows stand for: the vehicles it builds, those parked near, those it
-// stores or could and those it recalls (main thread).
-RE::ObjectRefHandle openBay;
-std::vector<RE::TESFurniture*> openBuilds;
-std::vector<RE::ObjectRefHandle> openParked, openStorage, openRecalls;
-menu::Page openRecallsPage;
 
 // What is fitted to `vehicle`, a line each.
 std::string FittedNames(const RE::TESObjectREFR& vehicle)
@@ -834,9 +994,9 @@ const mods::Mod* ModAt(const mods::Slot& slot, const Config& own, std::size_t in
     return index && index <= choices.size() ? choices[index - 1] : nullptr;
 }
 
-std::vector<menu::Need> PaintNeeds(const Stores& stores)
+std::vector<menu::Need> PaintNeeds(const Stores& stores, bool coat)
 {
-    if (!settings::PaintCost() || GodMode()) return {};
+    if (coat || !settings::PaintCost() || GodMode()) return {};
     return {{i18n::Text("Adhesive"), garage::kPaintAdhesive, ComponentHeld(stores, Adhesive())}, {i18n::Text("Oil"), garage::kPaintOil, ComponentHeld(stores, Parts()[kOil])}};
 }
 
@@ -845,17 +1005,20 @@ bool Short(const std::vector<menu::Need>& needs)
     return std::ranges::any_of(needs, [](const menu::Need& n) { return n.have < n.need; });
 }
 
-menu::Page PaintPage(const std::vector<Paint>& paints, std::size_t worn, const Stores& stores)
+menu::Page PaintPage(const std::vector<Paint>& paints, std::size_t worn, const Stores& stores, bool coat = false)
 {
     menu::Page out;
     for (std::size_t i = 0; i < paints.size(); ++i) {
-        menu::Option row{.label = i18n::Text(paints[i].name), .cost = i18n::Text(i == worn ? "Fitted" : "Paint it")};
+        menu::Option row{.label = i18n::Text(paints[i].name), .cost = i18n::Text(i == worn ? "Fitted" : coat ? "Select" : "Paint it")};
+        row.catalogIndex = static_cast<int>(i);
         if (i == worn) row.detail = i18n::Text("Fitted");
-        else row.needs = PaintNeeds(stores);
+        else row.needs = PaintNeeds(stores, coat);
         row.enabled = !Short(row.needs);
         if (!row.enabled) row.cost = i18n::Text("Not enough materials to repaint.");
         out.options.push_back(std::move(row));
     }
+    // Paints in a slot all cost the same. Keep the underlying index for preview and fitting.
+    if (!coat) std::ranges::stable_sort(out.options, {}, &menu::Option::label);
     return out;
 }
 
@@ -891,12 +1054,19 @@ menu::Page ModPage(const RE::TESObjectREFR& vehicle, const mods::Slot& slot, con
     const auto& own = *VehicleConfig(*vehicle.GetObjectReference());
     const auto ids = mods::Of(vehicle);
     const auto* fitted = FittedIn(ids, slot, own);
+    const auto installed = mods::Fitted(mods::All(), ids, own);
     const auto now = mods::ModStats(*VehicleConfig(vehicle));
     const auto scrap = ScrapHeld(stores);
     menu::Page out;
     for (std::size_t i = 0; i <= mods::Choices(mods::All(), slot.id, own).size(); ++i) {
         const auto* mod = ModAt(slot, own, i);
         menu::Option row{.label = i18n::Text(mod ? mod->name : slot.stock), .cost = i18n::Text("Fit")};
+        if (const auto* blocker = mod ? mods::BlockedBy(*mod, installed) : nullptr) {
+            row.cost = i18n::Format("Remove {} first.", i18n::Text(blocker->name));
+            row.enabled = false;
+            out.options.push_back(std::move(row));
+            continue;
+        }
         std::string note = mod ? i18n::Text(mod->note) : std::string{};
         const auto add = [&note](const std::string& line) { note += (note.empty() ? "" : " ") + line; };
         if (mod && mod != fitted) {
@@ -924,7 +1094,11 @@ baymenu::Vehicle ModifyPage(RE::TESObjectREFR& vehicle, const Stores& stores)
     for (const auto& slot : SlotsFor(vehicle)) {
         baymenu::Slot row;
         switch (slot.kind) {
-        case GarageSlot::Kind::kPaint: row = {i18n::Text("Paint"), {}, PaintPage(config->paints, garage::PaintIndex(vehicle), stores)}; break;
+        case GarageSlot::Kind::kPaint: {
+            const bool coat = garage::HasCoats(*config);
+            row = {i18n::Text(coat ? "Coat" : "Paint"), {}, PaintPage(config->paints, garage::PaintIndex(vehicle), stores, coat)};
+            break;
+        }
         case GarageSlot::Kind::kTrailerPaint: row = {i18n::Text("Trailer Paint"), {}, PaintPage(config->trailer->vehicle.paints, garage::TrailerPaintIndex(vehicle), stores)}; break;
         case GarageSlot::Kind::kMod: row = {i18n::Text(slot.slot->name), {}, ModPage(vehicle, *slot.slot, stores)}; break;
         }
@@ -939,7 +1113,7 @@ menu::Page ParkedPage(RE::TESObjectREFR& terminal)
 {
     menu::Page out;
     openParked.clear();
-    for (auto* vehicle : Modifiable(terminal)) {
+    for (auto* vehicle : ModifiableNow(terminal)) {
         openParked.push_back(vehicle->GetHandle());
         auto fitted = FittedNames(*vehicle);
         out.options.push_back({.label = garage::DisplayName(*vehicle), .cost = i18n::Text(fitted.empty() ? "No mods fitted" : "Fitted"), .note = std::move(fitted), .stats = mods::ModStats(*VehicleConfig(*vehicle))});
@@ -971,13 +1145,13 @@ menu::Page StoragePage(RE::TESObjectREFR& terminal)
 std::optional<std::string> FitChosen(RE::TESObjectREFR& terminal, RE::TESObjectREFR& vehicle, const GarageSlot& slot, std::size_t index)
 {
     auto* player = RE::PlayerCharacter::GetSingleton();
-    const auto parked = Modifiable(terminal);
+    const auto parked = ModifiableNow(terminal);
     if (!player || !std::ranges::contains(parked, &vehicle)) return i18n::Text("The vehicle is no longer here.");
     const auto stores = AtWorkshopItem(terminal, *player);
     if (slot.kind != GarageSlot::Kind::kMod) {
         const bool trailer = slot.kind == GarageSlot::Kind::kTrailerPaint;
         if (index == (trailer ? garage::TrailerPaintIndex(vehicle) : garage::PaintIndex(vehicle))) return std::nullopt;
-        const auto needs = PaintNeeds(stores);
+        const auto needs = PaintNeeds(stores, !trailer && garage::HasCoats(*VehicleConfig(vehicle)));
         if (Short(needs)) return i18n::Text("Not enough materials to repaint.");
         // Counted a moment ago on this thread: running out part way is a bug, logged; the paint stays.
         if (!needs.empty() && (!TakePart(stores, Adhesive(), garage::kPaintAdhesive) || !TakePart(stores, Parts()[kOil], garage::kPaintOil)))
@@ -990,6 +1164,16 @@ std::optional<std::string> FitChosen(RE::TESObjectREFR& terminal, RE::TESObjectR
     const auto* fitted = FittedIn(ids, *slot.slot, own);
     const auto* mod = ModAt(*slot.slot, own, index);
     if (mod == fitted) return std::nullopt;
+    if (IsCreature(own) && fitted && fitted->trunk > 0 && !mod && vehicle.inventoryList) {
+        RE::BSAutoReadLock read{vehicle.inventoryList->rwLock};
+        for (const auto& item : vehicle.inventoryList->data)
+            for (auto* stack = item.stackData.get(); stack; stack = stack->nextStack.get())
+                if (stack->count) return i18n::Text("Empty the saddlebags first.");
+    }
+    const auto hitch = [](const mods::Mod* m) { return m && m->set.is_object() && m->set.contains("trailer"); };
+    if ((hitch(mod) || hitch(fitted)) && TrailerBusy(vehicle)) return i18n::Text("Unload the trailer first.");
+    if (const auto* blocker = mod ? mods::BlockedBy(*mod, mods::Fitted(mods::All(), ids, own)) : nullptr)
+        return i18n::Format("Remove {} first.", i18n::Text(blocker->name));
     if (!GodMode()) {
         if (mod) {
             const auto [cost, items, perk] = FittingOf(*mod, own, stores);
@@ -1014,7 +1198,7 @@ std::optional<std::string> FitChosen(RE::TESObjectREFR& terminal, RE::TESObjectR
     }
     mods::Set(vehicle, mods::With(mods::All(), ids, slot.slot->id, mod ? mod->id : ""));
     // A new trailer comes in the first of its paints, which need not be its model's own.
-    if (mod && mod->set.is_object() && mod->set.contains("trailer")) garage::SetTrailerPaint(vehicle, 0);
+    if (hitch(mod)) garage::SetTrailerPaint(vehicle, 0);
     spdlog::info("vehicles: {:08X}: {} fitted in {}", vehicle.GetFormID(), mod ? mod->id : "its stock", slot.slot->id);
     gunfire::PlaySoundAt(fusionframework::forms::LookupForm<RE::BGSSoundDescriptorForm>(BuiltSoundOf(false, 0.0F).sndr, "Fallout4.esm"), player->data.location);
     return std::nullopt;
@@ -1026,13 +1210,15 @@ struct Look {
     const Config* own = nullptr;
     std::vector<std::string> mods;
     const Paint* paint = nullptr;
+    std::string ramp;
     bool operator==(const Look&) const = default;
 };
 
 Look TrailerLook(const Config& config, std::size_t paint)
 {
     const auto& t = *config.trailer;
-    return {fusionframework::forms::LookupForm<RE::TESBoundObject>(t.form.local, t.form.plugin), nullptr, {}, paint < t.vehicle.paints.size() ? &t.vehicle.paints[paint] : nullptr};
+    return {fusionframework::forms::LookupForm<RE::TESBoundObject>(t.form.local, t.form.plugin), nullptr, {}, paint < t.vehicle.paints.size() ? &t.vehicle.paints[paint] : nullptr,
+        HasTrailerRamp(config) ? t.carry->ramp->pivot.node : ""};
 }
 
 // A vehicle with the menu's option on it. An option that changes what it tows shows the trailer.
@@ -1051,7 +1237,8 @@ Look LookOf(const RE::TESObjectREFR& vehicle, int slotRow, int option)
         if (slot.kind == GarageSlot::Kind::kPaint && option >= 0) paint = index;
         if (slot.kind == GarageSlot::Kind::kMod) {
             const auto* mod = option < 0 ? FittedIn(ids, *slot.slot, own) : ModAt(*slot.slot, own, index);
-            if (option >= 0) ids = mods::With(mods::All(), ids, slot.slot->id, mod ? mod->id : "");
+            if (option >= 0 && (!mod || !mods::BlockedBy(*mod, mods::Fitted(mods::All(), ids, own))))
+                ids = mods::With(mods::All(), ids, slot.slot->id, mod ? mod->id : "");
             const auto choices = mods::Choices(mods::All(), slot.slot->id, own);
             const auto& with = mods::With(ids, own);
             if (with.trailer && std::ranges::any_of(choices, [](const mods::Mod* m) { return m->set.is_object() && m->set.contains("trailer"); }))
@@ -1059,6 +1246,71 @@ Look LookOf(const RE::TESObjectREFR& vehicle, int slotRow, int option)
         }
     }
     return {base, &own, std::move(ids), paint < own.paints.size() ? &own.paints[paint] : nullptr};
+}
+
+// --- A mooring tower's terminal: buying an airship -----------------------------------------------------------
+
+menu::Page AirshipPage(RE::TESObjectREFR& tower)
+{
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player) return {};
+    menu::Page out;
+    if (openBuilds.empty()) {
+        out.options.push_back({.label = i18n::Text("No airship for sale"), .cost = i18n::Text("You own all available airships."), .enabled = false});
+        return out;
+    }
+    const auto stores = AtWorkshopItem(tower, *player);
+    const auto scrap = ScrapHeld(stores);
+    const bool busy = TowerBusy(tower);
+    for (const auto* airship : openBuilds) {
+        const auto perk = BuildPerkNeed(*airship);
+        auto row = DescribeBuild(BuildName(*airship), RestoreCost(*airship), scrap, ItemsOf(VehicleConfig(*airship)->dockBuild, stores).needs,
+            GodMode(), true, perk ? perk->label : std::string{}, perk && perk->missing);
+        if (busy) {
+            row.enabled = false;
+            row.note = i18n::Text("The mooring berth is occupied.");
+        }
+        out.options.push_back(std::move(row));
+    }
+    return out;
+}
+
+bool BuyAirshipChosen(RE::TESObjectREFR& tower, std::size_t option)
+{
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player || option >= openBuilds.size()) return false;
+    auto* airship = openBuilds[option];
+    const auto stores = AtWorkshopItem(tower, *player);
+    const bool free = GodMode();
+    const auto cost = RestoreCost(*airship);
+    const auto ingredients = ItemsOf(VehicleConfig(*airship)->dockBuild, stores);
+    if (!free && !CanRestore(cost, ScrapHeld(stores), ingredients.needs)) return false;
+    if (!free && RefusedForPerk(*airship)) return false;
+    const auto* bought = BuyAirshipAt(tower, *airship);
+    if (!bought) return false;
+    // Counted a moment ago on this thread: running out part way is a bug, logged; the airship stays.
+    if (!free && !TakeScrap(stores, cost)) spdlog::error("vehicles: mooring terminal: the player ran out of scrap part way");
+    for (std::size_t i = 0; i < ingredients.items.size() && !free; ++i)
+        if (const auto need = ingredients.needs[i].need; Take(stores, ingredients.items[i], need) != need)
+            spdlog::error("vehicles: mooring terminal: the player ran out of {} part way", ingredients.needs[i].label);
+    fuel::FillNew(*bought);
+    return true;
+}
+
+menu::Page TowerRecallPage(RE::TESObjectREFR& tower)
+{
+    menu::Page out;
+    openRecalls.clear();
+    for (auto* ship : OwnedAirships()) {
+        openRecalls.push_back(ship->GetHandle());
+        const bool here = MooredAt(*ship, tower), busy = TowerBusy(tower, ship);
+        out.options.push_back({.label = garage::DisplayName(*ship),
+            .cost = here ? i18n::Text("Moored here") : busy ? i18n::Text("Berth occupied") : i18n::Text("Recall"), .note = WhereFrom(&tower, *ship),
+            .enabled = !here && !busy, .stats = mods::ModStats(*VehicleConfig(*ship))});
+    }
+    if (openRecalls.empty())
+        out.options.push_back({.label = i18n::Text("No airship to recall"), .cost = i18n::Text("Buy one on the Buy tab."), .enabled = false});
+    return out;
 }
 
 // What the open menu's `pick` shows; no model: nothing.
@@ -1074,16 +1326,30 @@ Look LookOf(const baymenu::Pick& pick)
         const auto paint = BuiltPaint(*openBuilds[row]).value_or(0);
         return {openBuilds[row], &own, {}, paint < own.paints.size() ? &own.paints[paint] : nullptr};
     }
-    const auto& handles = pick.tab == baymenu::Tab::kModify ? openParked : pick.tab == baymenu::Tab::kStore ? openStorage : openRecalls;
+    using enum baymenu::Tab;
+    const auto& handles = pick.tab == kModify ? openParked : pick.tab == kStore ? openStorage : pick.tab == kBoard ? openBoard : openRecalls;
     const auto vehicle = row < handles.size() ? handles[row].get() : nullptr;
-    return vehicle && VehicleConfig(*vehicle) ? LookOf(*vehicle, pick.slot, pick.option) : Look{};
+    return vehicle && VehicleConfig(*vehicle) ? LookOf(*vehicle, pick.slot, pick.OptionIndex()) : Look{};
 }
 
 // `recalls`: that tab's page while nothing has moved since it was made, as a boat's row searches for water.
 baymenu::Pages PagesOf(RE::TESObjectREFR& terminal, const menu::Page* recalls = nullptr)
 {
     baymenu::Pages out{.parked = ParkedPage(terminal)};
-    if (!IsBay(terminal)) return out;
+    if (openKind == Terminal::kTower) {
+        openBuilds = AirshipsForSale();
+        out.buy = AirshipPage(terminal);
+        out.recalls = TowerRecallPage(terminal);
+        return out;
+    }
+    if (openKind == Terminal::kShipyard) {
+        openBuilds = DockBuilds(ShipyardShip(terminal));
+        out.buy = BuildPage(terminal);
+        out.recalls = RecallPage(terminal);
+        out.board = BoardPage(terminal);
+        return out;
+    }
+    if (openKind != Terminal::kBay) return out;
     openBuilds = BayBuilds(terminal);
     out.buy = BayPage(terminal);
     out.storage = StoragePage(terminal);
@@ -1100,6 +1366,25 @@ void Picked(const baymenu::Pick& pick)
     auto* player = RE::PlayerCharacter::GetSingleton();
     if (!terminal || !player) return baymenu::SetPages({});
     const auto row = static_cast<std::size_t>(std::max(0, pick.row));
+    if (openKind == Terminal::kShipyard && pick.tab == baymenu::Tab::kBoard) {
+        const auto aircraft = row < openBoard.size() ? openBoard[row].get() : nullptr;
+        baymenu::Close();
+        if (aircraft) BoardDocked(*aircraft);
+        return;
+    }
+    if ((openKind == Terminal::kTower || openKind == Terminal::kShipyard) && pick.tab != baymenu::Tab::kModify) {
+        const bool tower = openKind == Terminal::kTower, recall = pick.tab == baymenu::Tab::kRecall;
+        std::string note;
+        if (tower && recall) {
+            if (row < openRecalls.size())
+                if (const auto ship = openRecalls[row].get()) note = SummonAirship(*terminal, *ship);
+        } else if (recall) RecallAircraft(*terminal, row);
+        else if (tower) BuyAirshipChosen(*terminal, row);
+        else BuildVertibird(*terminal, row);
+        auto pages = PagesOf(*terminal);
+        if (auto& options = (recall ? pages.recalls : pages.buy).options; !note.empty() && row < options.size()) options[row].note = note;
+        return baymenu::SetPages(std::move(pages));
+    }
     if (pick.tab != baymenu::Tab::kModify) {
         const bool storage = pick.tab == baymenu::Tab::kStore, recall = pick.tab == baymenu::Tab::kRecall;
         const auto& handles = storage ? openStorage : openRecalls;
@@ -1117,7 +1402,7 @@ void Picked(const baymenu::Pick& pick)
     std::optional<std::string> note;
     if (vehicle && pick.slot >= 0 && pick.option >= 0) {
         const auto slots = SlotsFor(*vehicle);
-        if (static_cast<std::size_t>(pick.slot) < slots.size()) note = FitChosen(*terminal, *vehicle, slots[static_cast<std::size_t>(pick.slot)], static_cast<std::size_t>(pick.option));
+        if (static_cast<std::size_t>(pick.slot) < slots.size()) note = FitChosen(*terminal, *vehicle, slots[static_cast<std::size_t>(pick.slot)], static_cast<std::size_t>(pick.OptionIndex()));
         if (note) spdlog::info("vehicles: the terminal of {:08X} refused a mod of {:08X}: {}", terminal->GetFormID(), vehicle->GetFormID(), *note);
     }
     auto pages = PagesOf(*terminal, &openRecallsPage);
@@ -1134,41 +1419,6 @@ void Picked(const baymenu::Pick& pick)
     baymenu::SetPages(std::move(pages));
 }
 
-// --- A mooring tower's terminal: buying an airship -----------------------------------------------------------
-
-menu::Page AirshipPage(RE::TESObjectREFR& tower)
-{
-    auto* player = RE::PlayerCharacter::GetSingleton();
-    const auto* airship = AirshipForSale();
-    if (!player || !airship) return {};
-    const auto stores = AtWorkshopItem(tower, *player);
-    menu::Page out;
-    out.options.push_back(DescribeBuild(i18n::Text(airship->GetFullName() ? airship->GetFullName() : ""), RestoreCost(*airship), ScrapHeld(stores),
-        ItemsOf(VehicleConfig(*airship)->dockBuild, stores).needs, GodMode(), true));
-    return out;
-}
-
-bool BuyAirshipChosen(RE::TESObjectREFR& tower, std::size_t option)
-{
-    auto* player = RE::PlayerCharacter::GetSingleton();
-    auto* airship = AirshipForSale();
-    if (!player || !airship || option != 0) return false;
-    const auto stores = AtWorkshopItem(tower, *player);
-    const bool free = GodMode();
-    const auto cost = RestoreCost(*airship);
-    const auto ingredients = ItemsOf(VehicleConfig(*airship)->dockBuild, stores);
-    if (!free && !CanRestore(cost, ScrapHeld(stores), ingredients.needs)) return false;
-    const auto* bought = BuyAirshipAt(tower);
-    if (!bought) return false;
-    // Counted a moment ago on this thread: running out part way is a bug, logged; the airship stays.
-    if (!free && !TakeScrap(stores, cost)) spdlog::error("vehicles: mooring terminal: the player ran out of scrap part way");
-    for (std::size_t i = 0; i < ingredients.items.size() && !free; ++i)
-        if (const auto need = ingredients.needs[i].need; Take(stores, ingredients.items[i], need) != need)
-            spdlog::error("vehicles: mooring terminal: the player ran out of {} part way", ingredients.needs[i].label);
-    fuel::FillNew(*bought);
-    return true;
-}
-
 using IsActivatableFn = bool (*)(void*, const RE::TESObjectREFR*);
 IsActivatableFn originalIsActivatable = nullptr;
 
@@ -1178,6 +1428,7 @@ IsActivatableFn originalIsActivatable = nullptr;
 bool IsActivatable(void* caster, const RE::TESObjectREFR* ref)
 {
     if (originalIsActivatable(caster, ref)) return true;
+    if (const auto* config = ref && Wrecked(*ref) ? VehicleConfig(*ref) : nullptr; config && IsCreature(*config)) return true;
     auto* picked = const_cast<RE::TESObjectREFR*>(ref);
     return picked && (Restorable(*picked) || loot::Lootable(*picked) || pump::Collectable(*picked));
 }
@@ -1190,8 +1441,10 @@ std::vector<RE::ObjectRefHandle> precombinedWrecks;
 std::vector<RE::TESObjectCELL*> scannedCells;
 bool scanStale = true;
 
-// What the R prompt offers something for (a wreck to restore or loot, a coolant pump) and the pick cannot name.
-bool Aimable(RE::TESObjectREFR& ref) { return (Restorable(ref) || loot::Lootable(ref) || pump::Collectable(ref)) && Precombined(ref); }
+// What the R prompt offers something for (a wreck to restore or loot, a coolant pump), aimed at by its bounds when the
+// pick names nothing: a precombined one has no 3D of its own, and some converted wrecks' bodies the pick never names
+// (SeventySix.esm's motorcycle 0A351D45, a precombined ref the cells' maps did not hold in game).
+bool Aimable(RE::TESObjectREFR& ref) { return Restorable(ref) || loot::Lootable(ref) || pump::Collectable(ref); }
 
 // ExtraCombinedRefs (kCellCombinedRefs), the map IsCombinedObjectRef reads: each combined ref's form id to its
 // precombine key, a BSTHashMap right after the BSExtraData header (OG 1.10.163 and AE 1.11.240 read it there).
@@ -1217,10 +1470,9 @@ void AttachedCells(const RE::TES& tes, std::vector<RE::TESObjectCELL*>& out)
                 if (auto* cell = grid->GetCell(x, y); cell && cell->IsAttached()) out.push_back(cell);
 }
 
-// The restorable precombined wrecks and coolant pumps of the attached cells, gathered again when those cells change
-// (or a gathered one is gone: a load in the same cells). From the cells' combined ref maps: a temporary combined ref is
-// in no cell's reference list, so a walk of those meets only the persistent ones (Vault 111's Megaloader is one that a
-// walk misses).
+// The restorable wrecks and coolant pumps of the attached cells, gathered again when those cells change (or a gathered
+// one is gone: a load in the same cells). From the cells' combined ref maps and their reference lists: a temporary
+// combined ref is in no cell's reference list (Vault 111's Megaloader is one that a walk misses).
 void ScanPrecombinedWrecks()
 {
     static std::vector<RE::TESObjectCELL*> cells;
@@ -1231,16 +1483,29 @@ void ScanPrecombinedWrecks()
     scanStale = false;
     std::swap(cells, scannedCells);
     precombinedWrecks.clear();
-    for (auto* cell : scannedCells)
+    std::size_t combined = 0, listed = 0;
+    const auto gather = [](RE::TESObjectREFR* ref) {
+        // Only one that resolves: a gathered one that does not marks the scan stale, every frame.
+        if (ref && Aimable(*ref))
+            if (const auto handle = ref->GetHandle(); handle.get() && !std::ranges::contains(precombinedWrecks, handle)) precombinedWrecks.push_back(handle);
+    };
+    for (auto* cell : scannedCells) {
         if (const auto* ids = CombinedRefsOf(*cell))
-            for (const auto& entry : *ids)
-                if (auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(entry.first); ref && Aimable(*ref))
-                    // Only one that resolves: a gathered one that does not marks the scan stale, every frame.
-                    if (const auto handle = ref->GetHandle(); handle.get()) precombinedWrecks.push_back(handle);
-    spdlog::info("vehicles: {} precombined wrecks and pumps in the {} loaded cells can be aimed at", precombinedWrecks.size(), scannedCells.size());
+            for (const auto& entry : *ids) {
+                ++combined;
+                gather(RE::TESForm::GetFormByID<RE::TESObjectREFR>(entry.first));
+            }
+        cell->ForEachReference([&](RE::TESObjectREFR* ref) {
+            ++listed;
+            gather(ref);
+            return RE::BSContainer::ForEachResult::kContinue;
+        });
+    }
+    spdlog::info("vehicles: {} wrecks and pumps in the {} loaded cells ({} combined refs, {} listed) can be aimed at", precombinedWrecks.size(),
+        scannedCells.size(), combined, listed);
 }
 
-// The precombined wreck the camera looks at (RayEnters its bounds within kWreckAimReach of the player), nearest first.
+// The wreck the camera looks at (RayEnters its bounds within kWreckAimReach of the player), nearest first.
 RE::TESObjectREFR* AimedPrecombinedWreck()
 {
     auto* player = RE::PlayerCharacter::GetSingleton();
@@ -1271,17 +1536,14 @@ RE::TESObjectREFR* AimedPrecombinedWreck()
     static std::uint32_t lastAimed = 0;
     if (const auto id = aimed ? aimed->GetFormID() : 0; id != lastAimed) {
         lastAimed = id;
-        if (aimed) spdlog::info("vehicles: aiming at precombined {:08X} ({:08X})", id, aimed->GetObjectReference()->GetFormID());
+        if (aimed) spdlog::info("vehicles: aiming by bounds at {:08X} ({:08X})", id, aimed->GetObjectReference()->GetFormID());
     }
     return aimed;
 }
 
-using FindReferenceFn = RE::TESObjectREFR* (*)(RE::NiAVObject*);
-FindReferenceFn originalFindReference = nullptr;
-
-// ViewCaster::UpdatePickRef's FindReferenceFor3D calls (GameIDs.h): a restorable wreck is handed over as its loot
-// container (loot::Pick), for the quick-loot list. The caller takes its own reference count on what it is given.
-RE::TESObjectREFR* PickReference(RE::NiAVObject* object) { return loot::Pick(originalFindReference(object)); }
+// What the crosshair is on (fusionframework/CrosshairPick.h): a restorable wreck is handed over as its loot
+// container (loot::Pick), for the quick-loot list. 
+RE::TESObjectREFR* PickReference(RE::TESObjectREFR* found, fusionframework::crosshair::Cast) { return loot::Pick(UnderStandIn(found)); }
 
 // ViewCasterData (GameIDs.h PickRefStore).
 struct ViewCasterData {
@@ -1292,12 +1554,35 @@ struct ViewCasterData {
 };
 static_assert(sizeof(ViewCasterData) == 40);
 
+// FO4 can show an activation prompt but reject the pick before TESFurniture::Activate, including large aircraft.
+RE::ObjectRefHandle wreckPick, dockedPick;
+
+bool ActivatePickedVehicle(void*, RE::ButtonEvent& button)
+{
+    if ((!wreckPick && !dockedPick) || std::string_view(button.QUserEvent().c_str()) != "Activate") return false;
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player || player->actorDoingPlayerCommand.get() || player->DoGetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal) return false;
+    if (const auto aircraft = dockedPick.get(); aircraft && CanBoardDocked(*aircraft)) {
+        if (button.QJustPressed()) BoardDocked(*aircraft);
+        return true;
+    }
+    const auto ref = wreckPick.get();
+    if (!ref || !ref->Get3D() || !Wrecked(*ref)) return false;
+    if (button.QJustPressed()) {
+        if (const auto* config = VehicleConfig(*ref); config && IsCreature(*config)) HealMount(*ref);
+        else garage::OpenTrunk(*ref);
+    }
+    return true;
+}
+
 // What UpdatePickRef stores, with an empty activate pick given the precombined wreck the camera looks at (as its loot
 // container), which then gets the rollover and the R prompt like any other wreck. Here and not at FindReferenceFor3D:
 // the engine asks that only for a body its short cast (fActivatePickLength) hits, so a precombined wreck that gave
 // the cast nothing with 3D behind it would get no prompt (Vault 111's Megaloader).
 ViewCasterData WithPrecombinedWreck(const ViewCasterData& data)
 {
+    wreckPick = {};
+    dockedPick = {};
     auto out = data;
     // On foot only, as the R prompt (Garage.cpp Offers): driving past one is no aim at it.
     auto* player = RE::PlayerCharacter::GetSingleton();
@@ -1310,11 +1595,14 @@ ViewCasterData WithPrecombinedWreck(const ViewCasterData& data)
         if (picked || PlayerDrives()) out.activatePick = {};
         return out;
     }
-    if (!pick || (picked && picked->airship))
+    if (picked && (picked->trunk > 0.0F || IsCreature(*picked)) && Wrecked(*pick)) wreckPick = out.activatePick;
+    if (picked && picked->dock && CanBoardDocked(*pick)) dockedPick = out.activatePick;
+    if (!pick || (picked && (picked->airship || dock::HasDavits(*picked))))
         if (auto* camera = RE::PlayerCamera::GetSingleton(); camera && camera->cameraRoot) {
             const auto& view = camera->cameraRoot->world;
             if (auto* docked = AimedDocked(ToVec(view.translate), FromNi(view.rotate).c1)) {
                 out.activatePick = docked->GetHandle();
+                if (CanBoardDocked(*docked)) dockedPick = out.activatePick;
                 return out;
             }
         }
@@ -1357,16 +1645,10 @@ REL::Trampoline pickTrampoline{"B21_Vehicles precombined wrecks"};
 bool InstallPrecombinedAim()
 {
     const auto update = REL::Relocation<std::uintptr_t>{ids::UpdatePickRef}.address();
-    const auto find = REL::Relocation<std::uintptr_t>{ids::FindReferenceFor3D}.address();
     const bool og = REX::FModule::IsRuntimeOG();
-    const auto& offsets = og ? ids::kPickRefCallsOG : ids::kPickRefCallsAE;
     const auto store = update + (og ? ids::kPickRefStoreOG : ids::kPickRefStoreAE);
-    for (const auto offset : offsets)
-        if (!Calls(update + offset, find)) return false;
     if (!Calls(store, REL::Relocation<std::uintptr_t>{ids::PickRefStore}.address())) return false;
-    pickTrampoline.create(64);
-    for (const auto offset : offsets)
-        originalFindReference = reinterpret_cast<FindReferenceFn>(pickTrampoline.write_call<5>(update + offset, &PickReference));
+    pickTrampoline.create(16);
     if (og) originalUpdateData = reinterpret_cast<UpdateDataFn>(pickTrampoline.write_call<5>(store, &UpdateData));
     else originalSetData = reinterpret_cast<SetDataFn>(pickTrampoline.write_call<5>(store, &SetData));
     return true;
@@ -1375,13 +1657,59 @@ bool InstallPrecombinedAim()
 
 float Condition(const RE::TESObjectREFR& vehicle) { return vehicles::Condition(vehicle).value_or(1.0F); }
 
+namespace {
+// Furniture cannot be in the game's trade window: the trader sells each vehicle as an item (MISC) that is swapped for it.
+constexpr std::pair<std::uint32_t, std::uint32_t> kTraderVehicles[]{{0xFF0, 0x801}, {0xFF1, 0x840}, {0xFF2, 0x821}, {0xFF3, 0x822}};
+}
+
+bool DeliverFromTrader(RE::TESObjectREFR& truck)
+{
+    using fusionframework::forms::LookupForm;
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player) return true;
+    for (const auto& [itemId, vehicleId] : kTraderVehicles) {
+        auto* item = LookupForm<RE::TESBoundObject>(itemId, "B21_Vehicles.esp");
+        auto* vehicle = LookupForm<RE::TESFurniture>(vehicleId, "B21_Vehicles.esp");
+        if (!item || !vehicle || !HeldBy(*player, item)) continue;
+        auto* built = BuildAtBay(truck, *vehicle);
+        if (!built) {
+            garage::Refuse(i18n::Text("No room near the truck for your vehicle. Clear some space and it will be delivered."));
+            return false;
+        }
+        TakeFrom(*player, item, 1);
+        fuel::FillNew(*built);
+        spdlog::info("vehicles: trader delivered {:08X}", vehicle->GetFormID());
+    }
+    return true;
+}
+
 void OpenBayTerminal(RE::TESObjectREFR& bay)
 {
     openBay = bay.GetHandle();
+    openKind = IsBay(bay) ? Terminal::kBay : IsMooringTerminal(bay) ? Terminal::kTower : ShipyardShip(bay) ? Terminal::kShipyard : Terminal::kGarage;
     const char* name = bay.GetDisplayFullName();
     using enum baymenu::Tab;
-    baymenu::Open({.bay = name && *name ? i18n::Text(name) : i18n::Text("Build a vehicle"), .tabs = IsBay(bay) ? std::vector{kBuy, kModify, kStore, kRecall} : std::vector{kModify},
-        .pages = PagesOf(bay), .look = settings::HudLook()});
+    std::vector tabs{kModify};
+    std::string title = name && *name ? i18n::Text(name) : i18n::Text("Build a vehicle");
+    if (openKind == Terminal::kBay) tabs = {kBuy, kModify, kStore, kRecall};
+    // The airship's own come back flying, and its aircraft only to its docks: neither is put away in storage.
+    if (openKind == Terminal::kTower) tabs = {kBuy, kModify, kRecall};
+    if (openKind == Terminal::kShipyard) {
+        tabs = {kBuy, kModify, kRecall, kBoard};
+        title = i18n::Text(RowboatWinch(bay) ? "Rowboat winch" : "Aircraft docks");
+    }
+    baymenu::Open({.bay = std::move(title), .tabs = std::move(tabs), .pages = PagesOf(bay), .look = settings::HudLook()});
+}
+
+void OpenModifyHere(RE::TESObjectREFR& vehicle)
+{
+    if (const auto why = ModifyHereRefusal(vehicle); !why.empty()) {
+        spdlog::info("vehicles: Modify refused on {:08X}: {}", vehicle.GetFormID(), why);
+        return RE::SendHUDMessage::ShowHUDMessage(why.c_str(), nullptr, true, true);
+    }
+    openBay = vehicle.GetHandle();
+    openKind = Terminal::kVehicle;
+    baymenu::Open({.bay = garage::DisplayName(vehicle), .tabs = {baymenu::Tab::kModify}, .pages = PagesOf(vehicle), .look = settings::HudLook()});
 }
 
 void UpdateBayModel()
@@ -1431,6 +1759,12 @@ void UpdateBayModel()
             if (model->GetAppCulled()) {
                 if (look.own) mods::DressModel(*model, *look.own, look.mods);
                 if (look.paint) garage::PaintModel(*model, *look.paint);
+                if (!look.ramp.empty()) {
+                    if (auto* ramp = model->GetObjectByName(RE::BSFixedString(look.ramp))) {
+                        ramp->local.rotate = ToNi(RotateX(-ferry::kTruckRampUp * kDegToRad));
+                        UpdateNode(ramp);
+                    }
+                }
             }
             dressed.push_back(look);
         }
@@ -1440,15 +1774,36 @@ void UpdateBayModel()
     if (!displayed) bayModel.Display();
 }
 
+void HealMount(RE::TESObjectREFR& vehicle)
+{
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    const auto* config = VehicleConfig(vehicle);
+    const auto cost = StimpakCost(config && IsCreature(*config), vehicles::Condition(vehicle));
+    if (!player || !cost || vehicle.IsDisabled() || vehicle.IsDeleted() || !vehicle.Get3D()) return;
+    static auto* const stimpak = fusionframework::forms::LookupForm<RE::TESBoundObject>(0x023736, "Fallout4.esm");
+    if (!stimpak || TakeFrom(*player, stimpak, cost) != cost)
+        return RE::SendHUDMessage::ShowHUDMessage(i18n::Text("You need a Stimpak to heal this animal.").c_str(), nullptr, true, true);
+    Restore(vehicle, 1.0F);
+    RE::SendHUDMessage::ShowHUDMessage(i18n::Format("{} healed", garage::DisplayName(vehicle)).c_str(), nullptr, true, true);
+}
+
 void Register()
 {
-    if (auto* const chest = fusionframework::forms::LookupForm<RE::TESObjectCONT>(0x000EED, "B21_Vehicles.esp"); chest && Kit(false) && Kit(true))
-        if (!chest->AddObject(Kit(false), 3, nullptr) || !chest->AddObject(Kit(true), 2, nullptr)) spdlog::warn("repair: the vehicle trader has no repair kits");
+    // The settlement stand's chest and the traveling trader's.
+    for (const auto id : {0x000EEDU, 0x000FEFU})
+        if (auto* const chest = fusionframework::forms::LookupForm<RE::TESObjectCONT>(id, "B21_Vehicles.esp"); chest && SoldKit(false) && SoldKit(true))
+            if (!chest->AddObject(SoldKit(false), 3, nullptr) || !chest->AddObject(SoldKit(true), 2, nullptr)) spdlog::warn("repair: the vehicle trader has no repair kits");
+    garage::AddMenuEntry({.label = i18n::Text("Heal with Stimpak"),
+        .shown = [](RE::TESObjectREFR& vehicle) {
+            const auto* config = VehicleConfig(vehicle);
+            return StimpakCost(config && IsCreature(*config), vehicles::Condition(vehicle)) > 0;
+        },
+        .chosen = &HealMount});
     garage::AddMenuEntry({.label = i18n::Text("Repair"),
                           .shown =
                               [](RE::TESObjectREFR& vehicle) {
                                   const auto condition = vehicles::Condition(vehicle);
-                                  return condition && (Wrecked(vehicle) || !Whole(*condition));
+                                  return condition && !IsCreature(*VehicleConfig(vehicle)) && (Wrecked(vehicle) || !Whole(*condition) || CanOverRepair(vehicle, *condition));
                               },
                           .page = &Page,
                           .take = [](RE::TESObjectREFR& vehicle, std::size_t option) {
@@ -1464,32 +1819,33 @@ void Register()
         .shown = [](RE::TESObjectREFR& vehicle) { return PrewarIndex(vehicle).has_value(); },
         .page = &PrewarPage,
         .take = &RestorePrewar});
-    garage::AddMenuEntry({.label = i18n::Text("Build an aircraft"), .shown = [](RE::TESObjectREFR& ref) { return IsShipyard(ref) || ShipyardShip(ref); }, .page = &BuildPage, .take = &BuildVertibird});
-    garage::AddMenuEntry({.label = i18n::Text("Recall an aircraft"),
-        .shown = [](RE::TESObjectREFR& ref) { return (IsShipyard(ref) || ShipyardShip(ref)) && (!AircraftAway(ShipyardShip(ref)).empty() || owned::OutOfReach()); },
-        .page = &RecallPage,
-        .take = &RecallAircraft});
-    garage::AddMenuEntry({.label = i18n::Text("Board a docked aircraft"),
-        .shown = [](RE::TESObjectREFR& ref) { return !AircraftDocked(ShipyardShip(ref)).empty(); },
-        .page = &BoardPage,
-        .take = &BoardAircraft});
-    baymenu::Register([](baymenu::Pick pick) { F4SE::GetTaskInterface()->AddTask([pick] { Picked(pick); }); });
-    garage::AddMenuEntry({.label = i18n::Text("Modify airship"), .shown = [](RE::TESObjectREFR& ref) { return IsMooringTerminal(ref) && !Modifiable(ref).empty(); },
+    // The shipyard's and the mooring tower's own terminals open the garage menu (Vehicles.cpp Activator); a carrier's is its vehicle menu.
+    garage::AddMenuEntry({.label = i18n::Text("Board"), .shown = &CanBoardDocked,
+        .chosen = [](RE::TESObjectREFR& ref) { BoardDocked(ref); }});
+    garage::AddMenuEntry({.label = i18n::Text("Aircraft docks"), .shown = [](RE::TESObjectREFR& ref) { return ShipyardShip(ref) == &ref && !RowboatWinch(ref); },
         .chosen = &OpenBayTerminal});
-    garage::AddMenuEntry({.label = i18n::Text("Summon airship"), .shown = [](RE::TESObjectREFR& ref) { return IsMooringTerminal(ref) && HasAirship(); },
-        .chosen = &SummonAirship});
-    garage::AddMenuEntry({.label = i18n::Text("Buy an airship"), .shown = [](RE::TESObjectREFR& ref) { return IsMooringTerminal(ref) && AirshipForSale(); },
-        .page = &AirshipPage, .take = &BuyAirshipChosen});
+    garage::AddMenuEntry({.label = i18n::Text("Rowboat winch"), .shown = [](RE::TESObjectREFR& ref) { return ShipyardShip(ref) == &ref && RowboatWinch(ref); },
+        .chosen = &OpenBayTerminal});
+    garage::AddMenuEntry({.label = i18n::Text("Modify"),
+        .shown = [](RE::TESObjectREFR& vehicle) {
+            return settings::ModifyAnywhere() && VehicleConfig(vehicle) && owned::Owns(vehicle) && !Wrecked(vehicle) && !SlotsFor(vehicle).empty();
+        },
+        .chosen = &OpenModifyHere});
+    baymenu::Register([](baymenu::Pick pick) { F4SE::GetTaskInterface()->AddTask([pick] { Picked(pick); }); });
     if (!fusionframework::hooks::Install(fusionframework::hooks::Hook{ids::IsActivatable, reinterpret_cast<void*>(&IsActivatable),
                                              reinterpret_cast<void**>(&originalIsActivatable)},
             "vehicles: static wrecks"))
         spdlog::error("vehicles: static wrecks cannot be restored (only the car wrecks that can be blown up)");
+    if (!fusionframework::crosshair::AddFilter(100, PickReference)) spdlog::error("vehicles: no crosshair pick; wrecks have no quick loot");
     if (!InstallPrecombinedAim()) spdlog::error("vehicles: the crosshair pick differs from this runtime; precombined wrecks get no prompt");
+    else if (!fusionframework::input::AddButtonHandler(fusionframework::input::Button::kActivate, 100, ActivatePickedVehicle))
+        spdlog::warn("vehicles: search wreck trunks from the vehicle menu");
 }
 
 void SetRestoreScale(float scale) { restoreScale = std::isfinite(scale) ? std::clamp(scale, kMinRestoreScale, kMaxRestoreScale) : 1.0F; }
 
 void SetPrecombined(bool on) { precombinedOn = on; }
+void SetHidePrecombined(bool on) { hidePrecombined = on; }
 
 void SetRestoreWrecks(std::string_view which)
 {
@@ -1523,11 +1879,17 @@ bool Apply(RE::TESObjectREFR& vehicle, std::size_t option)
         // is still repaired for what was taken.
         if (!TakeScrap(*player, way.plan.scrap)) spdlog::error("vehicles: repair: the player ran out of scrap part way");
     } else {
-        auto* kit = Kit(way.method == Method::kImprovedKit);
         // Counted a moment ago: a short take is a bug. What was taken goes back and nothing is repaired.
-        if (const auto taken = Take(*player, kit, way.plan.kits); taken != way.plan.kits) {
-            spdlog::error("vehicles: repair: took {} of {} kits; they go back", taken, way.plan.kits);
-            if (taken) player->AddObjectToContainer(kit, {}, static_cast<std::int32_t>(taken), nullptr, RE::ITEM_REMOVE_REASON::kNone);
+        std::vector<std::pair<RE::TESBoundObject*, std::uint32_t>> taken;
+        std::uint32_t total = 0;
+        for (auto* kit : Kits(way.method == Method::kImprovedKit)) {
+            if (total == way.plan.kits) break;
+            if (const auto got = Take(*player, kit, way.plan.kits - total)) taken.emplace_back(kit, got), total += got;
+        }
+        if (total != way.plan.kits) {
+            spdlog::error("vehicles: repair: took {} of {} kits; they go back", total, way.plan.kits);
+            for (const auto& [kit, count] : taken)
+                player->AddObjectToContainer(kit, {}, static_cast<std::int32_t>(count), nullptr, RE::ITEM_REMOVE_REASON::kNone);
             return false;
         }
     }

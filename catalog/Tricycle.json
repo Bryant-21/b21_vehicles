@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_Vehicles.esp|000958": {
       "editor_id": "B21_Veh_Tricycle",
+      "hulk_frames": {"Fallout4.esm|0625D0": [180, -0.0, -0.1], "Fallout4.esm|0F7B32": [180, 0.0, -0.0], "SeventySix.esm|0625D0": [180, 0.0, -0.0], "SeventySix.esm|0F7B32": [180, 0.0, -0.0], "SeventySix.esm|1B46AB": [180, 0.0, -0.0], "SeventySix.esm|6DC95C": [180, 0.0, -0.0]},
       "build_class": "pedal",
       "hulks": ["Fallout4.esm|0625D0", "Fallout4.esm|0F7B32", "SeventySix.esm|0625D0", "SeventySix.esm|0F7B32", "SeventySix.esm|1B46AB",
                 "SeventySix.esm|6DC95C"],

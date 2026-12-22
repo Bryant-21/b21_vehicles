@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_Vehicles76.esp|00087A": {
       "editor_id": "B21_Veh76_GolfCart",
+      "hulk_frames": {"SeventySix.esm|3E3FCD": [-90, -0.5, 0.9], "SeventySix.esm|1493D8": [-90, -0.5, 0.2], "SeventySix.esm|1493DA": [-90, -16.0, -7.9]},
       "build_class": "small_motor",
       "hulks": ["SeventySix.esm|3E3FCD", "SeventySix.esm|1493D8", "SeventySix.esm|1493DA"],
       "paints": [{ "name": "Weathered Blue" }, { "name": "Weathered Orange", "swap": "SeventySix.esm|3C0420" }, { "name": "Weathered Green", "swap": "SeventySix.esm|3C0421" }, { "name": "Weathered Red", "swap": "SeventySix.esm|3C0422" }, { "name": "Green", "swap": "SeventySix.esm|3E3FD1" }, { "name": "White", "swap": "SeventySix.esm|3E3FD2" }],
@@ -12,14 +13,14 @@
       "wreck": "B21_Vehicles76.esp|000A06", "repair": { "steel": 8, "rubber": 4, "oil": 1, "gears": 2, "screws": 4, "circuitry": 2 },
       "chase_distance": 450.0,
       "first_person_eye": [0.0, -14.0, -3.0], "first_person_pitch": 15.0,
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.214, -0.286, 0.293] }, { "marker": "PassengerSeat", "offset": [0.257, -0.286, 0.293], "gun": [-20, 150] }, { "offset": [0.229, -1.058, 0.386], "stand": true }, { "offset": [-0.228, -1.058, 0.386], "stand": true } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.214, -0.286, 0.293] }, { "marker": "PassengerSeat", "offset": [0.257, -0.286, 0.293], "gun": [-20, 150], "rifle": [20, 100], "footrest": { "left": [10, 19, 18.5], "right": [26, 19, 18.5] } }, { "offset": [0.229, -1.058, 0.386], "dog": [26, -64, 28.1], "dog_facing_deg": 71, "stand": true }, { "offset": [-0.228, -1.058, 0.386], "stand": true } ],
       "wheels": [
         { "node": "WheelF", "axle": 0, "steers": true, "torque_ratio": 0.0, "track_offset": -0.25 },
         { "node": "WheelF", "axle": 0, "steers": true, "torque_ratio": 0.0, "track_offset": 0.25 },
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.5 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5 }
       ],
-      "rider": { "roof": 130.1, "gun": true,
+      "rider": { "roof": 130.1, "gun": true, "floor": 18.5, "footrest": { "left": [-23, 19, 18.5], "right": [-7, 19, 18.5] },
         "steering": { "node": "Steering", "axis": [0.0, 0.343, -0.939], "turn_deg": 30.0,
                       "left_hand": [-6.0, -54.27, 15.81], "right_hand": [6.0, -54.27, 15.81],
                       "left_grip": [-1.0, 0.0, 0.0], "right_grip": [1.0, 0.0, 0.0], "grip_radius": 1.1 },

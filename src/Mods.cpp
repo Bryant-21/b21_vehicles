@@ -6,6 +6,7 @@
 #include "Garage.h"
 #include "NiBasis.h"
 #include "VatsBridge.h"
+#include "VehicleCloth.h"
 #include "Vehicles.h"
 
 #include "fusionframework/Config.h"
@@ -59,6 +60,63 @@ const Config& Interned(const std::vector<std::string>& ids, const Config& own)
     return *config;
 }
 
+constexpr char kCanvasModel[] = "B21_Vehicles\\Mods\\MilitaryTruckCanvas.nif";
+constexpr char kManeRoot[] = "B21_HorseManeRoot";
+
+bool ClothModel(const FormKey& key, std::string_view path, const RE::NiNode& root)
+{
+    if (path == kCanvasModel) return key.local == 0xFD5 && key.plugin == "B21_Vehicles.esp" && root.name == "B21_MilitaryTruckCanvasRoot";
+    constexpr std::string_view folder = "B21_Vehicles\\Mods\\Flags\\";
+    return path.starts_with(folder) && root.name == "B21_VehicleFlagRoot";
+}
+
+struct AttachedCloth {
+    AttachedCloth(RE::NiNode& node, const std::string& file) : model(&node), path(file) {}
+    ~AttachedCloth() { if (data && world) cloth::SetWorld(data, nullptr); }
+
+    void RefreshBounds(const RE::NiAVObject& root)
+    {
+        // The surface precedes its bones in the NIF. A parked reference can keep the first pass's
+        // origin-space skin bound indefinitely, even while Havok moves the bones in world space.
+        for (const auto& child : model->children)
+            if (auto* shape = child ? child->IsGeometry() : nullptr; shape && shape->skinInstance) shape->UpdateWorldBound();
+        for (auto* node = model.get(); node; node = node->parent) {
+            node->UpdateWorldBound();
+            if (node == &root) break;
+        }
+    }
+
+    void Update(RE::TESObjectREFR& ref, bool active)
+    {
+        auto* cell = ref.GetParentCell();
+        auto* physics = active && cell && cell->IsAttached() && model->parent && !ref.IsDisabled() ? cell->GetbhkWorld() : nullptr;
+        if (auto* root = physics ? ref.Get3D() : nullptr) RefreshBounds(*root);
+        auto* target = physics ? physics->m_clothWorld.get() : nullptr;
+        if (world == target) return;
+        world = target;
+        const bool canvas = path == kCanvasModel;
+        const bool mane = model->name == kManeRoot;
+        if (world && !data) {
+            // CreateInstance adds the game's wind action. It subtracts each particle's velocity from the air
+            // velocity, so the vehicle's moving anchors already supply the headwind and it dies away at rest.
+            const RE::BSFixedString bone(mane ? "Cloth_BN_B21_Mane_A_001" : canvas ? "Cloth_BN_B21_Truck_A_001" : "Cloth_BN_B21_Flag_A_001");
+            if (model->GetObjectByName(bone)) data = cloth::Create(*model, path.c_str());
+            if (!data) return spdlog::warn("vehicles: {:08X} keeps {} static, missing or invalid cloth rig", ref.GetFormID(), path);
+        }
+        if (data) {
+            cloth::SetWorld(data, world);
+            spdlog::info("vehicles: {:08X} {} cloth {} ({})", ref.GetFormID(), mane ? "mane" : canvas ? "truck canvas" : "flag", world ? "attached" : "detached", path);
+        }
+    }
+
+    RE::NiPointer<RE::NiNode> model;
+    std::string path;
+    RE::BSClothExtraData* data = nullptr;
+    RE::hclBSWorld* world = nullptr;
+};
+
+std::unordered_map<std::uint32_t, std::unique_ptr<AttachedCloth>> embeddedCloth;
+
 // What a vehicle's 3D was given, to take off again. Main thread.
 struct Dressed {
     RE::NiPointer<RE::NiAVObject> root;
@@ -67,11 +125,13 @@ struct Dressed {
     std::vector<std::pair<RE::NiPointer<RE::NiAVObject>, RE::NiTransform>> moved;
     // A trailer's: the paint its vehicle had, which is on the copies of its wheels.
     std::size_t paint = 0;
+    std::vector<std::unique_ptr<AttachedCloth>> cloths;
 };
 std::unordered_map<std::uint32_t, Dressed> dressed;
 
 void Undress(Dressed& d)
 {
+    d.cloths.clear();
     for (const auto& part : d.added)
         if (part->parent) part->parent->DetachChild(part.get());
     for (const auto& shape : d.hidden) shape->SetAppCulled(false);
@@ -107,25 +167,35 @@ void DropWheels(Dressed& d, RE::NiAVObject& root, const Config& config, float dr
     }
 }
 
-// A part's shapes under a plain node: a model's own root is a fade node, which starts faded out.
-RE::NiPointer<RE::NiNode> LoadPart(const Part& part, const Config& config, const char* where)
+}
+
+RE::NiPointer<RE::NiNode> LoadPart(const std::string& path, const Config& config, const char* where)
 {
-    auto model = LoadModel(part.model.c_str());
+    auto model = LoadModel(path.c_str());
     if (!model) {
-        spdlog::warn("vehicles: {}: the mod part {} did not load; nothing is on its {}", config.editorId, part.model, where);
+        spdlog::warn("vehicles: {}: the mod part {} did not load; nothing is on its {}", config.editorId, path, where);
         return {};
     }
+    // These plain roots carry the cloth data and each skin's own skeleton.
+    if (ClothModel(config.key, path, *model)) return model;
+    return PlainPart(*model);
+}
+
+// A part's shapes under a plain node: a model's own root is a fade node, which starts faded out.
+RE::NiPointer<RE::NiNode> PlainPart(RE::NiNode& model)
+{
     auto holder = RE::NiPointer<RE::NiNode>(new RE::NiNode(0));
     std::vector<RE::NiPointer<RE::NiAVObject>> shapes;
-    for (const auto& child : model->children)
+    for (const auto& child : model.children)
         if (child) shapes.push_back(child);
     for (const auto& shape : shapes) {
-        model->DetachChild(shape.get());
+        model.DetachChild(shape.get());
         holder->AttachChild(shape.get(), true);
     }
     return holder;
 }
 
+namespace {
 void Hide(Dressed& d, RE::NiAVObject& under)
 {
     RE::BSVisit::TraverseScenegraphGeometries(&under, [&](RE::BSGeometry* shape) {
@@ -138,7 +208,7 @@ void Hide(Dressed& d, RE::NiAVObject& under)
 }
 
 // The node a part hangs on: the model's connect point, or the file's for a model without one.
-RE::NiPointer<RE::NiNode> PointNode(Dressed& d, RE::NiAVObject& root, const FormKey& key, const std::string& name)
+RE::NiPointer<RE::NiNode> PointNode(Dressed& d, RE::NiAVObject& root, const FormKey& key, const std::string& name, float wheelDrop)
 {
     auto* top = root.IsNode();
     if (!top) return {};
@@ -151,7 +221,9 @@ RE::NiPointer<RE::NiNode> PointNode(Dressed& d, RE::NiAVObject& root, const Form
             // What the mod sets (a thruster, a muzzle) may name it.
             node->name = name;
             node->local.translate = ToNi(point.at);
-            node->local.rotate = ToNi(RotateZ(point.yawDeg * kDegToRad));
+            if (point.wheelDrop) node->local.translate.z -= wheelDrop;
+            node->local.rotate = ToNi(Compose(RotateZ(point.yawDeg * kDegToRad),
+                Compose(RotateX(point.pitchDeg * kDegToRad), RotateY(point.rollDeg * kDegToRad))));
             node->local.scale = point.scale;
             under->IsNode()->AttachChild(node.get(), true);
             d.added.emplace_back(node.get());
@@ -201,7 +273,7 @@ void AddWheels(Dressed& d, RE::NiAVObject& root, const Config& config, const Mod
         auto* found = root.GetObjectByName(RE::BSFixedString(wheel.node));
         auto* node = found ? found->IsNode() : nullptr;
         // A wheel the model does not show (a skid, one that is part of the body) stays as it is.
-        auto shapes = node && HasShapes(*node) ? LoadPart(*part, config, wheel.node.c_str()) : nullptr;
+        auto shapes = node && HasShapes(*node) ? LoadPart(part->model, config, wheel.node.c_str()) : nullptr;
         if (shapes) PutOnWheel(d, model, *node, *shapes, Outward(Across(root, *node) < 0.0F), wheel.radius * kHavokToGame / part->wheelRadius);
     }
 }
@@ -251,13 +323,14 @@ void CopyWheels(Dressed& d, RE::NiAVObject& root, const Config& trailer, const c
 // `part` on its point of the model `root`, whose points the files give under `key`.
 void Hang(Dressed& d, RE::NiAVObject& root, const FormKey& key, const Config& config, const Part& part, const std::function<void(RE::NiAVObject&)>& paint)
 {
-    const auto point = PointNode(d, root, key, part.point);
+    const auto point = PointNode(d, root, key, part.point, config.wheelDrop);
     if (!point) return spdlog::warn("vehicles: {} has no connect point {} for {}", config.editorId, part.point, part.model);
-    auto shapes = LoadPart(part, config, part.point.c_str());
+    auto shapes = LoadPart(part.model, config, part.point.c_str());
     if (!shapes) return;
     if (paint) paint(*shapes);
     point->AttachChild(shapes.get(), true);
     d.added.emplace_back(shapes.get());
+    if (ClothModel(key, part.model, *shapes)) d.cloths.push_back(std::make_unique<AttachedCloth>(*shapes, part.model));
 }
 
 void Dress(Dressed& d, RE::NiAVObject& root, const Config& config, const std::vector<const Mod*>& mods, const std::function<void(RE::NiAVObject&)>& paint)
@@ -271,12 +344,16 @@ void Dress(Dressed& d, RE::NiAVObject& root, const Config& config, const std::ve
                 Hide(d, *node);
                 d.passed.emplace_back(node);
             }
-    for (const auto* mod : mods) {
-        AddWheels(d, root, config, *mod, IsBike(config));
+    for (const auto* mod : mods)
         for (const auto& part : mod->parts)
             if (!part.point.empty()) Hang(d, root, config.key, config, part, paint);
-    }
     UpdateNode(&root);
+    // The sidecar adds a wheel. Its hub must have a world transform before the tire kit goes on.
+    for (const auto* mod : mods) {
+        if (config.wheels.empty() || !WheelPart(*mod, IsBike(config), config.wheels.front())) continue;
+        AddWheels(d, root, config, *mod, IsBike(config));
+        UpdateNode(&root);
+    }
 }
 
 // Takes off what `id`'s 3D was given.
@@ -323,9 +400,6 @@ void DressTrailer(RE::TESObjectREFR& vehicle, RE::TESObjectREFR& trailer)
     UpdateNode(root);
 }
 
-// A co-save string is at most this long: a longer one is a broken record.
-constexpr std::uint32_t kLongestId = 256;
-
 void Save(const F4SE::SerializationInterface* serial)
 {
     const std::shared_lock guard(lock);
@@ -347,17 +421,19 @@ bool LoadSaved(const F4SE::SerializationInterface* serial, std::uint32_t type, s
     const std::unique_lock guard(lock);
     std::uint32_t read = 0;
     const auto number = [&](std::uint32_t& out) { return read + 4 <= length && serial->ReadRecordData(out) == 4 && (read += 4, true); };
-    for (std::uint32_t ref = 0, count = 0; number(ref) && number(count);) {
+    bool whole = true;
+    for (std::uint32_t ref = 0, count = 0; whole && number(ref) && number(count);) {
         Entry entry;
-        for (std::uint32_t i = 0; i < count; ++i) {
+        for (std::uint32_t i = 0; whole && i < count; ++i) {
             std::uint32_t size = 0;
-            if (!number(size) || size == 0 || size > kLongestId || size > length - read) return true;
-            std::string id(size, '\0');
-            if (serial->ReadRecordData(id.data(), size) != size) return true;
-            read += size;
-            entry.ids.push_back(std::move(id));
+            whole = number(size) && size != 0 && size <= length - read;
+            std::string id(whole ? size : 0, '\0');
+            whole = whole && serial->ReadRecordData(id.data(), size) == size;
+            if (whole) read += size;
+            // Older saves may hold a longer id, which no mod can have now: skipped, the rest still read.
+            if (whole && size <= detail::kLongestId) entry.ids.push_back(std::move(id));
         }
-        if (const auto now = serial->ResolveFormID(ref); now && !entry.ids.empty()) fitted[*now] = std::move(entry);
+        if (const auto now = whole ? serial->ResolveFormID(ref) : std::nullopt; now && !entry.ids.empty()) fitted[*now] = std::move(entry);
     }
     any = !fitted.empty();
     return true;
@@ -388,6 +464,7 @@ void Load()
         }
         AddFile(library, document);
     }
+    std::erase_if(library.mods, [](const auto& entry) { return !entry.second.plugin.empty() && !fusionframework::forms::LoadedFile(entry.second.plugin); });
     for (auto& [id, mod] : library.mods)
         if (const auto* part = mod.item ? fusionframework::forms::LookupForm<RE::TESForm>(mod.item->local, mod.item->plugin) : nullptr)
             mod.value = RE::TESValueForm::GetFormValue(part, nullptr);
@@ -428,6 +505,28 @@ std::vector<std::string> Of(const RE::TESObjectREFR& vehicle)
     return found == fitted.end() ? std::vector<std::string>{} : found->second.ids;
 }
 
+bool SyncLaunchDeck(RE::TESObjectREFR& vehicle, const Config& config)
+{
+    auto* root = vehicle.Get3D();
+    auto* top = root ? root->IsNode() : nullptr;
+    if (!top || !config.airship) return false;
+    // Parts attach after Havok builds the ship. Only its own child body can carry walkers with the hull.
+    RE::NiAVObject* slab = nullptr;
+    RE::NiAVObject* deck = nullptr;
+    for (const auto& child : top->children) {
+        if (!child) continue;
+        if (child->name == "B21Veh_LaunchDeckCollision") slab = child.get();
+        if (child->name == "Deck") deck = child.get();
+    }
+    auto* collision = slab ? netimmerse_cast<RE::bhkNPCollisionObject*>(slab->collisionObject.get()) : nullptr;
+    const auto* body = collision ? collision->GetBody() : nullptr;
+    if (!body) return false;
+    const bool enabled = deck && std::ranges::any_of(config.airship->docks, &Dock::launch) && HasShapes(*deck);
+    if (RE::CFilter{body->m_collisionFilterInfo}.QNoCollision() == enabled)
+        RE::bhkWorld::EnableCollision(slab, enabled, true, true);
+    return enabled;
+}
+
 void Set(RE::TESObjectREFR& vehicle, std::vector<std::string> ids)
 {
     const auto* before = VehicleConfig(vehicle);
@@ -441,15 +540,51 @@ void Set(RE::TESObjectREFR& vehicle, std::vector<std::string> ids)
         any = !fitted.empty();
     }
     Strip(id);
+    if (before->airship) SyncLaunchDeck(vehicle, *VehicleConfig(vehicle));
     if (const auto* trailer = TrailerFor(vehicle)) Strip(trailer->GetFormID());
     Refitted(vehicle, *before);
+}
+
+bool Pending(const RE::TESObjectREFR& vehicle)
+{
+    if (!any.load(std::memory_order_relaxed)) return false;
+    const auto id = vehicle.GetFormID();
+    const std::shared_lock guard(lock);
+    const auto held = dressed.find(id);
+    return fitted.contains(id) && (reverted || held == dressed.end() || held->second.root.get() != vehicle.Get3D());
+}
+
+void ObserveCloth(RE::TESObjectREFR& ref)
+{
+    static const auto* horse = fusionframework::forms::LookupForm<RE::TESFurniture>(0xF86, "B21_Horses.esp");
+    if (!horse || ref.GetObjectReference() != horse || embeddedCloth.contains(ref.GetFormID())) return;
+    auto* root = ref.Get3D();
+    // Only the child owns CED. InitHavok can pass a null skeleton on the reference root.
+    auto* child = root ? root->GetObjectByName(RE::BSFixedString(kManeRoot)) : nullptr;
+    const auto* path = horse->GetModel();
+    if (child && child->IsNode() && path)
+        embeddedCloth.emplace(ref.GetFormID(), std::make_unique<AttachedCloth>(*child->IsNode(), path));
+}
+
+void ResetModels()
+{
+    embeddedCloth.clear();
+    // A same-cell load can reuse this model, including attachments and hidden stock geometry.
+    for (auto& [id, d] : dressed) {
+        auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+        if (ref && d.root && ref->Get3D() == d.root.get()) Undress(d);
+    }
+    dressed.clear();
 }
 
 void Update()
 {
     {
         const std::unique_lock guard(lock);
-        if (std::exchange(reverted, false)) dressed.clear();
+        if (std::exchange(reverted, false)) {
+            dressed.clear();
+            embeddedCloth.clear();
+        }
         // One not loaded may be out of the form table for now: only a deleted one counts.
         std::erase_if(fitted, [](const auto& entry) {
             auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(entry.first);
@@ -464,6 +599,15 @@ void Update()
         return !ref || ref->IsDeleted();
     });
     for (const auto& [vehicle, trailer] : Trailers()) DressTrailer(*vehicle, *trailer);
+    std::erase_if(embeddedCloth, [](const auto& entry) {
+        auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(entry.first);
+        auto* root = ref && !ref->IsDeleted() ? ref->Get3D() : nullptr;
+        auto* parent = entry.second->model->parent;
+        while (parent && parent != root) parent = parent->parent;
+        if (!root || !parent) return true;
+        entry.second->Update(*ref, true);
+        return false;
+    });
     if (!any.load(std::memory_order_relaxed)) return;
     std::vector<std::pair<std::uint32_t, std::vector<std::string>>> loaded;
     {
@@ -491,10 +635,19 @@ void Update()
         auto& held = dressed[id];
         held.root.reset(root);
         // A wreck is its hulk model, which no part fits.
-        if (!Wrecked(*ref))
-            Dress(held, *root, With(*ref, *own), Fitted(library, names, *own), [ref, own](RE::NiAVObject& part) {
+        if (!Wrecked(*ref)) {
+            const auto& config = With(*ref, *own);
+            Dress(held, *root, config, Fitted(library, names, *own), [ref, own](RE::NiAVObject& part) {
                 if (const auto paint = garage::PaintIndex(*ref); paint < own->paints.size()) garage::PaintModel(part, own->paints[paint]);
             });
+            if (config.airship) SyncLaunchDeck(*ref, config);
+        }
+    }
+    // Only fitted parts in the world simulate. The garage preview keeps the skinned rest pose.
+    for (const auto& [id, d] : dressed) {
+        if (d.cloths.empty()) continue;
+        if (auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id))
+            for (const auto& part : d.cloths) part->Update(*ref, !Wrecked(*ref));
     }
 }
 

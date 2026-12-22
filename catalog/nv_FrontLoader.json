@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_VehiclesNV.esp|000908": {
       "editor_id": "B21_VehNV_FrontLoader",
+      "hulk_frames": {"FNV.esm|0E73B7": [180, 2.3, 1.5]},
       "build_class": "heavy",
       "hulks": ["FNV.esm|0E73B7"],
       "reorient": { "strength": 10.0, "damping": 4.0 },
@@ -20,7 +21,8 @@
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.25 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.25 }
       ],
-      "rider": { "roof": 205.9,
+      "rider": { "roof": 205.9, "floor": 93.07,
+        "footrest": { "left": [-19, -22, 93.07], "right": [19, -22, 93.07] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.454, -0.891], "turn_deg": 90.0,
                       "left_hand": [-12.33, 6.34, 3.23], "right_hand": [12.33, 6.34, 3.23], "grip_radius": 0.98 },
         "lean_deg_per_g": 10.0

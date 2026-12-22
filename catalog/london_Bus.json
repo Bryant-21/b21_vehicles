@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesLondon.esp|000AE0": {
-      "editor_id": "B21_VehLon_Bus",
+      "editor_id": "B21_VehLon_Bus", "enclosed": true,
+      "hulk_frames": {"LondonWorldSpace.esm|007480": [180, 0.7, 0.1], "LondonWorldSpace.esm|00748C": [180, 0.3, 0.0], "LondonWorldSpace.esm|00748D": [180, -2.6, 2.8], "LondonWorldSpace.esm|00748E": [180, 1.0, 0.1], "LondonWorldSpace.esm|07124D": [180, -2.6, 2.8], "LondonWorldSpace.esm|2D431C": [180, 6.8, -0.3]},
       "build_class": "big_road",
       "paints": [{ "name": "Clean" }, { "name": "Weathered", "swap": "B21_VehiclesLondon.esp|000AE1" }],
       "reorient": { "strength": 10.0, "damping": 4.0 },
@@ -13,7 +14,7 @@
         "LondonWorldSpace.esm|00748E", "LondonWorldSpace.esm|07124D", "LondonWorldSpace.esm|2D431C"],
       "chase_distance": 1400.0,
       "first_person_eye": [0.0, 7.0, 0.0],
-      "seats": [ { "offset": [0.0, 3.057, 0.736] }, { "offset": [0.943, 1.1, 0.65] }, { "offset": [-0.943, 1.1, 0.65] },
+      "seats": [ { "offset": [0.0, 3.057, 0.736] }, { "offset": [0.943, 1.1, 0.65], "dog": [64, 96, 90.4] }, { "offset": [-0.943, 1.1, 0.65] },
         { "offset": [0.943, -0.086, 0.65] }, { "offset": [-0.943, -0.086, 0.65] },
         { "offset": [0.943, -1.286, 0.65] }, { "offset": [-0.943, -1.286, 0.65] } ],
       "back": true,
@@ -25,7 +26,8 @@
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "radius": 0.619, "width": 0.821 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "radius": 0.619, "width": 0.821 }
       ],
-      "rider": { "roof": 228.0,
+      "rider": { "roof": 228.0, "floor": 51.8,
+        "footrest": { "left": [-20, 239, 57.1], "right": [20, 239, 57.2] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.643, -0.766], "turn_deg": 120.0,
                       "left_hand": [-19.04, 8.42, 7.06], "right_hand": [19.04, 8.42, 7.06], "grip_radius": 1.96 },
         "lean_deg_per_g": 10.0

@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles.esp|000970": {
-      "editor_id": "B21_Veh_Prydwen",
+      "editor_id": "B21_Veh_Prydwen", "enclosed": true,
+      "allow_power_armor": true,
       "build_class": "flagship",
       "dock_build": { "Fallout4.esm|00000F": 20000, "Fallout4.esm|075FE4": 10 },
       "trunk": 500,
@@ -14,12 +15,13 @@
                   { "name": "Air Force", "swap": "B21_Vehicles.esp|000975", "vehicle_name": "Commonwealth" },
                   { "name": "Army Olive", "swap": "B21_Vehicles.esp|000976", "vehicle_name": "Eisenhower" },
                   { "name": "B21", "swap": "B21_Vehicles.esp|000977", "vehicle_name": "Bryant" },
-                  { "name": "Institute", "swap": "B21_Vehicles.esp|00097A", "vehicle_name": "Progress" } ],
+                  { "name": "Institute", "swap": "B21_Vehicles.esp|00097A", "vehicle_name": "Progress" },
+                  { "name": "Red Shift", "swap": "B21_Vehicles.esp|00097B", "vehicle_name": "Jiefangzhe" } ],
       "health": 30000, "explosion": "Fallout4.esm|023D3B", "wreck": "B21_Vehicles.esp|000BF0", "fuel_rate": 4.0,
-      "repair": { "steel": 300, "rubber": 20, "oil": 30, "gears": 40, "screws": 60, "circuitry": 40 },
+      "repair": { "steel": 300, "rubber": 20, "oil": 30, "gears": 40, "screws": 60, "circuitry": 40 }, "repair_kits": { "basic": 0, "improved": 2 },
       "hide_driver": true,
       "first_person": false,
-      "chase_distance": 10000.0,
+      "chase_distance": 16000.0,
       "sounds": {
         "motor": { "start_sndr": "Fallout4.esm|18C255", "rtpc": "throttle", "pitch": [0.85, 1.15] },
         "flight": { "start_sndr": "Fallout4.esm|0A0F4B", "rtpc": "throttle", "pitch": [0.9, 1.1] }

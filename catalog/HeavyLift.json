@@ -2,7 +2,7 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles.esp|000E30": {
-      "editor_id": "B21_Veh_HeavyLift",
+      "editor_id": "B21_Veh_HeavyLift", "enclosed": true,
       "build_class": "advanced_aircraft",
       "vats": [
         { "node": "WingFL", "kind": "wing", "with": ["NacelleFL"] },
@@ -11,13 +11,14 @@
         { "node": "WingRR", "kind": "wing", "with": ["NacelleRR"] }
       ],
       "trunk": 100,
-      "paints": [ { "name": "Standard" }, { "name": "Enclave", "swap": "B21_Vehicles.esp|0009B1" }, { "name": "Enclave President", "swap": "B21_Vehicles.esp|0009B8" }, { "name": "Minutemen", "swap": "B21_Vehicles.esp|0009B2" }, { "name": "Brotherhood", "swap": "B21_Vehicles.esp|0009B3" }, { "name": "NCR", "swap": "B21_Vehicles.esp|0009BC" }, { "name": "Caesar's Legion", "swap": "B21_Vehicles.esp|0009BD" }, { "name": "Institute", "swap": "B21_Vehicles.esp|0009B6" }, { "name": "Gunners", "swap": "B21_Vehicles.esp|0009B7" }, { "name": "Atom Cats", "swap": "B21_Vehicles.esp|0009B9" }, { "name": "Army Olive", "swap": "B21_Vehicles.esp|0009B4" }, { "name": "Air Force", "swap": "B21_Vehicles.esp|0009BA" }, { "name": "B21", "swap": "B21_Vehicles.esp|0009BB" }, { "name": "Steel", "swap": "B21_Vehicles.esp|0009B5" } ],
+      "paints": [ { "name": "Standard" }, { "name": "Enclave", "swap": "B21_Vehicles.esp|0009B1" }, { "name": "Enclave President", "swap": "B21_Vehicles.esp|0009B8" }, { "name": "Minutemen", "swap": "B21_Vehicles.esp|0009B2" }, { "name": "Brotherhood", "swap": "B21_Vehicles.esp|0009B3" }, { "name": "NCR", "swap": "B21_Vehicles.esp|0009BC" }, { "name": "Caesar's Legion", "swap": "B21_Vehicles.esp|0009BD" }, { "name": "Institute", "swap": "B21_Vehicles.esp|0009B6" }, { "name": "Gunners", "swap": "B21_Vehicles.esp|0009B7" }, { "name": "Atom Cats", "swap": "B21_Vehicles.esp|0009B9" }, { "name": "Army Olive", "swap": "B21_Vehicles.esp|0009B4" }, { "name": "Air Force", "swap": "B21_Vehicles.esp|0009BA" }, { "name": "B21", "swap": "B21_Vehicles.esp|0009BB" }, { "name": "Steel", "swap": "B21_Vehicles.esp|0009B5" }, { "name": "Red Shift", "swap": "B21_Vehicles.esp|0009BE" } ],
       "health": 3000, "explosion": "Fallout4.esm|023D3B", "wreck": "B21_Vehicles.esp|000E31", "fuel_rate": 2.5,
       "repair": { "steel": 75, "rubber": 8, "oil": 10, "gears": 20, "screws": 20, "circuitry": 10 },
       "chase_distance": 2500.0,
       "first_person_eye": [0.0, -7.0, -3.0],
       "seats": [ { "marker": "DriverSeat", "offset": [-0.8, 8.771, 2.286] } ],
       "rider": {
+        "floor": 174.0, "footrest": { "left": [-69.0, 661.0, 174.0], "right": [-43.0, 661.0, 174.0] },
         "steering": { "node": "Stick", "axis": [0.0, 1.0, 0.0], "turn_deg": 10.0, "pitch_deg": 10.0,
                       "left_hand": [0.0, -11.5, 44.0], "right_hand": [0.0, -9.0, 55.0],
                       "left_grip": [0.0, -0.2, -0.98], "right_grip": [0.0, -0.2, -0.98], "grip_radius": 2.5 }
@@ -35,6 +36,9 @@
                           {"nodes": ["WingFL", "NacelleFL"], "pivot": [-146, 550, 436], "axis": [0, 0, 1], "deg": -89},
                           {"nodes": ["WingRR", "NacelleRR"], "pivot": [134, -390, 462], "axis": [0, 0, 1], "deg": -91},
                           {"nodes": ["WingRL", "NacelleRL"], "pivot": [-134, -390, 462], "axis": [0, 0, 1], "deg": 91},
+                          {"nodes": ["GearF"], "pivot": [0, 636, 119], "axis": [1, 0, 0], "deg": -90},
+                          {"nodes": ["GearRL"], "pivot": [-70, -491, 419], "axis": [0.733, 0.234, -0.639], "deg": 116},
+                          {"nodes": ["GearRR"], "pivot": [70, -491, 419], "axis": [0.733, -0.234, 0.639], "deg": 116},
                           {"nodes": ["BladeRootFL1"], "pivot": [0.3, -38, -29.2], "axis": [0.001, 1, 0], "deg": 45},
                           {"nodes": ["BladeFL1"], "pivot": [-11.8, -100, -34.2], "axis": [0.872, 0.331, 0.361], "deg": 102.8},
                           {"nodes": ["BladeRootFL2"], "pivot": [-33.1, 18.7, -29.2], "axis": [0.866, -0.501, 0], "deg": 45},
@@ -68,8 +72,8 @@
       "hook": { "node": "B21Veh_Magnet", "reach": 1200.0, "max_load": { "width": 900.0, "height": 380.0, "mech_height": 890.0 } },
       "sounds": {
         "engine_start": { "start_sndr": "Fallout4.esm|1886EF" },
-        "motor": { "start_sndr": "Fallout4.esm|2216C4", "stop_sndr": "Fallout4.esm|2216C9", "rtpc": "throttle", "pitch": [0.9, 1.1] },
-        "flight": { "start_sndr": "Fallout4.esm|2305D4", "rtpc": "throttle", "pitch": [0.9, 1.2] }
+        "motor": { "start_sndr": "Fallout4.esm|2216C7", "stop_sndr": "Fallout4.esm|2216C9", "rtpc": "throttle", "pitch": [0.9, 1.1] },
+        "flight": { "start_sndr": "Fallout4.esm|2216C6", "rtpc": "throttle", "pitch": [0.9, 1.2] }
       },
       "back": true,
       "wheels": [

@@ -325,7 +325,7 @@ private:
             handlers.take(entry, taken);
         }
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)
-            && std::ranges::none_of(std::array{ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_E, ImGuiKey_GamepadFaceDown}, [](ImGuiKey k) { return ImGui::IsKeyDown(k); }))
+            && std::ranges::none_of(std::array{ImGuiKey_Enter, ImGuiKey_KeypadEnter, fusionui::fo4::AcceptKey(), ImGuiKey_GamepadFaceDown}, [](ImGuiKey k) { return ImGui::IsKeyDown(k); }))
             armed_ = true;
     }
 

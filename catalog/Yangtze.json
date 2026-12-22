@@ -2,7 +2,9 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles.esp|000C70": {
-      "editor_id": "B21_Veh_Yangtze",
+      "editor_id": "B21_Veh_Yangtze", "enclosed": true,
+      "allow_power_armor": true,
+      "one": true,
       "build_class": "flagship",
       "dock_build": { "Fallout4.esm|00000F": 10000, "Fallout4.esm|075FE4": 4 },
       "trunk": 2000,
@@ -11,13 +13,16 @@
       "chase_distance": 9000.0,
       "first_person": false, "back": true,
       "boat": { "draft": 1500.0, "half_beam": 700.0, "half_length": 4600.0, "propeller": [0.0, 90.0, 800.0],
+                "home": { "door": [0.0, -3010.0, 1680.5, 0.0], "deck": [0.0, -2830.0, 1687.0, 180.0],
+                          "hatch": "B21_VehiclesPrydwen.esp|004003", "exits": ["B21_VehiclesPrydwen.esp|004004"],
+                          "marker": "B21_VehiclesPrydwen.esp|004005", "arrival": "B21_VehiclesPrydwen.esp|004006" },
                 "propeller_spin": {"nodes": ["B21Veh_Propeller1", "B21Veh_Propeller2", "B21Veh_Propeller3", "B21Veh_Propeller4"], "axis": [0.0, 1.0, 0.0], "rpm": 90.0},
                 "rudders": {"seconds": 2.0, "parts": [{"node": "B21Veh_Rudder", "axis": [0.0, 0.0, 1.0], "deg": 30.0}]}, "smoke": "AddOnNode84",
                 "elevators": {"seconds": 2.0, "parts": [{"node": "B21Veh_Planes1", "axis": [-1.0, 0.0, 0.0], "deg": -15.0},
                                                         {"node": "B21Veh_Planes2", "axis": [-1.0, 0.0, 0.0], "deg": -15.0},
                                                         {"node": "B21Veh_Planes3", "axis": [-1.0, 0.0, 0.0], "deg": 12.0}]},
                 "thrust": 0.8, "top_speed_kmh": 45.0, "turn_deg_per_s": 5.0,
-                "dive": { "climb": 4.0, "sink": 4.0, "exit": [0.0, 600.0, 1730.0] } },
+                "dive": { "climb": 4.0, "sink": 4.0, "exit": [0.0, -2830.0, 1687.0] } },
       "seats": [ { "marker": "Tower", "offset": [0.0, 0.0, 0.0] } ],
       "rider": { "lean_deg_per_g": 0.0 },
       "weapons": [

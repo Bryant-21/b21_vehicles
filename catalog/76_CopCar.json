@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles76.esp|00087D": {
-      "editor_id": "B21_Veh76_CopCar",
+      "editor_id": "B21_Veh76_CopCar", "enclosed": true,
+      "hulk_frames": {"SeventySix.esm|01999C": [-90, -0.8, -0.2], "SeventySix.esm|019B12": [-90, -0.5, -0.0], "SeventySix.esm|019B1E": [-90, 1.4, 1.4], "SeventySix.esm|5C4353": [-90, -0.8, -0.2], "SeventySix.esm|2FFF35": [-90, -0.5, -0.0]},
       "build_class": "car",
       "reorient": { "strength": 10.0, "damping": 4.0 },
       "trunk": 100,
@@ -11,14 +12,14 @@
       "hulks": ["SeventySix.esm|01999C", "SeventySix.esm|019B12", "SeventySix.esm|019B1E", "SeventySix.esm|5C4353", "SeventySix.esm|2FFF35"],
       "chase_distance": 700.0,
       "first_person_eye": [0.0, -13.0, -2.7],
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.677, 0.249, 0.107] }, { "marker": "PassengerSeat", "offset": [0.677, 0.249, 0.107] }, { "offset": [0.677, -0.78, 0.107] }, { "offset": [-0.677, -0.78, 0.107] } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.677, 0.249, 0.107] }, { "marker": "PassengerSeat", "offset": [0.677, 0.249, 0.107], "footrest": { "left": [37.4, 57, 31.4], "right": [57.4, 57, 31.4] } }, { "offset": [0.677, -0.78, 0.107], "dog": [14, -22, 32.2], "dog_facing_deg": -86, "floor": 30.7, "footrest": { "left": [37.4, -17, 30.7], "right": [57.4, -17, 30.7] } }, { "offset": [-0.677, -0.78, 0.107], "floor": 30.7, "footrest": { "left": [-57.4, -17, 30.7], "right": [-37.4, -17, 30.7] } } ],
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0 },
         { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.0 },
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.5 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5 }
       ],
-      "rider": { "roof": 109.2,
+      "rider": { "roof": 109.2, "floor": 31.4, "footrest": { "left": [-57.4, 57, 31.4], "right": [-37.4, 57, 31.4] },
         "steering": { "node": "SteeringWheel", "axis": [-0.026, 0.703, -0.711], "turn_deg": 80.0,
                       "left_hand": [-12.45, 4.58, 4.98], "right_hand": [12.07, 5.49, 4.98], "grip_radius": 1.49 },
         "lean_deg_per_g": 10.0

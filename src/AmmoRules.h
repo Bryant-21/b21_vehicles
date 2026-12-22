@@ -20,6 +20,9 @@ namespace vehicles::ammo {
 // Otherwise it refills for free.
 inline bool Limited(bool on, const Weapon& w) { return on && w.ammo.has_value(); }
 
+// The AMMO a gun loads: its calibre's `shell` with tank shells on ([Vehicles] bTankShells), else its `ammo`.
+inline const std::optional<FormKey>& AmmoKey(bool shells, const Weapon& w) { return shells && w.shell ? w.shell : w.ammo; }
+
 // Two entries may fire one WEAP (the Constitution's broadsides), so a magazine is told apart by how many earlier
 // entries share its WEAP.
 inline std::uint32_t Slot(const std::vector<Weapon>& weapons, std::size_t index)
@@ -39,7 +42,7 @@ inline std::tuple<std::uint32_t, std::uint32_t, std::uint32_t> MagazineKey(std::
     return {vehicle, weapon, slot};
 }
 
-inline int Capacity(const Weapon& w) { return std::max(1, static_cast<int>(w.shotsPerCharge)); }
+inline int Capacity(const Weapon& w) { return PerBarrel(w) ? static_cast<int>(w.muzzles.size()) : std::max(1, static_cast<int>(w.shotsPerCharge)); }
 
 // The rounds a meter's charge holds: a round counts once its whole share is in (a little slack for float steps).
 inline int Loaded(float charge, int capacity)
@@ -54,7 +57,7 @@ inline float ChargeFor(int loaded, int capacity) { return std::clamp(static_cast
 inline int Reload(PowerMeter& meter, const Weapon& w, float dt, int reserve)
 {
     const int capacity = Capacity(w), before = Loaded(meter.charge, capacity);
-    meter.Step(dt, w);
+    meter.Step(dt, w, std::max(0, reserve));
     meter.charge = std::min(meter.charge, ChargeFor(before + std::max(0, reserve), capacity));
     return Loaded(meter.charge, capacity) - before;
 }

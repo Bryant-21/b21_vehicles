@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_VehiclesLondon.esp|000BC0": {
       "editor_id": "B21_VehLon_BoudiccaB",
+      "hulk_frames": {"LondonWorldSpace.esm|2946A6": [180, -0.1, 0.0]},
       "build_class": "strange",
       "paints": [
         { "name": "Clean" },
@@ -23,7 +24,7 @@
       "hulks": ["LondonWorldSpace.esm|2946A6"],
       "chase_distance": 380.0,
       "first_person_eye": [0.0, -12.0, -9.8],
-      "seats": [{ "offset": [0.0, 0.0, 0.0] }, { "offset": [0.0, -0.4, 0.027], "feet": {"left": [-18.0, -44.0, 22.0], "right": [18.0, -44.0, 22.0]}, "gun": [40, 150] }],
+      "seats": [{ "offset": [0.0, 0.0, 0.0] }, { "offset": [0.0, -0.4, 0.027], "feet": {"left": [-20.0, -37.0, 27.25], "right": [20.0, -37.0, 25.55]}, "gun": [40, 150] }],
       "wheels": [
         { "node": "HoverF", "axle": 0, "steers": true, "track_offset": -0.3 },
         { "node": "HoverF", "axle": 0, "steers": true, "track_offset": 0.3 },
@@ -33,7 +34,8 @@
       "rider": {
         "arm_reach": 0.98,
         "steering": { "node": "Steering", "axis": [0.0, 0.6429, -0.7659], "turn_deg": 28.0, "left_hand": [-27.27, -22.2, 10.11], "right_hand": [27.27, -22.2, 10.11], "left_grip": [-0.247, -0.969, 0.0], "right_grip": [0.247, -0.969, 0.0], "grip_radius": 1.6 },
-        "feet": { "left": [-15.0, 8.0, 14.5], "right": [15.0, 8.0, 14.5] },
+        "footpeg_model": "B21_Vehicles\\Mods\\london_Boudicca\\BoudiccaPegs01.nif",
+        "feet": { "left": [-20.7, 11.5, 14.65], "right": [20.7, 11.5, 15.0] },
         "lean_deg_per_g": -18.0,
         "looseness": 0.7
       },

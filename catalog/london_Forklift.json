@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_VehiclesLondon.esp|000AC0": {
       "editor_id": "B21_VehLon_Forklift",
+      "hulk_frames": {"LondonWorldSpace.esm|04041C": [-90, 0.0, -0.0]},
       "build_class": "heavy",
       "paints": [{ "name": "Yellow" }, { "name": "Military", "swap": "LondonWorldSpace.esm|0A376A" }],
       "reorient": { "strength": 10.0, "damping": 4.0 },

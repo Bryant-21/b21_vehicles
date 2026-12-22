@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles.esp|000960": {
-      "editor_id": "B21_Veh_Crane",
+      "editor_id": "B21_Veh_Crane", "enclosed": true,
+      "hulk_frames": {"Fallout4.esm|12F0EB": [-90, 0.0, -0.0], "SeventySix.esm|12F0EB": [-90, 0.0, -0.0]},
       "build_class": "heavy",
       "hulks": ["Fallout4.esm|12F0EB", "SeventySix.esm|12F0EB"],
       "reorient": { "strength": 10.0, "damping": 4.0 },
@@ -10,6 +11,10 @@
       "health": 2500, "explosion": "Fallout4.esm|023D3B", "wreck": "B21_Vehicles.esp|000BEB", "fuel_rate": 1.5, "fuel_type": "coolant",
       "repair": { "steel": 50, "rubber": 12, "oil": 10, "gears": 14, "screws": 18, "circuitry": 2 },
       "chase_distance": 1800.0,
+      "rider": {
+        "floor": 136.4,
+        "footrest": { "left": [45.5, 36.0, 136.4], "right": [68.5, 36.0, 136.4] }
+      },
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.25 },
         { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.25 },

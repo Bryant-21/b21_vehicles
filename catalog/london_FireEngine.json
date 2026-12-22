@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesLondon.esp|000B60": {
-      "editor_id": "B21_VehLon_FireEngine",
+      "editor_id": "B21_VehLon_FireEngine", "enclosed": true,
+      "hulk_frames": {"LondonWorldSpace.esm|1AB3D1": [0, -0.2, 0.0]},
       "build_class": "big_road",
       "reorient": { "strength": 10.0, "damping": 4.0 },
       "trunk": 600,
@@ -11,7 +12,7 @@
       "hulks": ["LondonWorldSpace.esm|1AB3D1"],
       "chase_distance": 1500.0,
       "first_person_eye": [0.0, -15.0, -3.0], "first_person_pitch": 7,
-      "seats": [ { "offset": [-1.224, 5.9, 1.286] }, { "offset": [1.219, 6.071, 1.286] } ],
+      "seats": [ { "offset": [-1.224, 5.9, 1.286] }, { "offset": [1.219, 6.071, 1.286], "floor": 81.4, "footrest": { "left": [75, 461, 81.4], "right": [95, 461, 81.4] } } ],
       "back": true,
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0 },
@@ -27,7 +28,8 @@
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.25, "suspension_strength": 17.46,
           "damping_compression": 3.14, "damping_relaxation": 3.14 }
       ],
-      "rider": { "roof": 195.0,
+      "rider": { "roof": 195.0, "floor": 85.1,
+        "footrest": { "left": [-97, 444, 85.1], "right": [-81, 437, 85.1] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.259, -0.966], "turn_deg": 90.0,
                       "left_hand": [-11.02, 6.14, 1.65], "right_hand": [11.02, 6.14, 1.65], "grip_radius": 1.21 },
         "lean_deg_per_g": 10.0

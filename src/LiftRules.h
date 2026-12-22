@@ -15,7 +15,7 @@
 // Let go, it comes down as a wreck does (WreckRules.h), but upright, to rest as a parked vehicle. Game units and seconds.
 namespace vehicles::lift {
 
-enum class Refusal : std::uint8_t { kNone, kTooBig, kRidden, kDocked, kCovered };
+enum class Refusal : std::uint8_t { kNone, kTooBig, kRidden, kDocked, kCovered, kTooHeavy };
 
 // Liberty Prime is a flagship too, so check the mech exception first.
 inline bool Liftable(const Config& load, bool allowMech)
@@ -31,6 +31,7 @@ inline Refusal RefusalOf(const Hook& hook, const Config& load, const Box& box, b
     const bool winchMech = load.mech && hook.maxMechHeight > 0.0F;
     const float maxHeight = winchMech ? hook.maxMechHeight : hook.maxHeight;
     if (!Liftable(load, winchMech || (god && hook.beam)) || width > hook.maxWidth || box.max.z - box.min.z > maxHeight) return Refusal::kTooBig;
+    if (!hook.classes.empty() && std::ranges::find(hook.classes, load.buildClass) == hook.classes.end()) return Refusal::kTooHeavy;
     if (docked) return Refusal::kDocked;
     if (ridden) return Refusal::kRidden;
     return covered ? Refusal::kCovered : Refusal::kNone;
@@ -102,6 +103,9 @@ inline Stand Step(Hang& h, const Hook& config, Vec3 hook, float hookHeading, con
     const float heading = std::remainder(hookHeading + h.turn + h.turnLag, 2.0F * kPi);
     return {HangAt(hook, heading, box, h.gap) + h.lag, heading, Compose(RotateZ(-heading), h.tilt)};
 }
+
+// How far under its carrier's origin the bottom of a load hangs, its hook `hookDepth` under that origin.
+inline float Below(float hookDepth, const Hang& h, const Box& box) { return hookDepth + h.gap + box.max.z - box.min.z; }
 
 // The hook itself jumped (an unstuck, a cell change), more than its carrier flies in a frame however long.
 inline bool Jumped(float moved, float dt)

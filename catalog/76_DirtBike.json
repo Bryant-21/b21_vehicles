@@ -20,16 +20,19 @@
         { "node": "WheelR", "axle": 1, "handbrake": true, "track_offset": 0.3 }
       ],
       "rider": { "arm_reach": 0.98, "gun": true,
-        "steering": { "node": "Steering", "axis": [0.0, 0.4458, -0.8951], "turn_deg": 30.0,
+        "steering": { "node": "Steering", "axis": [0.0, 0.4458, -0.8951], "turn_deg": 42.0,
                       "left_hand": [-30.75, -8.42, 10.22], "right_hand": [30.75, -8.42, 10.22],
                       "left_grip": [-0.967, 0.0, -0.254], "right_grip": [0.967, 0.0, -0.254], "grip_radius": 1.7 },
-        "feet": { "left": [-8.1, 9.4, 37.5], "right": [8.1, 9.4, 37.5] },
-        "lean_deg_per_g": -18.0, "looseness": 0.7
+        "footpeg_model": "B21_Vehicles\\Mods\\76_DirtBike\\DirtBikePegs01.nif",
+        "feet": { "left": [-23, 6, 41.4], "right": [23, 6, 38.7] },
+        "corner_leg_deg": 20,
+        "air_stand": 8, "whip_deg": 30, "crash_g": 4,
+        "lean_deg_per_g": 12.0, "looseness": 0.7
       },
       "physics": {
-        "chassis": { "mass": 110.0, "torque_roll_factor": 0.0 },
-        "driver_input": { "steer_seconds": 0.25 },
-        "steering": { "max_steering_angle_deg": 30.0, "max_speed_full_steering_angle_kmh": 25.0 },
+        "chassis": { "mass": 110.0, "torque_roll_factor": 0.0, "unit_inertia_yaw": 0.12 },
+        "driver_input": { "steer_seconds": 0.2 },
+        "steering": { "max_steering_angle_deg": 42.0, "max_speed_full_steering_angle_kmh": 19.0 },
         "engine": { "max_torque": 16.0 },
         "transmission": { "top_speed_kmh": 100.0 },
         "wheel": { "radius": 0.25, "width": 0.16, "mass": 6.0, "friction": 1.4 },

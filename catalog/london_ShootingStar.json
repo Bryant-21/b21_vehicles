@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesLondon.esp|000CC0": {
-      "editor_id": "B21_VehLon_ShootingStar",
+      "editor_id": "B21_VehLon_ShootingStar", "enclosed": true,
+      "hulk_frames": {"LondonWorldSpace.esm|0A11FE": [180, 0.1, 35.8], "LondonWorldSpace.esm|0A11FF": [180, 0.1, -0.3]},
       "build_class": "advanced_aircraft",
       "trunk": 10,
       "health": 1500, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 2.5,

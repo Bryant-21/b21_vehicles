@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_VehiclesNV.esp|000910": {
       "editor_id": "B21_VehNV_Rowboat",
+      "hulk_frames": {"FNV.esm|0452F8": [180, 1.7, -0.2], "FNV.esm|0452DD": [180, 1.7, -0.2], "FNV.esm|04527D": [180, 1.7, -0.1], "FNV.esm|04526C": [180, 1.7, -0.1], "FNV.esm|045262": [180, 1.7, -0.1]},
       "build_class": "pedal",
       "hulks": ["FNV.esm|0452F8", "FNV.esm|0452DD", "FNV.esm|04527D", "FNV.esm|04526C", "FNV.esm|045262"],
       "trunk": 50, "paints": [{ "name": "Steel Blue", "swap": "B21_VehiclesNV.esp|000913" }, { "name": "Cream", "swap": "B21_VehiclesNV.esp|000914" }, { "name": "Red", "swap": "B21_VehiclesNV.esp|000915" }, { "name": "Blue", "swap": "B21_VehiclesNV.esp|000916" }],
@@ -17,9 +18,9 @@
         "water": { "start_sndr": "B21_Vehicles.esp|000C61", "rtpc": "speed", "pitch": [0.8, 1.2], "throttle_db": [40, -40] },
         "creak": { "start_sndr": "B21_Vehicles.esp|000C62" }
       },
-      "seats": [ { "marker": "Thwart", "offset": [0.0, 0.0, 0.0] }, { "marker": "SternThwart", "offset": [0.0, -0.9, -0.057] } ],
-      "rider": { "lean_deg_per_g": 0.0,
-                 "feet": { "left": [10.0, -23.0, 6.0], "right": [-10.0, -23.0, 6.0] },
+      "seats": [ { "marker": "Thwart", "offset": [0.0, 0.0, 0.0] }, { "marker": "SternThwart", "offset": [0.0, -0.9, -0.057], "gun": [30, 100, 8], "rifle": [30, 100, 8], "rise": 20, "floor": 6.93, "footrest": { "left": [-19, -13, 6.93], "right": [19, -13, 6.93] }, "dog": [1, 110, 49.6] } ],
+      "rider": { "lean_deg_per_g": 0.0, "floor": 5.5,
+                 "footrest": { "left": [7, -9, 5.5], "right": [-7, -9, 5.5] },
                  "oars": { "left": "B21Veh_OarL", "right": "B21Veh_OarR", "handle": 43.0, "grip_radius": 2.5,
                            "catch_deg": 18.0, "finish_deg": -18.0, "dip_deg": 26.0, "lift_deg": 3.0, "feather_deg": 80.0,
                            "min_strokes_per_min": 16.0, "max_strokes_per_min": 30.0, "lean_deg": 25.0 } },

@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_Vehicles76.esp|000879": {
       "editor_id": "B21_Veh76_JetBoat",
+      "hulk_frames": {"SeventySix.esm|001473": [-90, 0.3, 0.0], "SeventySix.esm|0011BE": [-90, 0.0, 0.0], "SeventySix.esm|0011BC": [-90, -0.0, 0.1]},
       "build_class": "motorboat",
       "hulks": ["SeventySix.esm|001473", "SeventySix.esm|0011BE", "SeventySix.esm|0011BC"],
       "trunk": 150,
@@ -12,14 +13,14 @@
       "chase_distance": 700.0,
       "boat": { "draft": 22.0, "half_beam": 65.0, "half_length": 171.0, "propeller": [0.0, -170.0, 4.5],
                 "thrust": 3.0, "top_speed_kmh": 70.0, "turn_deg_per_s": 35.0, "trim_deg": 5.0 },
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.404, -0.757, 0.03] }, { "marker": "PassengerSeat", "offset": [0.404, -0.757, 0.03] } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.404, -0.757, 0.03] }, { "marker": "PassengerSeat", "offset": [0.404, -0.757, 0.03], "gun": [-20, 100, 8], "rifle": [-20, 100, 8], "rise": 20, "footrest": { "left": [13, -21, 18.3], "right": [37, -21, 21.7] }, "dog": [16, 97, 51.6] } ],
       "wheels": [
         { "node": "BoatWheelFL", "axle": 0, "steers": true },
         { "node": "BoatWheelFR", "axle": 0, "steers": true },
         { "node": "BoatWheelRL", "axle": 1 },
         { "node": "BoatWheelRR", "axle": 1 }
       ],
-      "rider": {
+      "rider": { "floor": 18.3, "footrest": { "left": [-37, -21, 21.7], "right": [-13, -21, 18.3] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.899, -0.437], "turn_deg": 90.0,
                       "left_hand": [-10.83, 2.73, 5.62], "right_hand": [10.83, 2.73, 5.62], "grip_radius": 0.9 },
         "lean_deg_per_g": 10.0

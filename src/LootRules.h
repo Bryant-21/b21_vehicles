@@ -24,8 +24,12 @@ inline constexpr std::array<const char*, 4> kApparelLists{"067390", "100ABE", "1
 // LL_Vendor_Weapon_GunGeneralStore (level-scaled to 24; weapon mods add to it).
 inline constexpr float kWeaponChance = 0.08F;
 inline constexpr std::array<const char*, 5> kWeaponLists{"18DFEC", "18DFEB", "13BCD2", "0CFD41", "2049DD"};
+// B21_Veh_LL_WreckAntifreeze 000FD0: AntiFreeze (Fallout4.esm 060E73), which Nuclear Winter makes cars need.
+inline constexpr float kAntifreezeChance = 0.05F;
+// A restored wreck's trunk holds a bottle this often (Repair.cpp Restore; no leveled list).
+inline constexpr float kRestoredAntifreezeChance = 0.10F;
 
-// Military wrecks (catalog `wreck_loot`: B21_Veh_WreckLootMilitary, CONT 000947, on the tank and APC) hold the above
+// Military wrecks (B21_Veh_WreckLootMilitary 000947 and B21_Veh_WreckLootJeep 000FD1) hold the above
 // and B21_Veh_LL_WreckMilitary 000948, whose parts are at the player's level:
 // B21_Veh_LL_WreckMilitaryWeapon 000949: LL_Weapons_Guns_Long (to level 28) or LL_Weapons_Guns_Short (to 22).
 inline constexpr float kMilitaryWeaponChance = 0.25F;
@@ -33,6 +37,15 @@ inline constexpr std::array<const char*, 2> kMilitaryWeaponLists{"0673A1", "0673
 // B21_Veh_LL_WreckMilitaryArmor 00094A: LL_Armor_Combat_Any or LL_Armor_Any.
 inline constexpr float kMilitaryArmorChance = 0.25F;
 inline constexpr std::array<const char*, 2> kMilitaryArmorLists{"121FBF", "09AC3F"};
+// B21_Veh_LL_WreckMilitaryShells 000F9A: B21_Veh_LL_TankShells' stacks doubled; B21_Veh_LL_WreckMilitaryMissiles 000FA2:
+// B21_Veh_LL_TankMissiles (none of either with [Vehicles] bTankShells off).
+inline constexpr float kMilitaryShellChance = 0.20F;
+inline constexpr float kMilitaryMissileChance = 0.08F;
+// WreckMilitary556 (000FD4) is outside the shell toggle. The Jeep also rolls WreckJeepSidearm (000FD2)
+// and WreckJeepM2Ammo (000FD3) independently of the shared military list.
+inline constexpr float kMilitary556Chance = 0.50F;
+inline constexpr float kJeepSidearmChance = 0.33F;
+inline constexpr float kJeepM2AmmoChance = 0.50F;
 
 // A leveled list's ChanceNone for a chance of something.
 constexpr int ChanceNone(float chance) { return static_cast<int>(100.0F - chance * 100.0F + 0.5F); }

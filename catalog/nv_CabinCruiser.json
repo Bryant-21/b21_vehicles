@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesNV.esp|000911": {
-      "editor_id": "B21_VehNV_CabinCruiser",
+      "editor_id": "B21_VehNV_CabinCruiser", "enclosed": true,
+      "hulk_frames": {"FNV.esm|0453BD": [180, 0.2, 0.9], "FNV.esm|0453BC": [180, 0.0, 0.0], "FNV.esm|045365": [180, 0.0, -0.0], "FNV.esm|045301": [180, 0.0, 0.1], "FNV.esm|0452FF": [180, -0.0, -0.9]},
       "build_class": "motorboat",
       "hulks": ["FNV.esm|0453BD", "FNV.esm|0453BC", "FNV.esm|045365", "FNV.esm|045301", "FNV.esm|0452FF"],
       "paints": [{ "name": "Steel Blue", "swap": "B21_VehiclesNV.esp|000917" }, { "name": "Cream", "swap": "B21_VehiclesNV.esp|000918" }, { "name": "Red", "swap": "B21_VehiclesNV.esp|000919" }, { "name": "Blue", "swap": "B21_VehiclesNV.esp|00091A" }],
@@ -14,7 +15,8 @@
       "boat": { "draft": 72.0, "half_beam": 90.0, "half_length": 210.0, "propeller": [0.0, -255.0, 40.0],
                 "thrust": 2.0, "top_speed_kmh": 45.0, "turn_deg_per_s": 28.0 },
       "seats": [ { "marker": "Helm", "offset": [-0.971, 1.543, 1.143] }, { "offset": [0.571, 0.429, 0.861], "stand": true }, { "offset": [-0.143, -0.143, 0.861], "stand": true }, { "offset": [0.857, -0.714, 0.861], "stand": true }, { "offset": [0.0, -1.429, 0.861], "stand": true } ],
-      "rider": {
+      "rider": { "floor": 61.5,
+        "footrest": { "left": [-79, 136, 64.75], "right": [-57, 136, 62.45] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 1.0, 0.0], "turn_deg": 120.0,
                       "left_hand": [-14.19, 0.0, 8.19], "right_hand": [14.19, 0.0, 8.19], "grip_radius": 1.39 },
         "lean_deg_per_g": 0.0, "roof": 191.6

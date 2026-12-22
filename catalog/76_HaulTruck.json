@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles76.esp|000873": {
-      "editor_id": "B21_Veh76_HaulTruck",
+      "editor_id": "B21_Veh76_HaulTruck", "enclosed": true,
+      "hulk_frames": {"SeventySix.esm|004EAE": [0, 0.0, -0.0]},
       "build_class": "heavy",
       "hulks": ["SeventySix.esm|004EAE"],
       "paints": [{ "name": "Yellow" }, { "name": "Black", "swap": "SeventySix.esm|06713E" }, { "name": "Red", "swap": "SeventySix.esm|067141" }, { "name": "Blue", "swap": "SeventySix.esm|34D510" }, { "name": "Rusty", "swap": "SeventySix.esm|06714C" }],
@@ -12,14 +13,14 @@
       "wreck": "B21_Vehicles76.esp|000A07", "repair": { "steel": 70, "rubber": 24, "oil": 12, "gears": 14, "screws": 24, "circuitry": 3 },
       "chase_distance": 1500.0,
       "first_person_eye": [0.0, 12.0, -3.0], "first_person_pitch": 12,
-      "seats": [ { "marker": "DriverSeat", "offset": [-1.261, 2.318, 2.637] }, { "offset": [1.743, -0.428, 2.351], "facing_deg": -90, "footrest": { "left": [78.0, -40.0, 189.9], "right": [78.0, -20.0, 187.1] }, "dog": [52.0, -30.0, 189.2] }, { "offset": [-1.743, -0.428, 2.351], "facing_deg": 90, "footrest": { "left": [-78.0, -20.0, 187.1], "right": [-78.0, -40.0, 189.9] }, "dog": [-52.0, -30.0, 189.2] }, { "offset": [1.743, -1.857, 2.664], "facing_deg": -90, "footrest": { "left": [78.0, -140.0, 207.8], "right": [78.0, -120.0, 203.5] }, "dog": [40.0, -130.0, 206.0] }, { "offset": [-1.743, -1.857, 2.664], "facing_deg": 90, "footrest": { "left": [-78.0, -120.0, 203.5], "right": [-78.0, -140.0, 207.8] }, "dog": [-40.0, -130.0, 206.0] } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-1.261, 2.318, 2.637] }, { "offset": [1.743, -0.428, 2.351], "facing_deg": -90, "footrest": { "left": [78.0, -40, 191.4], "right": [78.0, -20, 187.6] }, "dog": [52, -30, 191.9], "floor": 187.6 }, { "offset": [-1.743, -0.428, 2.351], "facing_deg": 90, "footrest": { "left": [-78.0, -20, 187.6], "right": [-78.0, -40, 191.4] }, "dog": [-52, -30, 191.9], "floor": 187.6 }, { "offset": [1.743, -1.857, 2.664], "facing_deg": -90, "footrest": { "left": [78.0, -140, 209.9], "right": [78.0, -120, 205.2] }, "dog": [24, -130, 207.0], "floor": 205.2 }, { "offset": [-1.743, -1.857, 2.664], "facing_deg": 90, "footrest": { "left": [-78.0, -120, 205.2], "right": [-78.0, -140, 209.9] }, "dog": [-24, -130, 207.0], "floor": 205.2 } ],
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0 },
         { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.0 },
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "width": 1.926 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5, "width": 1.926 }
       ],
-      "rider": { "roof": 312.8,
+      "rider": { "roof": 312.8, "floor": 195.9,
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.407, -0.914], "turn_deg": 90.0,
                       "left_hand": [-15.44, 8.15, 3.63], "right_hand": [15.44, 8.15, 3.63], "grip_radius": 0.9 },
         "lean_deg_per_g": 10.0

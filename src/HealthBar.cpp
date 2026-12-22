@@ -3,7 +3,9 @@
 #include "HealthBar.h"
 
 #include "GameIDs.h"
+#include "Garage.h"
 #include "HealthBarRules.h"
+#include "Settings.h"
 #include "VehicleUi.h"
 #include "Vehicles.h"
 
@@ -20,9 +22,10 @@ namespace vehicles::healthbar {
 namespace {
 using Value = Scaleform::GFx::Value;
 
-bool enabled = false, ownEnabled = false;
+bool enabled = false;
 bool drawn = false;
 std::optional<bool> takesVehicles;
+std::uint32_t aimedHull = 0;
 
 // Where FO4 keeps the enemy bar's target: HUDDataModel::TargetHealthModel (+0x5C0), its hCurrentHealthTarget (an optional
 // handle, +0x98) and eCurrentTargetType (+0xA0; 3 = none). Read in OG 1.10.163's and AE 1.11.240's UpdateHUDModel.
@@ -97,25 +100,57 @@ std::uint32_t WarningInk()
     return ink;
 }
 
+std::optional<float> EnemyVehicleHealth(RE::Actor* target)
+{
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player || !target || target == player) return std::nullopt;
+    const auto* vehicle = RiddenBy(*target);
+    if (!vehicle || vehicle->GetFormID() == aimedHull || vehicle == RiddenBy(*player) || !target->GetHostileToActor(player)) return std::nullopt;
+    return Condition(*vehicle);
+}
+
 std::optional<ui::TargetBar> Bar()
 {
     if (DrawerOf(enabled, FusionHud(), takesVehicles) != Drawer::kOurs) return std::nullopt;
-    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (const auto* hull = AimedEnemyVehicle())
+        if (const auto share = Condition(*hull); share && *share > 0)
+            return ui::TargetBar{540, 48, 1, 1, *share, WarningInk(), garage::DisplayName(*hull), settings::HudLook()};
     const auto target = Target();
-    if (!player || !target || target.get() == player) return std::nullopt;
-    const auto* vehicle = RiddenBy(*target);
-    const auto share = vehicle ? Condition(*vehicle) : std::nullopt;
+    const auto share = EnemyVehicleHealth(target.get());
     const auto place = share ? StockBar() : std::nullopt;
     if (!place) return std::nullopt;
-    return ui::TargetBar{place->x, place->y, place->scale, place->alpha, *share, target->GetHostileToActor(player) ? WarningInk() : 0};
+    return ui::TargetBar{place->x, place->y, place->scale, place->alpha, *share, WarningInk(), {}, settings::HudLook()};
 }
 }
 
-void SetEnabled(bool on, bool own)
+void SetEnabled(bool on)
 {
     enabled = on;
-    ownEnabled = own;
+    if (!on) aimedHull = 0;
     if (!FusionHud()) LogDrawer();
+}
+
+void Encounters(void*, FUSIONHUD_EncounterSink* sink)
+{
+    if (!enabled || !sink || !sink->add) return;
+    const auto* hull = AimedEnemyVehicle();
+    const auto share = hull ? Condition(*hull) : std::nullopt;
+    const auto id = share && *share > 0 ? hull->GetFormID() : 0;
+    if (std::exchange(aimedHull, id) != id && id) spdlog::debug("vehicles: targeting hull {:08X} at {:.1f}%", id, *share * 100);
+    if (!id) return;
+    static std::string name;
+    name = garage::DisplayName(*hull);
+    const FUSIONHUD_Encounter row{sizeof(row), id, name.c_str(), *share, FUSIONHUD_ENCOUNTER_HOSTILE_TARGET};
+    sink->add(sink->host, &row);
+}
+
+void VehicleHit()
+{
+    static const auto hit = [] {
+        const auto hud = GetModuleHandleW(L"FusionHUD.dll");
+        return hud ? reinterpret_cast<FUSIONHUD_VehicleHitFn>(GetProcAddress(hud, FUSIONHUD_VEHICLE_HIT)) : nullptr;
+    }();
+    if (hit) hit();
 }
 
 void Frame()
@@ -128,13 +163,12 @@ void Frame()
 
 void Answer(void*, const void* actor, FUSIONHUD_Actor* out)
 {
-    if (!actor || !out || !(actor == RE::PlayerCharacter::GetSingleton() ? ownEnabled : enabled)) return;
+    if (!enabled || !actor || !out || actor == RE::PlayerCharacter::GetSingleton()) return;
     // An older Fusion HUD's struct ends before the field.
     takesVehicles = FUSIONHUD_HAS(FUSIONHUD_Actor, out, vehicleHealth);
     LogDrawer();
     if (!*takesVehicles) return;
-    const auto* vehicle = RiddenBy(*const_cast<RE::Actor*>(static_cast<const RE::Actor*>(actor)));
-    if (const auto share = vehicle ? Condition(*vehicle) : std::nullopt)
+    if (const auto share = EnemyVehicleHealth(const_cast<RE::Actor*>(static_cast<const RE::Actor*>(actor))))
         fusionhud::Claim(out, FUSIONHUD_ACTOR_VEHICLE, &FUSIONHUD_Actor::vehicleHealth, *share);
 }
 }

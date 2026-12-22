@@ -12,7 +12,7 @@
       "first_person": false,
       "hide_driver": false,
       "chase_distance": 1100.0,
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.043, 1.386, 0.963] }, { "marker": "PassengerSeat", "offset": [-0.06, 0.161, 0.774] } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.043, 1.386, 0.963] }, { "marker": "PassengerSeat", "offset": [-0.06, 0.161, 0.774], "dog": [-21, 20, 94.5], "dog_facing_deg": -76, "floor": 68.5, "footrest": { "left": [-10, 59, 70.8], "right": [4, 59, 68.5] } } ],
       "plane": {
         "flaps": {
           "seconds": 1.5,
@@ -44,7 +44,7 @@
         "trim": { "pitch_deg": 8.8, "roll_deg": 5.0 },
         "propeller": { "node": "B21Veh_Propeller", "axis": [0.014, 0.988, 0.153], "rpm": 700 }
       },
-      "rider": {
+      "rider": { "floor": 80.9, "footrest": { "left": [-11, 135, 83.0], "right": [5, 135, 80.9] },
         "steering": { "node": "Steering", "axis": [0.014, 0.988, 0.153], "turn_deg": 15.0,
                       "left_hand": [3.79, 86.93, 44.03], "right_hand": [4.53, 87.3, 52.99],
                       "left_grip": [-0.082, -0.041, -0.996], "right_grip": [-0.082, -0.041, -0.996], "grip_radius": 1.2 },

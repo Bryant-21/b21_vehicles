@@ -90,6 +90,15 @@ inline constexpr REL::VariantID DamageObject{ 771685, 2200750 };
 // destructible reference ends. Its only caller is the resistance overload, reached from TESObjectREFR::DamageObject
 // and the queued hits' TaskQueueInterface::TaskUnpackFunc. OG 0x13A5E0, AE 0x2FE390.
 inline constexpr REL::VariantID DestructibleDamageObject{ 210663, 2192675 };
+// BGSDestructibleObjectForm::DamageObject(this, TESObjectREFR*, const ActorValueInfo* resistance, float damage, bool
+// selfDamage): DestructibleDamageObject's only caller. The resistance is the hit's: ActorValue's damageResistance for
+// physical damage (TESObjectREFR::DamageObject(float, bool)), a BGSDamageType's own (+0x20) for typed damage
+// (ApplyTypedDamageFunctor). It scales the damage by the DEST's damage-type list first. OG 0x13B870, AE 0x2FF7F0.
+inline constexpr REL::VariantID ResistDamageObject{ 774939, 2192676 };
+// Explosion::ProcessTargets(Explosion*): a blast damages each destructible in range from inside it
+// (TESObjectREFR::DamageObject, then HitMe for actors). OG 0xFAD9B0, AE 0xE27B70 (same callees: InitializeExplosionData,
+// CalcExplosionPower, RunLOSPick, DamageBodyHealth).
+inline constexpr REL::VariantID ExplosionProcessTargets{ 1146379, 2236664 };
 // BGSDestructibleObjectForm::ClearDestruction(TESObjectREFR*): Papyrus ClearDestruction's body. A damaged destructible
 // reference gets full health (ExtraHealth removed), loses the destroyed flag, its replacement model (ExtraModelSwap,
 // the 3D reattached) and its place on the burning list. OG 0x13D230, AE 0x3014C0.
@@ -115,7 +124,7 @@ inline constexpr REL::VariantID StoreObjectDamageHelper{ 803500, 2208570 };
 // AE 0x11501D0): Pathing::MakePathingLocation from the singleton, a FindTriangleForLocationTraversableFilter (flags 1,
 // 0 above, 64 below), BSPathingLocation::ResolveToClosestNavmeshAndTriangle, then the location's point.
 // The Pathing* global is at OG 0x58CD038, AE 0x30E54A0 (MoveObject's first argument).
-inline constexpr REL::VariantID PathingInstance{ 358426, 4796010 };
+inline constexpr REL::VariantID PathingInstance{ 358426, 2688746, 4796010 };
 // Pathing::MakePathingLocation(BSPathingLocation* out, const NiPoint3&, TESObjectCELL*). OG 0x768690, AE 0x794690.
 // AE inlines GetPathingCell(cell) (interior flag, formID or worldspace and grid), then calls the same
 // BSPathingLocation constructor the ref overload (AE 0x794610, MoveObject's call) uses.
@@ -179,6 +188,11 @@ inline constexpr REL::VariantID TextureDegradeDistances{ 306844, 2698341 };
 // 0x3C2F70, AE 0x4CBC90 (UpdateHighSpeedLoadingFlag's call) / 0x4DA4B0.
 inline constexpr REL::VariantID CellQueueReferences{ 1465588, 2200293 };
 inline constexpr REL::VariantID CellQueueGrassData{ 714474, 2200438 };
+// TESObjectREFR::Enable's ModelLoader, TES::GetCellPriority and ModelLoader::QueueReference. OG 0x40DA90,
+// AE 0x515970. Queueing just the missing model leaves the reference's enable state alone.
+inline constexpr REL::VariantID ModelLoader{ 1349853, 2688870, 4796161 };
+inline constexpr REL::VariantID GetCellPriority{ 665767, 2192052 };
+inline constexpr REL::VariantID QueueReference{ 83541, 2191867 };
 // BSGraphics::Renderer::CreateIndexBuffer(uint count, const ushort*): the tyre marks' strips. OG 0x1D0D8C0,
 // AE 0x181A7C0.
 inline constexpr REL::VariantID CreateIndexBuffer{ 1071944, 2276871 };
@@ -237,13 +251,11 @@ inline constexpr REL::VariantID IsActivatable{ 1263461, 2219555 };
 // cell's precombined meshes (bUseCombinedObjects on, the cell's ExtraCombinedRefs map). Such a ref has no 3D of its
 // own, and Disable() hides nothing. OG 0x3B34C0 (AL 350700, og space only), AE 0x4C9520 (AL 2200244, ng space only).
 inline constexpr REL::VariantID IsCombinedObjectRef{ 350700, 2200244 };
-// ViewCaster::UpdatePickRef: its two calls to TESObjectREFR::FindReferenceFor3D(NiAVObject*) -> TESObjectREFR*, which
-// name the reference of each body the crosshair cast (castShape) and pick (bhkWorld::PickObject) hit; null for a
-// precombined mesh's. OG 0x9DE450 (AL 795749), calls at +0x672 and +0x1155 (to 0x408580, AL 766937); AE 0x994B80
-// (AL 2219554), calls at +0xA9F and +0x1995 (to 0x510490, AL 2201082). Both are E8 calls.
+// ViewCaster::UpdatePickRef. OG 0x9DE450 (AL 795749), AE 0x994B80 (AL 2219554). FusionFramework owns its two
+// FindReferenceFor3D calls (fusionframework/CrosshairPick.h).
 inline constexpr REL::VariantID UpdatePickRef{ 795749, 2219554 };
+// TESObjectREFR::FindReferenceFor3D(NiAVObject*) -> TESObjectREFR*. OG 0x408580, AE 0x510490.
 inline constexpr REL::VariantID FindReferenceFor3D{ 766937, 2201082 };
-inline constexpr std::array<std::ptrdiff_t, 2> kPickRefCallsOG{ 0x672, 0x1155 }, kPickRefCallsAE{ 0xA9F, 0x1995 };
 // ViewCaster::UpdatePickRef stores its ViewCasterData (activate, magnetism, telekinesis and dialogue pick handles, then
 // the hit's NiAVObject, the shape cast's, the collision group: 40 bytes) once at its end, whatever the cast hit. On OG
 // ViewCasterBase::SetViewCasterData is inlined there and the call is ViewCasterUpdateData::ViewCasterUpdateData
@@ -273,6 +285,7 @@ inline constexpr REL::VariantID MoveObjectTo{ 1332434, 2254251 };
 // TESWorldSpace::LoadCell(int x, int y): the cell, read from the plugins if it is not yet; null when they have none there.
 // OG 0x492560, AE 0x573210.
 inline constexpr REL::VariantID WorldLoadCell{ 318817, 2202852 };
+inline constexpr REL::VariantID GetCellFromCellCoord{ 385617, 2192295 };
 // AIProcess::SetupSpecialIdle (PlayIdle) and StopCurrentIdle. CommonLib's AE ids for both are one function on.
 inline constexpr REL::VariantID SetupSpecialIdle{ 1446774, 2231704 };
 inline constexpr REL::VariantID StopCurrentIdle{ 434460, 2231705 };
@@ -337,4 +350,14 @@ inline constexpr REL::VariantID ProjectileProcessImpacts{ 1011918, 2236980 };
 // function): the node at a model's connect point, made under the point's parent the first time; null without the point.
 // OG 0x1D67E20, AE 0x186EFA0; same body.
 inline constexpr REL::VariantID ConnectPointFindOrCreateNode{ 629285, 2277627 };
+// BSTempEffectParticle::Spawn(TESObjectCELL*, float lifetime, const char* model, const NiPoint3& normal,
+// const NiPoint3& position, float scale, std::uint32_t flags, NiAVObject* parent): a model played once in the cell,
+// turned to the normal at a random spin, aged out by the temp effect manager; no sound, no decal. Impacts, debris and
+// blood call it (debris with flags 7 and no parent). OG 0x734560, AE 0x770470; same body.
+inline constexpr REL::VariantID TempEffectParticleSpawn{ 1201446, 2212101 };
+// BSClothUtils::CreateClothFor3d and BSClothExtraData::SetWorld, as used by Fusion's ObjectCloth.
+inline constexpr REL::VariantID CreateClothFor3d{ 1322043, 2278338 };
+inline constexpr REL::VariantID ClothSetWorld{ 19064, 2278307 };
+// AIProcess::RefreshClothExtraDataCache(const Actor&). OG 0xE78FB0, AE 0xD3B420.
+inline constexpr REL::VariantID RefreshClothCache{ 340568, 2232486 };
 }

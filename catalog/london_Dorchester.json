@@ -2,11 +2,13 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesLondon.esp|000960": {
-      "editor_id": "B21_VehLon_Dorchester",
+      "editor_id": "B21_VehLon_Dorchester", "enclosed": true,
+      "hulk_frames": {"LondonWorldSpace.esm|147303": [180, 0.0, -0.5]},
       "build_class": "big_road", "armored": true,
       "reorient": { "strength": 10.0, "damping": 4.0 },
       "trunk": 400,
       "health": 3000, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 2.0, "fuel_type": "coolant",
+      "resist": {"ballistic": 0.25, "energy": 0.15, "explosive": 0, "fire": 0.15, "radiation": 0.5},
       "wreck": "B21_VehiclesLondon.esp|00097F", "repair": { "steel": 60, "rubber": 16, "oil": 10, "gears": 10, "screws": 24, "circuitry": 6 },
       "hulks": ["LondonWorldSpace.esm|147303"],
       "wreck_loot": "B21_Vehicles.esp|000947",

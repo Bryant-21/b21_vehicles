@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles.esp|000FD5": {
+      "editor_id": "B21_Veh_MilitaryTruck", "enclosed": true,
+      "wreck_loot": "B21_Vehicles.esp|000947",
+      "build_class": "big_road",
+      "reorient": { "strength": 10.0, "damping": 4.0 },
+      "trunk": 500,
+      "health": 2000, "explosion": "Fallout4.esm|023D3B", "fuel_rate": 1.5, "fuel_type": "coolant",
+      "wreck": "B21_Vehicles.esp|000FD6", "repair": { "steel": 40, "rubber": 16, "oil": 8, "gears": 8, "screws": 16, "circuitry": 3 },
+      "chase_distance": 1000.0,
+      "first_person_eye": [0.0, -10.0, -2.5],
+      "seats": [ { "offset": [0.0, 0.0, 0.0] },
+        { "offset": [1.114, 0, 0], "gun": [80, 110, 12], "rifle": [80, 95, 12], "rise": 20, "footrest": { "left": [29, 115.6, 125.7], "right": [49, 115.6, 125.7] }, "dog": [39, 135, 127.2] },
+        { "offset": [1.9002, -2.7803, -0.0843], "facing_deg": -90, "gun": [-60, 30, 10], "rifle": [-100, 30, 10], "rise": 36, "allow_power_armor": true, "floor": 119.0, "footrest": { "left": [54, -127, 119], "right": [54, -107, 119] } },
+        { "offset": [-0.7858, -2.7803, -0.0843], "facing_deg": 90, "gun": [-30, 50, 10], "rifle": [-30, 50, 10], "rise": 36, "allow_power_armor": true, "floor": 119.0, "footrest": { "left": [-54, -107, 119], "right": [-54, -127, 119] } },
+        { "offset": [1.9002, -4.2377, -0.0843], "facing_deg": -90, "gun": [-60, 40, 10], "rifle": [-100, 40, 10], "rise": 36, "allow_power_armor": true, "floor": 119.0, "footrest": { "left": [54, -229, 119], "right": [54, -209, 119] } },
+        { "offset": [-0.7858, -4.2377, -0.0843], "facing_deg": 90, "gun": [-50, 90, 10], "rifle": [-50, 90, 10], "rise": 36, "allow_power_armor": true, "floor": 119.0, "footrest": { "left": [-54, -209, 119], "right": [-54, -229, 119] } },
+        { "offset": [1.9002, -5.6950, -0.0843], "facing_deg": -90, "gun": [-60, 50, 10], "rifle": [-100, 50, 10], "rise": 36, "allow_power_armor": true, "floor": 119.0, "footrest": { "left": [54, -331, 119], "right": [54, -311, 119] } },
+        { "offset": [-0.7858, -5.6950, -0.0843], "facing_deg": 90, "gun": [-60, 100, 10], "rifle": [-60, 100, 10], "rise": 36, "allow_power_armor": true, "floor": 119.0, "footrest": { "left": [-54, -311, 119], "right": [-54, -331, 119] } }
+      ],
+      "wheels": [
+        { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0, "suspension_strength": 47.35,
+          "damping_compression": 6.82, "damping_relaxation": 6.82 },
+        { "node": "WheelFR", "axle": 0, "steers": true, "torque_ratio": 0.0, "suspension_strength": 47.35,
+          "damping_compression": 6.82, "damping_relaxation": 6.82 },
+        { "node": "WheelML", "axle": 1, "torque_ratio": 0.25, "width": 0.843 },
+        { "node": "WheelMR", "axle": 1, "torque_ratio": 0.25, "width": 0.843 },
+        { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.25, "width": 0.843 },
+        { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.25, "width": 0.843 }
+      ],
+      "links": [
+        { "node": "B21Veh_AxleF", "kind": "axle", "wheels": ["WheelFL", "WheelFR"] },
+        { "node": "B21Veh_KnuckleFL", "kind": "axle", "wheels": ["WheelFL"] },
+        { "node": "B21Veh_KnuckleFR", "kind": "axle", "wheels": ["WheelFR"] },
+        { "node": "B21Veh_TieRodF", "kind": "arm", "wheels": ["WheelFL"], "target": "B21Veh_TieRodFTarget" },
+        { "node": "B21Veh_AxleM", "kind": "axle", "wheels": ["WheelML", "WheelMR"] },
+        { "node": "B21Veh_AxleR", "kind": "axle", "wheels": ["WheelRL", "WheelRR"] }
+      ],
+      "rider": { "roof": 235.0,
+        "floor": 125.7, "footrest": { "left": [-49, 115.6, 125.7], "right": [-29, 115.6, 125.7] },
+        "steering": { "node": "SteeringWheel", "axis": [0.0, 0.5, -0.866], "turn_deg": 90.0,
+                      "left_hand": [-13.32, 6.66, 3.85], "right_hand": [13.32, 6.66, 3.85], "grip_radius": 1.23 },
+        "lean_deg_per_g": 10.0
+      },
+      "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[-99.0, 249.5, 97.5], [99.0, 249.5, 97.5]] } },
+      "sounds": { "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" }, "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" }, "horn": { "start_sndr": "B21_Vehicles.esp|000837" },
+        "engine_start": { "start_sndr": "B21_Vehicles.esp|0008C0", "loops_after": 0.7 }, "idle": { "start_sndr": "B21_Vehicles.esp|0008C1", "rtpc": "rpm", "pitch": [1.0, 1.5] }, "motor": { "start_sndr": "B21_Vehicles.esp|00084E", "stop_sndr": "B21_Vehicles.esp|0008C2", "rtpc": "rpm", "pitch": [1.0, 1.6] }, "reverse": { "start_sndr": "B21_Vehicles.esp|000841" }
+      },
+      "physics": {
+        "chassis": { "mass": 8000.0, "torque_roll_factor": 0.3, "unit_inertia_yaw": 5.0, "unit_inertia_pitch": 4.43, "unit_inertia_roll": 1.50 },
+        "driver_input": { "steer_seconds": 0.4 },
+        "steering": { "max_steering_angle_deg": 30.0, "max_speed_full_steering_angle_kmh": 25.0 },
+        "engine": { "max_torque": 480.0 },
+        "transmission": { "top_speed_kmh": 90.0 },
+        "wheel": { "radius": 0.63, "width": 0.464, "mass": 60.0, "friction": 1.2 },
+        "suspension": { "suspension_length": 0.3, "suspension_sag": 0.12, "suspension_strength": 7.16,
+                        "damping_compression": 1.03, "damping_relaxation": 1.03 },
+        "brake": { "max_braking_torque": 5000.0 }
+      }
+    }
+  }
+}

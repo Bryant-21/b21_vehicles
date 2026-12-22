@@ -22,6 +22,105 @@ namespace vehicles::skid {
 // How fast a tyre's patch slides over the ground (m/s) before it marks at all, and where its mark is full.
 inline constexpr float kMinSlip = 0.5F, kFullSlip = 4.0F;
 
+struct Options {
+    bool skidding = true, burnouts = true;
+    bool rolling = false, donuts = false, drifting = false, surfaces = false;
+    float assist = 0.5F;
+};
+
+inline bool RoadWheels(const Config& c)
+{
+    return !c.skidSteer && c.tracks.empty() && !c.rider.pedals && !c.hover && !c.boat && !c.plane && !c.rotor &&
+           !c.airship && !c.physics.gearRatios.empty() && c.wheels.size() >= 2;
+}
+
+inline float BurnoutPedal(const DriveKeys& keys, float pedal)
+{
+    if (keys.forward && keys.back) return 1.0F;
+    if (keys.pedals && keys.brake > 0.5F && keys.gas > 0.5F) return keys.gas;
+    return keys.handbrake && pedal < -0.5F ? -pedal : 0.0F;
+}
+
+struct Burnout {
+    bool held = false;
+    bool rolling = false, donut = false;
+    int axle = 1;
+    float revs = 0;
+
+    void Step(const Config& c, DriveLayout layout, float pedal, float speedKmh, bool planted, float dt,
+              const Options& options = {}, float steer = 0, float alongKmh = 0)
+    {
+        if (!planted || !RoadWheels(c)) {
+            *this = {};
+            return;
+        }
+        const bool start = pedal > 0 && alongKmh > -2.0F;
+        const bool stationary = held && !rolling && !donut;
+        donut = start && options.donuts && DriveChoosable(c) && std::abs(steer) >= (donut ? 0.55F : 0.8F) &&
+                speedKmh < (donut ? 27.0F : 10.0F);
+        rolling = start && !donut && options.rolling && !stationary && std::abs(steer) < 0.55F &&
+                  (rolling || alongKmh >= 3.0F) && speedKmh < (rolling ? 26.0F : 21.0F);
+        held = donut || rolling || (start && options.burnouts && speedKmh < (stationary ? 8.0F : 3.0F));
+        if (held) {
+            const auto drive = layout == DriveLayout::kOwn ? OwnLayout(c) : layout;
+            if (drive == DriveLayout::kOwn) {
+                *this = {};
+                return;
+            }
+            axle = drive == DriveLayout::kFront ? 0 : 1;
+        }
+        revs = Approach(revs, held ? pedal : 0.0F, dt * (held ? 1.4F : 2.8F));
+    }
+
+    bool Locked() const { return held && !rolling && !donut; }
+
+    float Throttle(float pedal, float speedKmh) const
+    {
+        if (Locked()) return pedal;
+        const float target = (donut ? 13.0F : 21.0F) * pedal;
+        return std::clamp((target - speedKmh) * 0.25F, 0.0F, pedal);
+    }
+
+    float Slip(const Physics& p) const
+    {
+        // At redline in first gear, relative to a rolling wheel.
+        return revs * p.topSpeedKmh / 3.6F * p.gearRatios.back() / p.gearRatios.front();
+    }
+};
+
+struct Drift {
+    float direction = 0, amount = 0;
+
+    void Step(bool available, bool handbrake, float steer, float gas, float alongKmh, float slip, float dt)
+    {
+        if (!available || alongKmh < 10.0F || std::abs(slip) > 1.15F) {
+            *this = {};
+            return;
+        }
+        if (!direction && handbrake && alongKmh >= 21.0F && std::abs(steer) > 0.3F)
+            direction = std::copysign(1.0F, steer);
+        if (!direction) return;
+        const bool holding = handbrake || (gas > 0.1F && (steer * direction > 0.15F || slip * direction > 0.12F));
+        amount = Approach(amount, holding ? 1.0F : 0.0F, dt * (holding ? 5.0F : 3.0F));
+        if (amount == 0) direction = 0;
+    }
+
+    float Countersteer(float steer, float slip, float assist) const
+    {
+        if (!direction || steer * direction < 0) return steer;
+        const float correction = std::clamp(slip * direction * 2.2F, 0.0F, 1.0F);
+        return std::lerp(steer, -direction, amount * assist * correction);
+    }
+
+    // A turn to the right has positive steering and a negative angular velocity about the roof axis.
+    float YawChange(float steer, float gas, float slip, float yaw, float assist, float dt) const
+    {
+        const float target = direction * (0.16F + 0.32F * gas) + steer * 0.16F;
+        const float rate = std::clamp((target - slip) * 3.4F + steer * 0.55F, -1.6F, 1.6F);
+        return std::clamp(-rate - yaw, -5.0F * dt, 5.0F * dt) * amount * assist;
+    }
+};
+
 // Havok's friction solver reports per axle, copied to each of its wheels (hknpVehicleInstance::applyResultsToWheelInfo):
 // skidEnergyDensity, the energy a sliding tyre destroys in a step over its speed, which is 0 until the tyre is past its
 // friction ellipse and on anything but static ground; forwardSlipVelocity, the tyre surface's speed over the ground
@@ -47,6 +146,23 @@ inline Surface SurfaceOf(std::string_view material)
     for (const char* pattern : {"*dirt*", "*mud*", "*sand*", "*gravel*", "*grass*", "*snow*", "*leaves*"})
         if (GlobMatch(pattern, material)) return Surface::kSoft;
     return Surface::kHard;
+}
+
+// A vertical material pick can find the landscape just below a road, bridge or trailer.
+inline std::string_view WheelMaterial(std::string_view material, bool terrain)
+{
+    if (terrain && material.empty()) return "dirt";
+    if (!terrain && SurfaceOf(material) == Surface::kSoft) return {};
+    return material;
+}
+
+inline float SurfaceGrip(Surface surface, std::string_view material, float wet)
+{
+    if (surface == Surface::kWater) return 1.0F;
+    if (surface == Surface::kHard) return 1.0F - 0.24F * wet;
+    if (GlobMatch("*gravel*", material)) return 0.68F;
+    if (GlobMatch("*mud*", material) || GlobMatch("*snow*", material)) return 0.58F;
+    return 0.80F - 0.12F * wet;
 }
 
 // A mark's colour and its opacity at full skid. The strips are alpha-blended over the ground, so a near-black one darkens

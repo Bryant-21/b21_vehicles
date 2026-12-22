@@ -3,6 +3,7 @@
   "vehicles": {
     "B21_Vehicles76.esp|000874": {
       "editor_id": "B21_Veh76_SkidLoader",
+      "hulk_frames": {"SeventySix.esm|004EAF": [0, 0.0, -0.1]},
       "build_class": "heavy",
       "hulks": ["SeventySix.esm|004EAF"],
       "paints": [{ "name": "Yellow" }, { "name": "Black", "swap": "SeventySix.esm|06713E" }, { "name": "Red", "swap": "SeventySix.esm|067141" }, { "name": "Blue", "swap": "SeventySix.esm|34D510" }, { "name": "Rusty", "swap": "SeventySix.esm|06714C" }],
@@ -29,7 +30,7 @@
           { "node": "B21Veh_LiftCylinderR", "rod": "B21Veh_LiftRodR", "attach": [53.45, 22.41, 59.66] }
         ]
       },
-      "rider": { "roof": 142.9,
+      "rider": { "roof": 142.9, "floor": 33.9,
         "steering": { "node": "Steering", "axis": [0.0, 0.334, -0.943], "turn_deg": 12.0,
                       "left_hand": [-29.06, -11.48, 26.08], "right_hand": [29.06, -11.48, 26.08],
                       "left_grip": [0.0, 0.277, -0.961], "right_grip": [0.0, 0.277, -0.961], "grip_radius": 1.45 },

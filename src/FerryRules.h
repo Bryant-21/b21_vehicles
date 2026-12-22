@@ -113,6 +113,7 @@ float Trouble(const std::vector<Vec3>& points, Ground&& ground)
 // --- Ramps ---
 // Degrees a ramp stands at raised, hangs at furthest down, and lies at most up onto something; and how fast it moves.
 inline constexpr float kRampUp = 55.0F, kRampDown = -25.0F, kRampHighest = 20.0F, kRampDegPerS = 14.0F;
+inline constexpr float kTruckRampUp = 85.0F, kTruckRampDown = -36.0F;
 
 // Where a ramp is measured against what is under it: shares of its length, and across it.
 inline constexpr std::array<float, 3> kRampAlong{0.5F, 0.8F, 1.0F}, kRampAcross{-0.8F, 0.0F, 0.8F};
@@ -133,6 +134,33 @@ inline std::optional<float> RampRest(float length, float water, const std::array
     }
     if (rest > kRampHighest) return std::nullopt;
     return rest > kRampDown ? rest : -std::asin(std::clamp(water / length, 0.0F, 1.0F)) * 180.0F / std::numbers::pi_v<float>;
+}
+
+// A truck ramp has to land on both tracks. Its tip follows a circle, so sample again at the shorter horizontal reach.
+template <class Height>
+std::optional<float> TruckRampRest(const Trailer::Carry::Ramp& r, Height&& ground)
+{
+    constexpr float kMaxStep = 14.0F;
+    float angle = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        const float reach = r.length * std::cos(angle);
+        float highest = -r.length, lowest = r.length;
+        for (const float x : kRampAcross) {
+            const auto at = ground(r.halfWidth * x, reach);
+            if (!at) return std::nullopt;
+            highest = std::max(highest, *at);
+            lowest = std::min(lowest, *at);
+        }
+        if (highest - lowest > kMaxStep) return std::nullopt;
+        angle = std::asin(std::clamp(highest / r.length, -1.0F, 1.0F));
+        if (angle < kTruckRampDown * kDegToRad || angle > kRampHighest * kDegToRad) return std::nullopt;
+    }
+    for (const float x : kRampAcross)
+        for (const float along : {0.25F, 0.5F, 0.8F}) {
+            const auto at = ground(r.halfWidth * x, r.length * std::cos(angle) * along);
+            if (at && *at > r.length * std::sin(angle) * along + 3.0F) return std::nullopt;
+        }
+    return angle / kDegToRad;
 }
 
 // --- What stands on it ---

@@ -41,6 +41,7 @@ struct Option {
     bool enabled = true;
     // A build terminal's stats box under the card, a stat a row (VehicleStats).
     std::vector<Stat> stats;
+    int catalogIndex = -1;
 };
 
 // An options page: `status` above its rows (Repair's: the vehicle's condition).

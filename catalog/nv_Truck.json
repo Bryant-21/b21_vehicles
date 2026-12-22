@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_VehiclesNV.esp|000902": {
-      "editor_id": "B21_VehNV_Truck",
+      "editor_id": "B21_VehNV_Truck", "enclosed": true,
+      "hulk_frames": {"FNV.esm|0B7E7B": [-90, -0.0, 0.1], "FNV.esm|0BAFE1": [-90, -0.0, -0.0], "FNV.esm|0BAFE2": [-90, -0.0, -0.1], "FNV.esm|0BAFE3": [-90, -0.0, -0.1], "FNV.esm|0BAFE4": [-90, -0.0, -0.1], "FNV.esm|0BAFE5": [-90, -0.0, -0.1], "FNV.esm|17738A": [-90, -0.0, -0.0], "FNV.esm|17150C": [-90, -0.0, 0.1], "FNV.esm|17150D": [-90, -0.0, -0.0], "FNV.esm|0F237D": [-90, -0.0, -0.1], "FO3.esm|0B7E7B": [-90, -0.0, 0.1], "FO3.esm|0BAFE1": [-90, -0.0, -0.0], "FO3.esm|0BAFE2": [-90, -0.0, -0.1], "FO3.esm|0BAFE3": [-90, -0.0, -0.1], "FO3.esm|0BAFE4": [-90, -0.0, -0.1], "FO3.esm|0BAFE5": [-90, -0.0, -0.1], "FO3.esm|50CAB3": [-90, -0.0, -0.1]},
       "build_class": "big_road",
       "hulks": ["FNV.esm|0B7E7B", "FNV.esm|0BAFE1", "FNV.esm|0BAFE2", "FNV.esm|0BAFE3", "FNV.esm|0BAFE4",
         "FNV.esm|0BAFE5", "FNV.esm|17738A", "FNV.esm|17150C", "FNV.esm|17150D", "FNV.esm|0F237D",
@@ -13,7 +14,7 @@
       "wreck": "B21_VehiclesNV.esp|000A02", "repair": { "steel": 40, "rubber": 16, "oil": 8, "gears": 8, "screws": 16, "circuitry": 3 },
       "chase_distance": 1000.0,
       "first_person_eye": [0.0, -7.0, -1.8],
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.643, 1.33, 1.6] }, { "marker": "PassengerSeat", "offset": [0.643, 1.33, 1.6] } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.643, 1.33, 1.6] }, { "marker": "PassengerSeat", "offset": [0.643, 1.33, 1.6], "gun": [50, 80, 10], "rifle": [50, 75, 10], "rise": 15, "dog": [45, 124, 114.75] } ],
       "wheels": [
         { "node": "WheelFL", "axle": 0, "steers": true, "torque_ratio": 0.0, "width": 0.54, "suspension_strength": 39.9,
           "damping_compression": 5.75, "damping_relaxation": 5.75 },
@@ -24,7 +25,7 @@
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.25 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.25 }
       ],
-      "rider": { "roof": 213.35,
+      "rider": { "roof": 213.35, "floor": 114.75,
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.82, -0.573], "turn_deg": 90.0,
                       "left_hand": [-13.26, 4.37, 6.27], "right_hand": [13.25, 4.41, 6.27], "grip_radius": 1.54 },
         "lean_deg_per_g": 10.0

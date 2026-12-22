@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles.esp|000810": {
-      "editor_id": "B21_Veh_Flea",
+      "editor_id": "B21_Veh_Flea", "enclosed": true,
+      "hulk_frames": {"Fallout4.esm|1A6602": [90, -0.0, -0.0], "DLCNukaWorld.esm|046DC3": [90, -0.9, 0.0], "SeventySix.esm|11403C": [90, -0.1, 0.0], "SeventySix.esm|1A6602": [90, -0.0, -0.0]},
       "build_class": "small_motor",
       "reorient": { "strength": 10.0, "damping": 4.0 },
       "trunk": 40, "paints": [{ "name": "Rusty" }, { "name": "Sky Blue", "swap": "B21_Vehicles.esp|000EA9" },
@@ -20,6 +21,7 @@
         { "node": "WheelR", "axle": 1, "handbrake": true, "track_offset": 0.3 }
       ],
       "rider": { "roof": 110.0,
+        "floor": 34.2, "footrest": { "left": [-16.8, 80, 34.2], "right": [3.2, 80, 34.2] },
         "steering": { "node": "Steering", "axis": [0.0, 0.973, -0.232], "turn_deg": 60.0,
                       "left_hand": [-10.75, -1.87, -1.4], "right_hand": [10.75, -1.87, -1.4],
                       "left_grip": [0.0, -0.31, -0.95], "right_grip": [0.0, -0.31, -0.95], "grip_radius": 1.0 },

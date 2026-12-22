@@ -2,7 +2,8 @@
   "version": 1,
   "vehicles": {
     "B21_Vehicles.esp|000800": {
-      "editor_id": "B21_Veh_Coupe",
+      "editor_id": "B21_Veh_Coupe", "enclosed": true,
+      "hulk_frames": {"DLCNukaWorld.esm|00BB11": [-90, -0.1, 1.2], "DLCNukaWorld.esm|00BB65": [-90, -0.1, 1.2], "DLCNukaWorld.esm|00BB7F": [-90, -0.1, 1.2], "DLCNukaWorld.esm|00BB80": [-90, -0.1, 1.2], "DLCNukaWorld.esm|00BB61": [-90, -0.1, 1.1], "DLCNukaWorld.esm|00BB81": [-90, -0.1, 1.1], "Fallout4.esm|1B2DB3": [-90, 0.0, 0.1], "Fallout4.esm|1B2DB6": [-90, 0.0, 0.1], "Fallout4.esm|1B2DB9": [-90, 0.0, 0.1], "Fallout4.esm|1B2DBC": [-90, 0.0, 0.1], "Fallout4.esm|1B496D": [-90, 0.0, 0.2], "Fallout4.esm|1B496E": [-90, 0.0, 0.2], "Fallout4.esm|1B496F": [-90, 0.0, 0.2], "Fallout4.esm|1B4970": [-90, 0.0, 0.2], "Fallout4.esm|1B4971": [-90, 0.0, 0.2], "Fallout4.esm|1B2DB4": [-90, 0.0, -1.1], "Fallout4.esm|1B2DB7": [-90, 0.0, -1.1], "Fallout4.esm|1B2DBA": [-90, 0.0, -1.1], "Fallout4.esm|1B2DBD": [-90, 0.0, -1.1], "Fallout4.esm|1B2DB5": [-90, 0.1, 0.0], "Fallout4.esm|1B2DB8": [-90, 0.1, 0.0], "Fallout4.esm|1B2DBB": [-90, 0.1, 0.0], "Fallout4.esm|21DBAB": [-90, 0.0, 1.1], "Fallout4.esm|21DBAC": [-90, 0.0, 1.1], "Fallout4.esm|21DBAD": [-90, 0.0, 1.1], "Fallout4.esm|21DBAE": [-90, 0.0, 1.1], "Fallout4.esm|21DBAF": [-90, 0.0, 1.1], "SeventySix.esm|112B36": [-90, -0.1, 1.2], "SeventySix.esm|112B50": [-90, -0.1, 1.2], "SeventySix.esm|1B2DB3": [-90, 0.0, 0.1], "SeventySix.esm|1B2DB4": [-90, 0.0, -1.1], "SeventySix.esm|1B2DB5": [-90, 0.1, 0.1], "SeventySix.esm|1B2DB6": [-90, 0.0, 0.1], "SeventySix.esm|1B2DB7": [-90, 0.0, -1.1], "SeventySix.esm|1B2DB8": [-90, 0.1, 0.1], "SeventySix.esm|1B2DB9": [-90, 0.0, 0.1], "SeventySix.esm|1B2DBA": [-90, 0.0, -1.1], "SeventySix.esm|1B2DBB": [-90, 0.1, 0.1], "SeventySix.esm|1B2DBC": [-90, 0.0, 0.1], "SeventySix.esm|1B2DBD": [-90, 0.0, -1.1], "SeventySix.esm|1B496D": [-90, 0.0, -0.1], "SeventySix.esm|1B496E": [-90, 0.0, -0.1], "SeventySix.esm|1B496F": [-90, 0.0, -0.1], "SeventySix.esm|1B4970": [-90, 0.0, -0.1], "SeventySix.esm|1B4971": [-90, 0.0, -0.1], "SeventySix.esm|2087D8": [-90, -0.1, 1.2], "SeventySix.esm|21DBAB": [-90, 0.0, 1.1], "SeventySix.esm|21DBAC": [-90, 0.0, 1.1], "SeventySix.esm|21DBAD": [-90, 0.0, 1.1], "SeventySix.esm|21DBAE": [-90, 0.0, 1.1], "SeventySix.esm|21DBAF": [-90, 0.0, 1.1], "SeventySix.esm|80CF0F": [-90, -0.1, 1.2], "SeventySix.esm|1B237D": [-90, 0.0, -0.0]},
       "build_class": "car",
       "paints": [{ "name": "Sky Blue" }, { "name": "Rusty Sky Blue", "swap": "B21_Vehicles.esp|0008A0" }, { "name": "Rusty Blue", "swap": "B21_Vehicles.esp|0008A1" }, { "name": "Rusty White", "swap": "B21_Vehicles.esp|0008A2" }, { "name": "Rusty Yellow", "swap": "B21_Vehicles.esp|0008A3" }, { "name": "Rusty Red", "swap": "B21_Vehicles.esp|0008A4" }, { "name": "Rusty Green", "swap": "B21_Vehicles.esp|0008A5" },
         { "name": "White", "swap": "B21_Vehicles.esp|000B00" }, { "name": "Red", "swap": "B21_Vehicles.esp|000B01" }, { "name": "Orange", "swap": "B21_Vehicles.esp|000B02" }, { "name": "Yellow", "swap": "B21_Vehicles.esp|000B03" }, { "name": "Green", "swap": "B21_Vehicles.esp|000B04" }, { "name": "Blue", "swap": "B21_Vehicles.esp|000B05" }, { "name": "Grey", "swap": "B21_Vehicles.esp|000B06" }, { "name": "Black", "swap": "B21_Vehicles.esp|000B07" }, { "name": "Army Olive", "swap": "B21_Vehicles.esp|000B08" }],
@@ -38,6 +39,7 @@
         { "node": "B21Veh_TieRodF", "kind": "arm", "wheels": ["WheelFL"], "target": "B21Veh_TieRodFTarget" }
       ],
       "rider": { "roof": 117.5,
+        "floor": 44.1, "footrest": { "left": [-43.9, 44, 44.1], "right": [-23.9, 44, 44.1] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.667, -0.745], "turn_deg": 80.0,
                       "left_hand": [-11.99, 5.13, 4.65], "right_hand": [11.99, 5.13, 4.65], "grip_radius": 1.11 },
         "lean_deg_per_g": 10.0
@@ -49,7 +51,10 @@
         "motor": { "start_sndr": "B21_Vehicles.esp|000863", "stop_sndr": "B21_Vehicles.esp|000864", "rtpc": "rpm", "pitch": [0.6, 1.1] },
         "gear_change": { "start_sndr": "B21_Vehicles.esp|000865" }
       },
-      "seats": [ { "marker": "DriverSeat", "offset": [-0.484, -0.057, 0.257] }, { "marker": "PassengerSeat", "offset": [0.484, -0.057, 0.257] }, { "offset": [0.485, -0.914, 0.257] }, { "offset": [-0.484, -0.914, 0.257] } ],
+      "seats": [ { "marker": "DriverSeat", "offset": [-0.484, -0.057, 0.257] },
+        { "marker": "PassengerSeat", "offset": [0.484, -0.057, 0.257], "footrest": { "left": [23.9, 44, 44.1], "right": [43.9, 44, 44.1] } },
+        { "offset": [0.485, -0.914, 0.257], "footrest": { "left": [23.9, -28, 44.1], "right": [43.9, -28, 44.1] } },
+        { "offset": [-0.484, -0.914, 0.257], "footrest": { "left": [-43.9, -28, 44.1], "right": [-23.9, -28, 44.1] } } ],
       "physics": {
         "chassis": { "mass": 1500.0, "torque_roll_factor": 0.3 },
         "driver_input": { "steer_seconds": 0.25 },

@@ -20,7 +20,7 @@
         { "node": "WheelRL", "axle": 1, "handbrake": true, "torque_ratio": 0.5 },
         { "node": "WheelRR", "axle": 1, "handbrake": true, "torque_ratio": 0.5 }
       ],
-      "rider": {
+      "rider": { "floor": 102.9, "footrest": { "left": [-10, 12, 102.9], "right": [10, 12, 102.9] },
         "steering": { "node": "SteeringWheel", "axis": [0.0, 0.407, -0.913], "turn_deg": 90.0,
                       "left_hand": [-15.43, 8.14, 3.63], "right_hand": [15.43, 8.14, 3.63], "grip_radius": 0.8 },
         "lean_deg_per_g": 10.0
