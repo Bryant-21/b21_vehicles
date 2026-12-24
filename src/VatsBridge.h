@@ -13,6 +13,8 @@ namespace RE { class TESObjectREFR; }
 namespace vehicles::vats {
 // Main thread. The first time on installs the hooks; off, every part is back on and forgotten.
 void SetEnabled(bool on);
+// The hook on every projectile's impacts, which armor models need with part damage off.
+void InstallImpacts();
 // Before loading another save, while the old references and their hidden parts are still available.
 void ResetParts();
 // Even with optional part damage off, the Gunner crew's hull is a target.
@@ -27,6 +29,15 @@ void Repair(RE::TESObjectREFR& ref);
 void Refit(RE::TESObjectREFR& ref);
 // Bit i: wheel i of the vehicle (its FormID, havok::VehicleObjects::ref) is off. Any thread: the wheel casts read it.
 std::uint32_t LostWheels(std::uint32_t ref);
+// Which tracks are broken (PenetrationRules.h kLeftTrack, kRightTrack). Any thread.
+std::uint8_t LostTracks(std::uint32_t ref);
+// [Vehicles] sTrackRepair: both, hand (the player's wait for them) or timed. Main thread.
+void SetTrackRepair(std::string_view how);
+// A blast big enough to break a track beside it. Any thread.
+void Exploded(Vec3 at, RE::ObjectRefHandle owner);
+// Whether the player may set to a broken track, and that they have. Main thread.
+bool TrackWaits(const RE::TESObjectREFR& ref);
+void FixTracks(const RE::TESObjectREFR& ref);
 plane::Wings WingsOf(const RE::TESObjectREFR& ref);
 // A rotor or a wing is off: a rotorcraft cannot fly on.
 bool LostLift(const RE::TESObjectREFR& ref);

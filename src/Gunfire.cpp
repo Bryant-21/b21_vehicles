@@ -265,6 +265,8 @@ void PlaySoundAt(RE::BGSSoundDescriptorForm* sound, const RE::NiPoint3& at, bool
 RE::BSSoundHandle StartSound(RE::BGSSoundDescriptorForm* sound, RE::NiAVObject* follow, bool ridden, std::uint16_t fadeInMs)
 {
     RE::BSSoundHandle handle;
+    // Without a place it plays at the player's ears: a vehicle unloaded by a fast travel would stop its engine there.
+    if (!follow && !ridden) return handle;
     if (!HandleFor(handle, sound, ridden)) return handle;
     if (follow) {
         handle.SetPosition(follow->world.translate);

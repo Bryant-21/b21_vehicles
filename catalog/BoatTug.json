@@ -13,7 +13,9 @@
       "first_person_eye": [0.0, 0.0, -6.75],
       "seats": [ { "marker": "Bridge", "offset": [0.0, 0.0, 0.09644063] }, { "marker": "AftDeck", "stand": true, "offset": [2.143, -23.431, -11.644] }, { "offset": [-2.143, -23.432, -11.644], "stand": true }, { "offset": [2.143, -22.289, -11.701], "stand": true }, { "offset": [-2.143, -22.289, -11.701], "stand": true } ],
       "rider": { "lean_deg_per_g": 0.0, "roof": 1564.0, "floor": 1381.0,
-                 "footrest": { "left": [-12.0, 647.0, 1381.0], "right": [12.0, 647.0, 1381.0] } },
+                 "footrest": { "left": [-12.0, 647.0, 1381.0], "right": [12.0, 647.0, 1381.0] },
+                 "steering": { "node": "SteeringWheel", "axis": [0.0, 1.0, 0.0], "turn_deg": 120.0,
+                               "left_hand": [-17.54, 0.0, 10.12], "right_hand": [17.54, 0.0, 10.12], "grip_radius": 1.2 } },
       "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[7.5, 698.2, 1628.0]] } },
       "sounds": {
         "water_idle": { "start_sndr": "B21_Vehicles.esp|000C60", "rtpc": "speed", "throttle_db": [-40, 40] },

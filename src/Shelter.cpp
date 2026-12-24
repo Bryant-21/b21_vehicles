@@ -131,7 +131,7 @@ void Install()
     heatMarker = fusionframework::forms::LookupForm<RE::TESBoundObject>(0x0133D8, kWinter);
     if (!losBox) return;
     REL::Relocation<std::uintptr_t> handler{RE::VTABLE::GameScript__CombatEventHandler[0]};
-    originalScriptHit = reinterpret_cast<ScriptHitFn>(handler.write_vfunc(1, &ScriptHit));
+    WriteVfunc(handler, 1, originalScriptHit, &ScriptHit);
     spdlog::info("vehicles: Nuclear Winter is loaded: enclosed vehicles are its shelter{}", heatMarker ? ", the Heater its heat source" : "");
 }
 

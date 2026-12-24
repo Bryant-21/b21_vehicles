@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_VehiclesStarfield.esp|000809": {
+      "editor_id": "B21_VehSF_Blackhawk",
+      "enclosed": true,
+      "spaceship": true,
+      "build_class": "advanced_aircraft",
+      "trunk": 560.0,
+      "health": 5000,
+      "explosion": "Fallout4.esm|023D3B",
+      "fuel_rate": 3.0,
+      "shield": {"strength": 1500, "delay": 6.0, "recharge_seconds": 12.0},
+      "resist": {"ballistic": 0.2, "energy": 0.25, "explosive": 0.0, "fire": 0.25, "radiation": 0.75},
+      "repair": {"steel": 90, "rubber": 4, "oil": 12, "gears": 14, "screws": 30, "circuitry": 24},
+      "repair_kits": {"basic": 0, "improved": 2},
+      "chase_distance": 6360.0,
+      "first_person": false,
+      "hide_driver": true,
+      "back": true,
+      "rotor": {
+        "flight": {"cruise_kmh": 163, "boost_kmh": 264, "climb": 11.0, "sink": 9.0, "turn_deg_per_s": 41},
+        "flames": {
+          "nodes": ["B21Veh_Flame01", "B21Veh_Flame02", "B21Veh_Flame03", "B21Veh_Flame04", "B21Veh_Flame05", "B21Veh_Flame06", "B21Veh_Flame07", "B21Veh_Flame08", "B21Veh_Flame09", "B21Veh_Flame10"],
+          "size": 1.0
+        },
+        "gear": {
+          "seconds": 2.5,
+          "parts": [
+            {"node": "Gear1", "keys": [[0.0, 0.0, 0.0, 0.0, 1.0, 115.486, -610.51, 249.718], [1.0, 0.0, 0.0, 0.0, 1.0, 115.486, -610.51, 403.699]]},
+            {"node": "Gear2", "keys": [[0.0, 0.0, 0.0, 0.0, 1.0, -115.486, -610.51, 249.718], [1.0, 0.0, 0.0, 0.0, 1.0, -115.486, -610.51, 403.699]]},
+            {"node": "Gear3", "keys": [[0.0, 0.0, 0.0, 0.0, 1.0, -559.93, 509.35, 249.718], [1.0, 0.0, 0.0, 0.0, 1.0, -559.93, 509.35, 403.699]]},
+            {"node": "Gear4", "keys": [[0.0, 0.0, 0.0, 0.0, 1.0, 559.93, 509.35, 249.718], [1.0, 0.0, 0.0, 0.0, 1.0, 559.93, 509.35, 403.699]]},
+            {"node": "Ramp", "keys": [[0.0, 0.0523, 0.0, 0.0, 0.9986, 0.363, 1343.932, 162.229], [0.8, 0.2045, 0.0, 0.0, 0.9789, 0.363, 1343.932, 162.229]]}
+          ]
+        }
+      },
+      "weapons": [
+        {
+          "weapon": "B21_VehiclesStarfield.esp|00091B",
+          "name": "Eradicator 75MeV Particle Beams",
+          "muzzles": ["B21Veh_Muzzle01", "B21Veh_Muzzle02"],
+          "fire_sndr": "Starfield.esm|E9C40D",
+          "aim": {"yaw_deg": 35.0, "pitch_deg": [-35.0, 20.0]},
+          "shots_per_charge": 20,
+          "recharge_seconds": 2.5,
+          "ammo": "Fallout4.esm|01DBB7",
+          "projectile": "Starfield.esm|2304F8"
+        },
+        {
+          "weapon": "B21_VehiclesStarfield.esp|000915",
+          "name": "Arashi B310 Missiles",
+          "muzzles": ["B21Veh_Muzzle03", "B21Veh_Muzzle04"],
+          "fire_sndr": "Starfield.esm|E9C43B",
+          "aim": {"yaw_deg": 35.0, "pitch_deg": [-35.0, 20.0]},
+          "shots_per_charge": 6,
+          "recharge_seconds": 6.0,
+          "ammo": "Fallout4.esm|0CABA3",
+          "projectile": "B21_VehiclesStarfield.esp|000980",
+          "guided": {"turn_deg_per_s": 60.0}
+        }
+      ],
+      "sounds": {"liftoff": {"start_sndr": "Fallout4.esm|091FCB"}, "motor": {"start_sndr": "Fallout4.esm|0528EC", "rtpc": "throttle", "pitch": [0.8, 1.0], "throttle_db": [12.0, 0.0]}},
+      "wheels": [{"node": "WheelFL", "axle": 0}, {"node": "WheelFR", "axle": 0}, {"node": "WheelRL", "axle": 1, "handbrake": true}, {"node": "WheelRR", "axle": 1, "handbrake": true}],
+      "physics": {
+        "chassis": {"mass": 70000.0, "unit_inertia_yaw": 407.6, "unit_inertia_roll": 139.2, "unit_inertia_pitch": 304.0},
+        "driver_input": {"steer_seconds": 0.4, "auto_reverse": false},
+        "engine": {"resistance_factor_at_min_rpm": 0.0, "resistance_factor_at_opt_rpm": 0.0, "resistance_factor_at_max_rpm": 0.0},
+        "transmission": {"gear_ratios": [1.0], "top_speed_kmh": 140.0},
+        "brake": {"max_braking_torque": 20000.0},
+        "wheel": {"radius": 0.5, "width": 0.4, "mass": 40.0, "friction": 1.2},
+        "suspension": {"suspension_length": 0.3, "suspension_sag": 0.08, "suspension_strength": 30.0, "damping_compression": 3.0, "damping_relaxation": 2.0},
+        "aerodynamics": {"drag_coefficient": 0.0, "lift_coefficient": 0.0, "extra_gravity": [0.0, 0.0, 0.0]},
+        "velocity_damper": {"normal_spin_damping": 0.0, "collision_threshold": 100.0}
+      }
+    }
+  }
+}

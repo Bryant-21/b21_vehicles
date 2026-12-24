@@ -158,6 +158,8 @@ namespace fusionui::screens::hud {
     // [Status] bReverseBars, and Native Equipment Condition's own weapon bar flip. Any thread.
     void SetReverseBars(bool on);
     void SetNecWeaponBarFlipped(bool on);
+    // [WeaponCondition] sDirection: "auto", "left" or "right". Any thread.
+    void SetConditionDirection(std::string_view direction);
 
     // Progress on one challenge ("Kill a Mutant Hound  2/3").
     struct ChallengeProgress {

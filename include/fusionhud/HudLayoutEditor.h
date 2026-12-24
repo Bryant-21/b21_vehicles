@@ -53,6 +53,7 @@ namespace fusionui::screens::hudlayout {
         std::vector<le::Piece> pieces_;  // as this frame drew them
         std::vector<std::string> selected_;
         le::Keys editorHidden_;
+        le::Keys undrawn_;  // this frame's: those, and a piece its twin covers
         bool grid_ = true, snap_ = true, dragging_ = false, opened_ = false, panelMinimized_ = false, presetsOpen_ = false;
         std::array<bool, le::kAreaCount> areaOpen_{};
         std::string reveal_, listHovered_, hovered_;

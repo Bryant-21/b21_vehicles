@@ -109,6 +109,8 @@ struct Settings {
     bool raiderFlares = false;
     // Shots take wheels, wings and rotors off, and VATS targets driven vehicles (VatsBridge.h).
     bool vehicleParts = kVehiclePartsDefault;
+    // How the player's broken tracks mend: "both", "hand" or "timed" (VatsBridge.h).
+    std::string trackRepair = "both";
     // The player's vehicles show on Fusion HUD's compass (Owned.h).
     bool compassMarkers = true;
     // The health of the vehicle an enemy rides shows under theirs (HealthBar.h).
@@ -272,8 +274,9 @@ RE::TESObjectREFR* HomeTravelMarker(const RE::TESObjectREFR& vehicle);
 // base's object bounds: ground picked on statics, terrain, ground, trees and props, the box clear of those, vehicles
 // and actors), world space; never where it is. `origin` and `heading` are where it is and the heading it keeps.
 std::optional<UnstuckPlace> FindUnstuck(RE::TESObjectREFR& ref, Vec3 origin, float heading);
-// The same search for a `base` not yet placed, round `origin` in `cell`.
-std::optional<UnstuckPlace> FindRoom(RE::TESObjectCELL& cell, const RE::TESBoundObject& base, Vec3 origin, float heading);
+// The same search for a `base` not yet placed, round `origin` in `cell`. `openSky`: nor any roof over it, as a hollow building is
+// room too when its walls stand clear of the box.
+std::optional<UnstuckPlace> FindRoom(RE::TESObjectCELL& cell, const RE::TESBoundObject& base, Vec3 origin, float heading, bool openSky = false);
 // Where a restored wreck's vehicle goes beside the precombined hulk at `origin`, round `player` first (ChooseRoomBeside);
 // `stats` says why not.
 std::optional<UnstuckPlace> FindRoomBeside(RE::TESObjectCELL& cell, const RE::TESFurniture& vehicle, Vec3 origin, float heading, Vec3 player, GroundSearch& stats);
@@ -312,7 +315,9 @@ bool GodMode();
 // [Vehicles] fDurability: what every damage a vehicle takes is divided by.
 float Durability();
 // TESObjectREFR::DamageObject without the catalog's `resist`: the plugin's own damage, worked out to the point.
-void DamageUnresisted(RE::TESObjectREFR& ref, float damage);
+void DamageUnresisted(RE::TESObjectREFR& ref, float damage, bool hit = false);
+// A bullet's sparks off metal, `scale` times their size. Main thread.
+void SpawnSparks(RE::TESObjectCELL& cell, Vec3 normal, Vec3 at, float scale);
 // [Vehicles] bInvulnerableAirship: airships take no damage. Any thread.
 bool InvulnerableAirship();
 // Repairs `ref` to `share` (0..1] of its health: a wreck gets its own model back (the engine's ClearDestruction) and

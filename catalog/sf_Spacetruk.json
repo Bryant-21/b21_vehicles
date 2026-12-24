@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_VehiclesStarfield.esp|00083E": {
+      "editor_id": "B21_VehSF_Spacetruk",
+      "enclosed": true,
+      "spaceship": true,
+      "build_class": "advanced_aircraft",
+      "trunk": 2100.0,
+      "health": 5000,
+      "explosion": "Fallout4.esm|023D3B",
+      "fuel_rate": 3.0,
+      "shield": {"strength": 1500, "delay": 6.0, "recharge_seconds": 12.0},
+      "resist": {"ballistic": 0.2, "energy": 0.25, "explosive": 0.0, "fire": 0.25, "radiation": 0.75},
+      "repair": {"steel": 90, "rubber": 4, "oil": 12, "gears": 14, "screws": 30, "circuitry": 24},
+      "repair_kits": {"basic": 0, "improved": 2},
+      "chase_distance": 8660.0,
+      "first_person": false,
+      "hide_driver": true,
+      "back": true,
+      "rotor": {
+        "flight": {"cruise_kmh": 136, "boost_kmh": 220, "climb": 11.0, "sink": 9.0, "turn_deg_per_s": 30},
+        "flames": {
+          "nodes": [
+            "B21Veh_Flame01",
+            "B21Veh_Flame02",
+            "B21Veh_Flame03",
+            "B21Veh_Flame04",
+            "B21Veh_Flame05",
+            "B21Veh_Flame06",
+            "B21Veh_Flame07",
+            "B21Veh_Flame08",
+            "B21Veh_Flame09",
+            "B21Veh_Flame10",
+            "B21Veh_Flame11",
+            "B21Veh_Flame12",
+            "B21Veh_Flame13",
+            "B21Veh_Flame14",
+            "B21Veh_Flame15",
+            "B21Veh_Flame16"
+          ],
+          "size": 1.0
+        }
+      },
+      "weapons": [
+        {
+          "weapon": "B21_VehiclesStarfield.esp|00090C",
+          "name": "Reza 600THz Lasers",
+          "muzzles": ["B21Veh_Muzzle01"],
+          "fire_sndr": "Starfield.esm|E9C449",
+          "aim": {"yaw_deg": 35.0, "pitch_deg": [-35.0, 20.0]},
+          "shots_per_charge": 30,
+          "recharge_seconds": 2.0,
+          "ammo": "Fallout4.esm|0C1897",
+          "projectile": "Starfield.esm|230505"
+        },
+        {
+          "weapon": "B21_VehiclesStarfield.esp|000921",
+          "name": "Mauler 106T Cannons",
+          "muzzles": ["B21Veh_Muzzle02"],
+          "fire_sndr": "Starfield.esm|E9C451",
+          "aim": {"yaw_deg": 35.0, "pitch_deg": [-35.0, 20.0]},
+          "shots_per_charge": 40,
+          "recharge_seconds": 3.0,
+          "ammo": "Fallout4.esm|01F279",
+          "projectile": "Starfield.esm|230512"
+        }
+      ],
+      "sounds": {"liftoff": {"start_sndr": "Fallout4.esm|091FCB"}, "motor": {"start_sndr": "Fallout4.esm|0528EC", "rtpc": "throttle", "pitch": [0.8, 1.0], "throttle_db": [12.0, 0.0]}},
+      "wheels": [{"node": "WheelFL", "axle": 0}, {"node": "WheelFR", "axle": 0}, {"node": "WheelRL", "axle": 1, "handbrake": true}, {"node": "WheelRR", "axle": 1, "handbrake": true}],
+      "physics": {
+        "chassis": {"mass": 70000.0, "unit_inertia_yaw": 782.5, "unit_inertia_roll": 295.3, "unit_inertia_pitch": 574.4},
+        "driver_input": {"steer_seconds": 0.4, "auto_reverse": false},
+        "engine": {"resistance_factor_at_min_rpm": 0.0, "resistance_factor_at_opt_rpm": 0.0, "resistance_factor_at_max_rpm": 0.0},
+        "transmission": {"gear_ratios": [1.0], "top_speed_kmh": 140.0},
+        "brake": {"max_braking_torque": 20000.0},
+        "wheel": {"radius": 0.5, "width": 0.4, "mass": 40.0, "friction": 1.2},
+        "suspension": {"suspension_length": 0.3, "suspension_sag": 0.08, "suspension_strength": 30.0, "damping_compression": 3.0, "damping_relaxation": 2.0},
+        "aerodynamics": {"drag_coefficient": 0.0, "lift_coefficient": 0.0, "extra_gravity": [0.0, 0.0, 0.0]},
+        "velocity_damper": {"normal_spin_damping": 0.0, "collision_threshold": 100.0}
+      }
+    }
+  }
+}

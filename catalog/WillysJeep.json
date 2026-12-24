@@ -41,10 +41,10 @@
       },
       "fx": { "headlight": "Fallout4.esm|22B18F", "lamps": { "at": [[-32.21, 107.95, 77.16], [32.21, 107.95, 77.16]] } },
       "sounds": { "headlight_on": { "start_sndr": "Fallout4.esm|0481C0" }, "headlight_off": { "start_sndr": "Fallout4.esm|0481C1" },
-        "horn": { "start_sndr": "B21_Vehicles.esp|000834" },
-        "engine_start": { "start_sndr": "B21_Vehicles.esp|0008C0", "loops_after": 0.7 },
-        "idle": { "start_sndr": "B21_Vehicles.esp|0008C1", "rtpc": "rpm", "pitch": [1.0, 1.5] },
-        "motor": { "start_sndr": "B21_Vehicles.esp|00084E", "stop_sndr": "B21_Vehicles.esp|0008C2", "rtpc": "rpm", "pitch": [1.1, 1.8] }
+        "horn": { "start_sndr": "B21_Vehicles.esp|000FF8" },
+        "engine_start": { "start_sndr": "B21_Vehicles.esp|000FF4", "loops_after": 2.9 },
+        "idle": { "start_sndr": "B21_Vehicles.esp|000FF5", "rtpc": "rpm", "pitch": [1.0, 3.2] },
+        "motor": { "start_sndr": "B21_Vehicles.esp|000FF6", "stop_sndr": "B21_Vehicles.esp|000FF7", "rtpc": "rpm", "pitch": [0.39, 1.24] }
       },
       "physics": {
         "chassis": { "mass": 1100.0, "torque_roll_factor": 0.3 },

@@ -13,6 +13,9 @@ std::mutex traderLock;
 bool vehicleTrader = true;
 float traderScan = 0, traderWait = 0, deliveryWait = 0, leaving = 0;
 unsigned traderLane = 0;
+// How often the driver has taken the wheel on this leg. Not saved.
+unsigned traderTries = 0;
+constexpr unsigned kTraderTries = 2;
 // Where the trader's first leg ends and the lane past the post begins, until the pickup gets there. Not saved: after a
 // load it heads straight for the post.
 std::optional<Vec3> traderEntry;
@@ -145,6 +148,7 @@ void RetireTrader()
     spdlog::info("vehicles: trader {:08X} left post {:08X}", visit.driver, visit.post);
     visit = {.nextVisit = visit.nextVisit};
     traderWait = 0;
+    traderTries = 0;
     traderEntry.reset();
 }
 
@@ -304,14 +308,19 @@ void StepVehicleTrader(RE::PlayerCharacter& player, float delta)
         driving->post = target;
         return;
     }
-    if (npcdrive::Level(target - ToVec(truck->data.location)).Length() < npcdrive::kFollowArrive + 50.0F) {
+    // A driver who has given up on the way in that often is walled off (a closed gate): they trade where they stand, or
+    // they would climb back in and ram it for the rest of the visit. On the way out they are done.
+    const bool walledOff = traderTries >= kTraderTries;
+    if (walledOff || npcdrive::Level(target - ToVec(truck->data.location)).Length() < npcdrive::kFollowArrive + 50.0F) {
         if (arriving) {
+            if (walledOff) visit.exit = ToVec(truck->data.location);
             visit.phase = Visit::kOpen;
             visit.closes = today + 6.0F / 24.0F;
             visit.nextVisit = today + 2.0F + 2.0F * Roll();
-            spdlog::info("vehicles: trader {:08X} open for business at {:08X}", visit.driver, visit.post);
+            spdlog::info("vehicles: trader {:08X} open for business at {:08X}{}", visit.driver, visit.post, walledOff ? ", as near as they got" : "");
         } else visit.phase = Visit::kGone;
         traderWait = 0;
+        traderTries = 0;
         return;
     }
     if ((traderWait += traderScan) > 15.0F) {
@@ -325,6 +334,7 @@ void StepVehicleTrader(RE::PlayerCharacter& player, float delta)
             n->follows = n->delivery = true;
             n->post = target;
             npcDrives.push_back(std::move(*n));
+            ++traderTries;
         }
 }
 
@@ -352,6 +362,6 @@ void RevertTrader()
     const std::scoped_lock guard(traderLock);
     visit = {};
     traderScan = traderWait = deliveryWait = leaving = 0;
-    traderLane = 0;
+    traderLane = traderTries = 0;
     traderEntry.reset();
 }

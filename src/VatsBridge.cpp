@@ -2,10 +2,12 @@
 
 #include "VatsBridge.h"
 
+#include "Armor.h"
 #include "GameIDs.h"
 #include "Gunfire.h"
 #include "NiBasis.h"
 #include "PartRules.h"
+#include "UiText.h"
 #include "Vehicles.h"
 
 #include "fusionframework/FormLookup.h"
@@ -24,6 +26,7 @@
 // crossed (PartRules.h PathMiss), as most parts have no collision; one with a body of its own is hit when a shot strikes that.
 namespace vehicles::vats {
 namespace {
+enum class TrackRepair { kBoth, kByHand, kTimed };
 using parts::Kind;
 using parts::Part;
 
@@ -134,6 +137,11 @@ struct Target {
     std::optional<parts::Tyre> tyre;
     // Its own collision (a model's `solids`); compared, never followed.
     std::uintptr_t body = 0;
+    // A track's, in the axes of the vehicle at `at`.
+    std::optional<parts::TrackBox> track{};
+    Basis axes{};
+    Vec3 at{};
+    Vec3 Local(Vec3 p) const { return axes.ApplyInverse(p - at); }
 };
 
 // A part that came off takes some of the vehicle's health with it (LossShare), so the vehicle can be repaired.
@@ -156,6 +164,14 @@ struct Tracked {
         const Wheel* wheel;
     };
     std::vector<Node> nodes;
+    // A tracked vehicle's sprockets and wheels, and their radius and half their width.
+    struct Runs {
+        RE::NiPointer<RE::NiAVObject> node;
+        float radius, halfWidth;
+    };
+    RE::NiPointer<RE::NiAVObject> root;
+    std::vector<Runs> runs;
+    std::size_t firstTrack = 0;
 };
 
 // B21_Veh_TyreBurst and B21_Veh_PartBreak.
@@ -172,6 +188,12 @@ std::unordered_map<const Config*, Layout> layouts;
 parts::Damage damaged;
 std::vector<Hit> hits;
 std::vector<Tracked> tracked;
+struct Blast {
+    Vec3 at;
+    RE::ObjectRefHandle owner;
+};
+std::vector<Blast> blasts;
+TrackRepair trackRepair = TrackRepair::kBoth;
 float scan = 0;
 // The wheel masks need publishing again (a part came off or back, a load).
 bool dirty = false;
@@ -180,6 +202,7 @@ bool dirty = false;
 // config.wheels[i] is off).
 std::atomic<std::shared_ptr<const std::vector<Target>>> targets;
 std::atomic<std::shared_ptr<const std::unordered_map<std::uint32_t, std::uint32_t>>> wheelMasks;
+std::atomic<std::shared_ptr<const std::unordered_map<std::uint32_t, std::uint8_t>>> trackMasks;
 
 Layout& LayoutOf(const Config& config)
 {
@@ -307,9 +330,13 @@ std::uintptr_t CollectParts(void* menu)
 using ProcessImpactsFn = bool (*)(RE::Projectile*);
 ProcessImpactsFn originalProcessImpacts = nullptr;
 
+// How far on from the chassis' collision, which may stand out as far as a track, a shot still reaches it (game units).
+constexpr float kIntoTrack = 20.0F;
+
 // The projectile's thread: each new impact's path, back from where it struck to where it was fired, against every
 // part round the player; the part VATS aimed it at wins where it crossed it, else the one crossed nearest its middle.
-void Struck(RE::Projectile& projectile)
+// What lies behind an armor plate that stopped it is not hit.
+void Struck(RE::Projectile& projectile, const std::vector<armor::Stopped>& stopped)
 {
     const auto list = targets.load();
     if (!list || list->empty()) return;
@@ -319,8 +346,12 @@ void Struck(RE::Projectile& projectile)
     if (heading.Length() < 0.5F) heading = ToVec(projectile.velocity);
     if (heading.Length() < 1e-3F) return;
     heading = heading * (1.0F / heading.Length());
-    for (auto& impact : projectile.impacts) {
+    std::optional<bool> breaksTrack;
+    for (std::size_t i = 0; i < projectile.impacts.size(); ++i) {
+        const auto& impact = projectile.impacts[static_cast<std::uint32_t>(i)];
         if (impact.processed) continue;
+        const auto plate = std::ranges::find(stopped, i, &armor::Stopped::impact);
+        const auto shielded = [&](std::uint32_t ref, Vec3 at) { return plate != stopped.end() && plate->ref == ref && Dot(at - plate->at, heading) > 0; };
         const Vec3 to = ToVec(impact.location);
         const float back = std::max(projectile.distanceMoved, shooter ? (to - ToVec(shooter->data.location)).Length() : 0.0F);
         const Vec3 from = to - heading * back;
@@ -328,6 +359,16 @@ void Struck(RE::Projectile& projectile)
         const Target* best = nullptr;
         float nearest = 1.0F;
         for (const auto& target : *list) {
+            if (target.track) {
+                // A shot past the track into the ground beside it crosses it as well.
+                const auto enters = target.track->Enters(target.Local(from), target.Local(to + heading * kIntoTrack));
+                if (!enters || shielded(target.ref, from + (to - from) * *enters)) continue;
+                if (!breaksTrack) breaksTrack = armor::BreaksTrack(projectile, back);
+                if (!*breaksTrack) continue;
+                best = &target;
+                break;
+            }
+            if (shielded(target.ref, target.bound.centre)) continue;
             // VATS has rolled its hit already, so a shot it aimed at a wheel needs only the bound.
             if ((target.node == aimed && parts::PathMiss(target.bound, from, to) <= 1.0F) || (target.body && target.body == struck)) {
                 best = &target;
@@ -348,8 +389,12 @@ void Struck(RE::Projectile& projectile)
 
 bool ProcessImpacts(RE::Projectile* projectile)
 {
-    if (projectile && enabled) Struck(*projectile);
-    return originalProcessImpacts(projectile);
+    if (!projectile) return originalProcessImpacts(projectile);
+    const auto stopped = armor::Judge(*projectile);
+    if (enabled) Struck(*projectile, stopped);
+    const bool done = originalProcessImpacts(projectile);
+    armor::PutBack(*projectile, stopped);
+    return done;
 }
 
 std::int8_t SideOf(const RE::NiAVObject& root, const RE::NiAVObject& node)
@@ -394,6 +439,8 @@ void KeepHidden()
     }
 }
 
+void Say(const std::string& text) { RE::SendHUDMessage::ShowHUDMessage(text.c_str(), nullptr, true, true); }
+
 std::optional<Loss> Take(const Hit& hit)
 {
     auto* ref = Lookup(hit.ref);
@@ -404,6 +451,17 @@ std::optional<Loss> Take(const Hit& hit)
     const auto& layout = LayoutOf(*config);
     if (hit.part >= layout.parts.size()) return {};
     const auto& part = layout.parts[hit.part];
+    if (part.kind == Kind::kTrack) {
+        auto& state = damaged[hit.ref][part.node];
+        if (state.off) return {};
+        const bool right = part.node == parts::kTrackNodes[1];
+        state = {.damage = hit.damage, .off = true, .kind = part.kind, .side = static_cast<std::int8_t>(right ? 1 : -1)};
+        KeepHidden();
+        dirty = true;
+        if (player && RiddenBy(*player) == ref) Say(right ? i18n::Text("Right track broken") : i18n::Text("Left track broken"));
+        spdlog::info("vehicles: {:08X} lost its {} track", hit.ref, right ? "right" : "left");
+        return Loss{hit.ref, 0, part.node, part.kind, part.explosion, hit.shooter};
+    }
     auto* node = root->GetObjectByName(RE::BSFixedString(part.node));
     if (!node || Hidden(node)) return {};
     auto& state = damaged[hit.ref][part.node];
@@ -435,7 +493,16 @@ void Track()
         auto* root = ref ? ref->Get3D() : nullptr;
         if (!config || !root) continue;
         const auto& layout = LayoutOf(*config);
-        Tracked vehicle{ref->GetFormID(), DrivenByNpc(*ref), {}};
+        Tracked vehicle{ref->GetFormID(), DrivenByNpc(*ref), {}, {}, {}, 0};
+        if (const auto track = std::ranges::find(layout.parts, Kind::kTrack, &VatsPart::kind); track != layout.parts.end()) {
+            vehicle.root.reset(root);
+            vehicle.firstTrack = static_cast<std::size_t>(track - layout.parts.begin());
+            const auto add = [&](const std::string& name, float radius, float halfWidth) {
+                if (auto* node = root->GetObjectByName(RE::BSFixedString(name))) vehicle.runs.push_back({RE::NiPointer<RE::NiAVObject>(node), radius, halfWidth});
+            };
+            for (const auto& wheel : config->wheels) add(wheel.node, wheel.radius * kHavokToGame, wheel.width * 0.5F * kHavokToGame);
+            for (const auto& part : config->tracks) add(part.node, part.radius, parts::kLeastHalfWidth);
+        }
         for (std::size_t i = 1; i < layout.parts.size(); ++i)
             if (auto* node = root->GetObjectByName(RE::BSFixedString(layout.parts[i].node))) {
                 const auto wheel = std::ranges::find(config->wheels, layout.parts[i].node, &Wheel::node);
@@ -458,11 +525,64 @@ void PublishTargets()
             target.body = reinterpret_cast<std::uintptr_t>(node->collisionObject.get());
             list->push_back(std::move(target));
         }
+    for (const auto& vehicle : tracked) {
+        if (!vehicle.root) continue;
+        const auto& world = vehicle.root->world;
+        for (std::size_t side = 0; side < 2; ++side) {
+            const auto part = static_cast<std::uint8_t>(vehicle.firstTrack + side);
+            if (const auto found = damaged.find(vehicle.ref); found != damaged.end())
+                if (const auto state = found->second.find(std::string(parts::kTrackNodes[side])); state != found->second.end() && state->second.off) continue;
+            Target target{vehicle.ref, part, 0, {}, {}, 0, parts::TrackBox{}, FromNi(world.rotate), ToVec(world.translate)};
+            for (const auto& run : vehicle.runs)
+                if (const Vec3 centre = target.Local(ToVec(run.node->world.translate)); (centre.x > 0) == (side == 1)) target.track->Add(centre, run.radius, run.halfWidth);
+            if (target.track->Any()) list->push_back(std::move(target));
+        }
+    }
     targets.store(std::move(list));
+}
+
+// Every kScanSeconds: broken tracks near the player mend by themselves, unless [Vehicles] sTrackRepair leaves the
+// player's to them.
+void MendTracks()
+{
+    for (auto& [id, parts] : damaged) {
+        auto* ref = Lookup(id);
+        if (!ref || Wrecked(*ref)) continue;
+        const bool waits = trackRepair == TrackRepair::kByHand && !DrivenByNpc(*ref);
+        for (auto it = parts.begin(); it != parts.end();) {
+            auto& part = it->second;
+            if (part.kind != Kind::kTrack || !part.off || (waits && part.mending > parts::kTrackByHandSeconds) || (part.mending -= kScanSeconds) > 0) {
+                ++it;
+                continue;
+            }
+            ShowLost(*ref, parts, true);
+            spdlog::info("vehicles: {:08X} has its {} track back", id, part.side > 0 ? "right" : "left");
+            it = parts.erase(it);
+            dirty = true;
+            if (auto* player = RE::PlayerCharacter::GetSingleton(); player && RiddenBy(*player) == ref) Say(i18n::Text("Track repaired"));
+        }
+    }
+    std::erase_if(damaged, [](const auto& entry) { return entry.second.empty(); });
+}
+
+// Blasts that struck nothing themselves, against the tracks beside them.
+void BlastTracks()
+{
+    const auto list = targets.load();
+    for (const auto& blast : std::exchange(blasts, {}))
+        if (list)
+            for (const auto& target : *list)
+                if (target.track && target.track->Distance(target.Local(blast.at)) <= ballistics::kTrackBlastReach && hits.size() < kMostHits)
+                    hits.push_back({target.ref, target.part, blast.owner, 0});
 }
 
 void PublishWheels()
 {
+    auto lostTracks = std::make_shared<std::unordered_map<std::uint32_t, std::uint8_t>>();
+    for (const auto& [id, parts] : damaged)
+        for (const auto& [node, part] : parts)
+            if (part.off && part.kind == Kind::kTrack) (*lostTracks)[id] |= part.side > 0 ? ballistics::kRightTrack : ballistics::kLeftTrack;
+    trackMasks.store(std::move(lostTracks));
     auto masks = std::make_shared<std::unordered_map<std::uint32_t, std::uint32_t>>();
     for (const auto& [id, parts] : damaged) {
         auto* ref = Lookup(id);
@@ -521,17 +641,27 @@ const std::map<std::string, Part>* DamagedOf(const RE::TESObjectREFR& ref)
 }
 }
 
+void InstallImpacts()
+{
+    static bool installed = false;
+    if (std::exchange(installed, true)) return;
+    if (!fusionframework::hooks::Install(fusionframework::hooks::Hook{ids::ProjectileProcessImpacts, reinterpret_cast<void*>(&ProcessImpacts),
+                                             reinterpret_cast<void**>(&originalProcessImpacts)},
+            "vehicles: shots at parts and armor"))
+        spdlog::error("vehicles: shots take no parts off and armor models stop nothing");
+}
+
 static void Install()
 {
     static bool installed = false;
     if (std::exchange(installed, true)) return;
     using fusionframework::hooks::Hook;
+    InstallImpacts();
     const std::array hooks{Hook{ids::VatsCollectPotentialTargets, reinterpret_cast<void*>(&CollectTargets), reinterpret_cast<void**>(&originalCollectTargets)},
         Hook{ids::VatsForEachProjectile, reinterpret_cast<void*>(&ForEachProjectile), reinterpret_cast<void**>(&originalForEachProjectile)},
-        Hook{ids::VatsCollectTargetableParts, reinterpret_cast<void*>(&CollectParts), reinterpret_cast<void**>(&originalCollectParts)},
-        Hook{ids::ProjectileProcessImpacts, reinterpret_cast<void*>(&ProcessImpacts), reinterpret_cast<void**>(&originalProcessImpacts)}};
+        Hook{ids::VatsCollectTargetableParts, reinterpret_cast<void*>(&CollectParts), reinterpret_cast<void**>(&originalCollectParts)}};
     if (!fusionframework::hooks::Install(hooks, "vehicles: VATS"))
-        spdlog::error("vehicles: VATS does not target vehicles and shots take no parts off");
+        spdlog::error("vehicles: VATS does not target vehicles");
 }
 
 void SetCrewTarget(std::uint32_t id)
@@ -555,8 +685,10 @@ void ResetParts()
     hits.clear();
     tracked.clear();
     scan = 0;
+    blasts.clear();
     targets.store(nullptr);
     wheelMasks.store(nullptr);
+    trackMasks.store(nullptr);
 }
 
 fusionframework::cosave::Handler CoSave() { return {.save = Save, .load = Load, .revert = Revert}; }
@@ -567,11 +699,13 @@ void Frame(float delta)
     std::vector<Loss> losses;
     {
         const std::scoped_lock guard(lock);
+        BlastTracks();
         for (const auto& hit : std::exchange(hits, {}))
             if (const auto loss = Take(hit)) losses.push_back(*loss);
         if ((scan -= delta) <= 0) {
             scan = kScanSeconds;
             Track();
+            MendTracks();
             KeepHidden();
         }
         PublishTargets();
@@ -581,14 +715,15 @@ void Frame(float delta)
         auto* ref = Lookup(loss.ref);
         if (!ref) continue;
         auto* root = ref->Get3D();
-        auto* node = root ? root->GetObjectByName(RE::BSFixedString(loss.node)) : nullptr;
+        // A track has no node of its own.
+        auto* node = root && loss.kind == Kind::kTrack ? root : root ? root->GetObjectByName(RE::BSFixedString(loss.node)) : nullptr;
         auto* explosion = loss.explosion ? fusionframework::forms::LookupForm<RE::BGSExplosion>(loss.explosion->local, loss.explosion->plugin) : nullptr;
         auto* cell = ref->GetParentCell();
         if (explosion && node && cell)
             gunfire::Explode(*explosion, *cell, loss.shooter.get().get(), nullptr, ToVec(node->worldBound.center), FromNi(root->world.rotate));
         else gunfire::StartSound(fusionframework::forms::LookupForm<RE::BGSSoundDescriptorForm>(loss.kind == Kind::kWheel ? kTyreBurst : kPartBreak, "B21_Vehicles.esp"), node);
         // The vehicles' damage hook divides it again.
-        DamageUnresisted(*ref, loss.damage * Durability());
+        if (loss.damage > 0) DamageUnresisted(*ref, loss.damage * Durability());
     }
 }
 
@@ -615,6 +750,41 @@ std::uint32_t LostWheels(std::uint32_t ref)
     if (!masks) return 0;
     const auto found = masks->find(ref);
     return found == masks->end() ? 0 : found->second;
+}
+
+std::uint8_t LostTracks(std::uint32_t ref)
+{
+    const auto masks = trackMasks.load();
+    if (!masks) return 0;
+    const auto found = masks->find(ref);
+    return found == masks->end() ? 0 : found->second;
+}
+
+void SetTrackRepair(std::string_view how) { trackRepair = how == "hand" ? TrackRepair::kByHand : how == "timed" ? TrackRepair::kTimed : TrackRepair::kBoth; }
+
+void Exploded(Vec3 at, RE::ObjectRefHandle owner)
+{
+    if (!enabled) return;
+    const std::scoped_lock guard(lock);
+    if (blasts.size() < kMostHits) blasts.push_back({at, owner});
+}
+
+bool TrackWaits(const RE::TESObjectREFR& ref)
+{
+    if (trackRepair == TrackRepair::kTimed) return false;
+    const std::scoped_lock guard(lock);
+    const auto* parts = DamagedOf(ref);
+    return parts && std::ranges::any_of(*parts, [](const auto& entry) {
+        return entry.second.off && entry.second.kind == Kind::kTrack && entry.second.mending > parts::kTrackByHandSeconds;
+    });
+}
+
+void FixTracks(const RE::TESObjectREFR& ref)
+{
+    const std::scoped_lock guard(lock);
+    if (const auto found = damaged.find(ref.GetFormID()); found != damaged.end())
+        for (auto& [node, part] : found->second)
+            if (part.kind == Kind::kTrack) part.mending = std::min(part.mending, parts::kTrackByHandSeconds);
 }
 
 plane::Wings WingsOf(const RE::TESObjectREFR& ref)

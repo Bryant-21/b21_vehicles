@@ -193,14 +193,17 @@ bTurretLock = false
 bCompanionShooting = true
 # Liberty Prime says his lines now and then while he follows you (the vehicle menu's Follow me).
 bFollowerVoice = true
-# Raider gangs ride in on motorcycles and armed monowheels in the Commonwealth.
+# Raider gangs ride in on motorcycles and armed monowheels in the Commonwealth, or come by boat where there is open water.
 # Turning this off makes active raiders dismount and fight on foot.
 bRaiderEncounters = true
 # Experimental. Raiders fighting you can fire a flare to call in a pair of bikes. Requires bRaiderEncounters.
 devRaiderFlares = false
-# Shots can knock off wheels, wings and rotors, including yours. VATS can target driven vehicles and their parts.
+# Shots can knock off wheels, wings and rotors, including yours, and shells can break a tank's tracks. VATS can target driven vehicles and their parts.
 # Repair the vehicle or turn this off to restore missing parts. Requires bHealth.
 bVehiclePartDamage = false
+# How a tank's broken track is fixed: "hand" (get out, Repair track in the vehicle menu, 5 steel), "timed" (whole again after
+# a minute) or "both". Tanks other people drive always use the timer. Requires bVehiclePartDamage.
+sTrackRepair = "both"
 # Show a hostile rider's vehicle health under their health bar. Your own gauge stays on the speedometer.
 # Requires bHealth. Fusion HUD draws the bar when installed.
 bEnemyVehicleHealthBar = true

@@ -3,7 +3,7 @@ includes("lib/commonlibf4")
 includes(path.join(os.getenv("FUSIONFRAMEWORK_DIR") or "extern/fusion-framework-fo4", "xmake.lua"))
 
 set_project("B21_Vehicles")
-set_version("3.0.1")
+set_version("4.0.0")
 set_languages("c++23")
 set_encodings("utf-8")
 set_warnings("allextra")

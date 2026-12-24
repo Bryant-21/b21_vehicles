@@ -506,10 +506,11 @@ inline Config Fit(const Config& base, std::span<const Mod* const> mods, const st
 // The most stat rows a garage page shows: more leave its list fewer than five rows (FusionFramework's Workbench).
 inline constexpr std::size_t kMostStats = 11;
 
-// Past that, which wheels drive makes way: what a vehicle's guns load is worth more.
+// Past that, which wheels drive makes way, then the mass: what a vehicle's guns load is worth more.
 inline void Trim(std::vector<Stat>& stats)
 {
-    if (stats.size() > kMostStats) std::erase_if(stats, [](const Stat& stat) { return stat.label == i18n::Text("Drive"); });
+    for (const char* least : {"Drive", "Mass"})
+        if (stats.size() > kMostStats) std::erase_if(stats, [label = i18n::Text(least)](const Stat& stat) { return stat.label == label; });
 }
 
 // A vehicle's stats with what a garage changes: VehicleStats less what no mod does, its engine, its armour and its ride.

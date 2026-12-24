@@ -44,6 +44,7 @@ struct Controls {
     float climb = 0;    // -1 down .. 1 up
     bool boost = false;
     bool land = false;  // the land key's landing, under way (Fly)
+    bool hold = false;  // brakes down to the speed asked for instead of coasting
 };
 
 // The land key (L / A) lands where it is: it brakes to a hover, W and S left out, and once slower than kLandHoverSpeed
@@ -167,7 +168,7 @@ inline plane::Motion Fly(const Basis& chassis, plane::Motion m, const Controls& 
     const bool atEdge = std::hypot(along, across) > maxAhead, stopping = c.land || c.forward < 0;
     const float brake = atEdge ? kHardBrake : t.brake;
     // With no key it coasts; W against backing off, S, landing and the edge brake.
-    const float rate = atEdge || stopping || (c.forward > 0 && along < 0) ? brake : target > along && c.forward > 0 ? t.accel : t.coast;
+    const float rate = atEdge || stopping || (c.forward > 0 && along < 0) ? brake : target > along && c.forward > 0 ? t.accel : c.hold ? t.brake : t.coast;
     const float pushedTo = Approach(along, target, rate * dt);
     float nextAlong = pushedTo, nextAcross = Approach(across, 0.0F, brake * dt);
     if (!atEdge && !stopping) {
@@ -185,7 +186,7 @@ inline plane::Motion Fly(const Basis& chassis, plane::Motion m, const Controls& 
     const float measured = chassis.c2.z > 0.5F ? Dot(m.spin, chassis.c2) / chassis.c2.z : Dot(m.spin, kUp);
     const float yaw = Approach(std::clamp(measured, -t.yawRate, t.yawRate), -c.turn * t.yawRate, t.yawAccel * dt);
     // Coasting does not lift the nose; braking does.
-    const float pushed = dt > 0 && (pushedTo > along || stopping || atEdge) ? (pushedTo - along) / dt : 0.0F;
+    const float pushed = dt > 0 && (pushedTo > along || stopping || atEdge || c.hold) ? (pushedTo - along) / dt : 0.0F;
     const float clear = std::clamp(height / kFullAttitudeHeight, 0.0F, 1.0F);
     const Rock rock = HoverRock(clock, std::hypot(along, across));
     const float pitchTarget = -clear * std::clamp(kMaxPitch * std::clamp(pushed / t.accel, -1.0F, 1.0F) + t.cruiseLean * along / t.cruise, -kMaxPitch, kMaxPitch) + clear * rock.pitch;

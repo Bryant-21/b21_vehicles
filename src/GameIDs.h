@@ -99,6 +99,10 @@ inline constexpr REL::VariantID ResistDamageObject{ 774939, 2192676 };
 // (TESObjectREFR::DamageObject, then HitMe for actors). OG 0xFAD9B0, AE 0xE27B70 (same callees: InitializeExplosionData,
 // CalcExplosionPower, RunLOSPick, DamageBodyHealth).
 inline constexpr REL::VariantID ExplosionProcessTargets{ 1146379, 2236664 };
+// Actor::ObjectHit(BGSEquipIndex): a melee swing that found no actor; it damages the object it lands on from inside
+// (HitData::ApplyTypedDamageToDestructibleRef, TESObjectREFR::DamageObject). OG 0xE060A0, AE 0xCD7CB0 (matched as the one
+// other caller of DamageObject; the rest are ProcessTargets, TaskUnpackFunc, CombatBehaviorFlipDynamicObject and Papyrus).
+inline constexpr REL::VariantID ActorObjectHit{ 1289739, 2231182 };
 // BGSDestructibleObjectForm::ClearDestruction(TESObjectREFR*): Papyrus ClearDestruction's body. A damaged destructible
 // reference gets full health (ExtraHealth removed), loses the destroyed flag, its replacement model (ExtraModelSwap,
 // the 3D reattached) and its place on the burning list. OG 0x13D230, AE 0x3014C0.
@@ -111,6 +115,11 @@ inline constexpr REL::VariantID ActorShouldUseAmmo{ 771253, 2231062 };
 // landing). Scales the player's by difficulty, then ModActorValue(kDamage, Health). OG 0xD79EB0 (AL 1539010, og space
 // only), AE 0xC63400 (AL 2229735, ng space only).
 inline constexpr REL::VariantID DoDamage{ 1539010, 2229735 };
+// Actor::ModActorValue(ACTOR_VALUE_MODIFIER, const ActorValueInfo&, float delta, Actor* source): every change to an actor's
+// value, the virtual of the same name included. DoHitMe takes a hit's and a blast's limb damage off here, past DoDamage, as do
+// effects (ValueModifierEffect), hard landings (Actor::ProcessEvent) and power armor (DamageExternalLimb). OG 0xDF7140,
+// NG 0xC43BA0, AE 0xCC9B70.
+inline constexpr REL::VariantID ActorModActorValue{ 1227917, 2230987 };
 // FOCollisionListener::StoreObjectDamageHelper(this, float speed, bhkNPCollisionObject* hit, bhkNPCollisionObject*
 // other, TESObjectREFR* hitRef, TESObjectREFR* otherRef): the engine's physics damage. OnContactImpulseEvent calls it
 // both ways round for a contact whose impulse over the dynamic body's mass reaches fPhysicsDamageSpeedMin (500
@@ -307,6 +316,10 @@ inline constexpr REL::VariantID IsInFurnitureMode{ 808905, 2248372 };
 // bool TESWorldSpace::GetMaxHeightAtPoint(const NiPoint3&, float&) const: a loaded cell's land there, else the highest land of
 // that quarter cell from the WRLD's own MHDT. Outside both it leaves the height as it was. OG 0x497320, AE 0x578570.
 inline constexpr REL::VariantID WorldMaxHeightAt{ 247237, 2202932 };
+// void Workshop::AddOtherContainers(BSScrapArray<NiPointer<TESObjectREFR>>&, BGSLocation*, bool excludePlayer): the storage of
+// every workshop its supply lines reach from that settlement, and the player unless excluded, as a crafting bench counts them.
+// OG 0x1F9090, NG 0x335A00, AE 0x38A140; same body, called by WorkbenchMenuBase::BuildSharedContainer on each.
+inline constexpr REL::VariantID WorkshopAddOtherContainers{ 190731, 2195029 };
 // Explosion* Explosion::SpawnExplosion(SpawnExplosionData&), as Projectile::CheckExplosion calls it. Its cell only lends its
 // 3D and physics world: the blast may be anywhere. OG 0xFAB970, AE 0xE25970; both read SpawnExplosionData at the same offsets
 // (Vehicles.cpp).

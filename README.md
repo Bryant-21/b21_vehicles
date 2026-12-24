@@ -18,7 +18,7 @@ here, you can [add your own](docs/adding-vehicles.md) without scripting.
 - Fallout 4 Old Gen 1.10.163, Next Gen 1.10.984 or the latest Anniversary Edition (1.11.x). Next Gen 1.10.980 is not
   supported.
 - F4SE and Address Library, for your version of the game.
-- [Fusion Framework](https://github.com/Bryant-21/fusion-framework-fo4) 3.0.0 or later.
+- [Fusion Framework](https://github.com/Bryant-21/fusion-framework-fo4) 4.0.0 or later.
 
 You can also use these, but don't have to:
 
@@ -109,7 +109,7 @@ These come with the mod:
   rack; a wire basket is a mod), tricycle
 - Work and military: tractor, forklift (its forks lift), street cleaner (its vacuum pulls loose items into its trunk), Megaloader, crane, APC, tank, Vintage Tank (a Sherman with a cannon and a coaxial machine gun)
 - Aircraft: StingRay, vertibird (door guns are a mod), Heavy Lift Vertibird, Hoodlum (Ka-26 helicopter), UFO, the Airship (a Prydwen you can walk the deck of in flight), Pocket Carrier (a small airship with a launch deck)
-- Boats: fishing boat, trawler, tugboat, rowboat, swan boat, car ferry (carries your parked vehicles), the USS
+- Boats: fishing boat, trawler, tugboat, rowboat, speedboat, motorboat, salvage ship, swan boat, car ferry (carries your parked vehicles), the USS
   Constitution (it also flies on its rockets), and two submarines: the Yangtze, and the USS Democracy with Far Harbor
 
 ### Fallout 76 and New Vegas vehicles
@@ -215,7 +215,7 @@ You can pilot the Airship, the Pocket Carrier and the submarines in power armor.
 - At any garage terminal (bike rack, carport, garage, motor pool, helipad, landing strip, pier, or a terminal on its own) the **Modify** tab lists your vehicles parked
   there (near it, at a terminal on its own). Pick one, then a slot, then an option: its model turns beside the list with the option on it, and the numbers show what changes.
   The Airship is bought, modified and recalled at its mooring tower's terminal, and the aircraft in its docks at its Vertibird Terminal: the same menu, without Store. A recalled Airship flies to the tower.
-- Parts are paid in materials from the settlement's workbench first, then from what you carry; the better ones need a perk: Gun Nut 1 for the saw blades,
+- Parts are paid in materials from the settlement's workbench and those its supply lines reach first, then from what you carry; the better ones need a perk: Gun Nut 1 for the saw blades,
   2 for machine guns and wing bombs, 3 for flamethrowers, 4 for miniguns, rockets, door guns, the APC's turrets, the gun trailer and the gun cart; Armorer 1, 2 and 3 for
   light, medium and heavy armor; Science! 2 for boosters and the racing engine, 4 for jump jets; Blacksmith 1 for oil engines, off-road suspension and the other
   trailers and carts (not the motorcycle trailer), 2 for the tuned engine and sport suspension.
@@ -239,7 +239,7 @@ You can pilot the Airship, the Pocket Carrier and the submarines in power armor.
 - **Flag:** eleven flags on a pole, for the Military Jeep, Military Transport Truck, Pick-R Truck, Coupe, Atomic V-8, Station Wagon, Cherry Bomb and Van.
 - **Open Caddy:** a roof. **Bicycle, City Bicycle and Rack Bicycle:** a wire basket. The baskets hold more.
 - **Hitch** (motorcycles, the moped and the Scout 77): Dogmeat's Cart, which comes when a dog does, No Trailer, or one always hitched: a Cargo Wagon, whose load is in the vehicle's trunk, a Companion Cart with a seat, or a Gun Cart with a minigun or an M2.
-- **Scrap armor,** on cars, vans, trucks, buses, motorcycles, mopeds, golf carts, the monowheel and work vehicles such as tractors and forklifts: Light (15% off all damage), Medium (25%) or Heavy (40%), each heavier and slower than the last. Every vehicle has
+- **Scrap armor,** on cars, vans, trucks, buses, motorcycles, mopeds, golf carts, the monowheel, work vehicles such as tractors and forklifts, and the raiders' boats (Trawler, Speedboat, Motorboat and Salvage Ship): Light (15% off all damage), Medium (25%) or Heavy (40%), each heavier and slower than the last. Every vehicle has
   its own plates, bars and spikes. Not on what is armored already.
 - **Weapons,** one at a time, on most of the same vehicles: Machine Guns, Front Flamethrowers or Front Saw Blades (hold Fire to spin them; they cut like a Ripper, Strength and Big Leagues included) on the front, Roof Miniguns or Roof Rocket Launchers
   on a turntable on the roof. They come in pairs that share one gun's rate of fire. Motorcycles have one small Machine Gun, bicycles nothing. A vehicle without a good place for one does not list it.
@@ -254,6 +254,8 @@ You can pilot the Airship, the Pocket Carrier and the submarines in power armor.
   Drive one vehicle fully onto the deck, clear of the hinge, and get out to secure it. Pulling away raises the ramps automatically. Lower them fully before backing off.
 - **The gun** of a Military Jeep, Gun Trailer or Gun Cart is a companion's, or yours: G (gamepad: hold Back) takes you to it and back. A humanlike companion aboard tries to hold your speed and heading meanwhile.
 - **APC:** a tank turret or a flame turret in place of its own.
+- **Boats:** a **Bow Gun** for the Trawler, Fishing Boat, Tugboat and Motorboat, a **Stern Gun** for the Trawler and Motorboat, and a **Port Gun** and **Starboard Gun** on the Salvage Ship's wheelhouse roof. Each is an M2 .50 Caliber or a missile launcher, or a minigun on the first three. A companion aboard mans it while you steer, or G (hold Back) takes you to it.
+  The Trawler also takes Roof Miniguns or Roof Rocket Launchers and the Fishing Boat and Motorboat Machine Guns, fired from the wheel. Tuned and Racing Engines make any motor boat faster, and all six fly the flags.
 - **The Airship** (at its mooring tower): a **Launch Deck** on top, where three aircraft park and take off straight ahead with no docking flight (climb to go;
   one parked in front has to go first; **Go up to the Launch Deck** and **Go down from the Launch Deck** in the Airship's vehicle menu take you there and back); a **Cargo Hook** under the gondola that carries any vehicle the Heavy Lift can (fire to hook and drop); and
   a gun at each corner of the deck, each its own choice of **M2 .50 Caliber**, **Railing Minigun**, **Railing Missile Launcher** or **Bomb Chute**, that companions aboard man
@@ -448,8 +450,9 @@ under **Combat** and **Camera & HUD**.
 * Mounted shooting (`bMountedShooting = true`) lets you use your pistol on motorcycles and other open seats. On vehicles with guns, the onboard guns take priority.
 * Turret lock key (`[Vehicles] bTurretLock = false`) - X holds a vehicle's turret and guns where they point, so you can look around while they fire along that line. X again lets them follow your aim. Keyboard only.
 * Companion shooting (`bCompanionShooting = true`) lets companions on open seats use the pistol or two-handed gun they have equipped. Truck beds, cab windows, the Military Jeep, golf carts and open boats take rifles and shotguns too; motorcycles and sidecars take pistols only. Heavy guns, launchers and other big blasts are never fired from a seat.
-* Raider encounters (`bRaiderEncounters = true`) bring raiders on motorcycles and monowheels. **Spawn a bike gang** is on the Experimental page.
+* Raider encounters (`bRaiderEncounters = true`) bring raiders on motorcycles and monowheels, and by trawler, speedboat, motorboat or salvage ship where there is open water. **Spawn a bike gang** is on the Experimental page.
 * Vehicle part damage (`bVehiclePartDamage = false`) is optional. Enable it in Combat for breakable wheels, wings and rotors and VATS targeting. Requires vehicle health.
+* Track repair (`[Vehicles] sTrackRepair = "both"`) - How a tank's broken track is fixed, with vehicle part damage on: `hand` (get out, Repair track, 5 steel), `timed` (after a minute) or `both`.
 * Enemy vehicle health bar (`bEnemyVehicleHealthBar = true`) shows a hostile rider's vehicle health under their own health bar. Your gauge stays beside the speedometer. Requires vehicle health.
 * Experimental options for wheelies (`devRiderStunts`), raiders who call in two more riders with a flare (`devRaiderFlares`, needs raider encounters), adaptive loading (`devAdaptiveHighSpeedLoading`) and gradual scenery restoration (`devGradualSceneryRestoration`) all start off.
 * Log level (`[General] sLogLevel = "info"`) - How much `B21_Vehicles.log` (in the F4SE log folder) records: `trace`, `debug`, `info`, `warn`, `error` or `off`.
@@ -484,13 +487,15 @@ The DLL, its config and the translation tables are staged in `F4SE/Plugins`.
 
 ## Credits
 
+Everyone who has contributed code: [CONTRIBUTORS.md](CONTRIBUTORS.md).
+
 Decal meshes for the vertibirds, the APC and the tanks, and the rowboat's oars and rudder, by Gizmo.
 
 The models of the car ferry, the Vintage Tank, the Caddies and the monowheels were bought on CGTrader, under its
 Royalty Free licence.
 
-Horn sounds from the Sonniss GDC Game Audio Bundle (royalty-free); car horns by Pole Position Production; the
-industrial horn and the big-truck back-up alarm by SoundEffectsFactory (youtube.com/SoundEffectsFactory).
+Horn sounds and the Kubelwagen, Lada and Opel Blitz engines from the Sonniss GDC Game Audio Bundle (royalty-free); car
+horns, the jeep's horn and those engines by Pole Position Production; the industrial horn and the big-truck back-up alarm by SoundEffectsFactory (youtube.com/SoundEffectsFactory).
 
 ## License
 

@@ -56,6 +56,8 @@ struct View {
     int gear = 0;
     // A meter (and, for the weapon, the reticle) shows only on a vehicle that has the thing.
     bool hasBoost = false, hasWeapon = false;
+    // Its shield's charge, 0..1, shown where the boost's is; none = no shield.
+    std::optional<float> shield;
     // 0..1.
     float boost = 0;
     bool boosting = false;

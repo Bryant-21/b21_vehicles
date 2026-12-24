@@ -85,6 +85,7 @@ inline std::string PlacesFor(const Config& config, const Box& box)
 {
     if (IsCreature(config)) return i18n::Text("Needs a Brahmin and Horse Pen");
     if (config.airship) return i18n::Text("Needs a mooring tower");
+    if (config.spaceship) return i18n::Text("Needs a Spaceship Terminal");
     if (config.boat) return i18n::Text("Needs a pier");
     if (config.rotor) return i18n::Text("Needs a helipad or landing strip");
     if (config.plane) return i18n::Text("Needs a landing strip");

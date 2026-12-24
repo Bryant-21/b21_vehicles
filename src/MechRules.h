@@ -199,6 +199,7 @@ struct Wish {
     float turn = 0;   // 1 right
     bool run = false;
     bool stomp = false, hurl = false;  // begin one
+    bool lower = false;                // put back the bomb it has in hand
     bool jump = false, rear = false;   // begin one, on a rig with the clip
     bool swim = false;                 // it is afloat
     bool blocked = false;              // something ahead stopped it
@@ -234,6 +235,7 @@ struct Walker {
     float walkTurn = 0;  // radians a second, on top of the clip's own
     float torso = 0;     // the torso's turn against the legs, radians
     std::optional<float> hurl;  // seconds into the throw
+    bool lowers = false;        // the throw runs backwards: nothing is let go
     float hurried = 0;          // seconds the run key has been held going ahead
     float over = 0.5F;          // seconds the gait blends in over
     float way = 0;              // units a second ahead that a leap carries it
@@ -289,6 +291,9 @@ inline float HurlShare(float at, float length) { return Smooth(std::clamp(std::m
 
 // These play out whatever the keys ask.
 inline bool Planted(Gait gait) { return gait == Gait::kStomp || gait == Gait::kStomp2 || gait == Gait::kBuck || gait == Gait::kRear; }
+
+// The bomb is back where the throw took it from.
+inline bool PutBack(const Walker& w, const Rig& rig) { return !w.hurl || (w.lowers && *w.hurl < MarkAt(*rig.Named("throw"), "weaponAttach.0")); }
 
 inline bool Busy(const Walker& w) { return Planted(w.gait) || w.hurl; }
 
@@ -366,9 +371,45 @@ inline void Change(Walker& w, Gait gait)
 // A standing leap's speed with the way key held, and the paddling's shares of the swim clip's: standing by, and hurried.
 inline constexpr float kHopSpeed = 170.0F, kTreadWater = 0.6F, kSwimHard = 1.4F;
 
+// A creature with an `accel` (Mech::Creature) carries its speed ahead, Walker::speed's, from frame to frame. Times its `accel`: how
+// it slows with the way key let go, and with the other one held. And the sideways pull it can turn at, in game units a second squared.
+inline constexpr float kCoasts = 1.2F, kBrakes = 2.0F, kSidePull = 4.5F * kHavokToGame;
+// It turns the other way on the spot once no more than this is left of its turn, radians a second.
+inline constexpr float kTurnedOut = 0.05F;
+
+inline bool Carried(Gait gait)
+{
+    return gait == Gait::kIdle || gait == Gait::kStart || gait == Gait::kWalk || gait == Gait::kBack || gait == Gait::kLeft || gait == Gait::kRight || Paced(gait);
+}
+
+// A gait's own speed ahead, game units a second.
+inline float PaceOf(const Rig& rig, Gait gait)
+{
+    if (gait == Gait::kIdle || gait == Gait::kLeft || gait == Gait::kRight || gait == Gait::kHalt) return 0.0F;
+    const auto& clip = ClipOf(rig, gait == Gait::kStart ? Gait::kWalk : gait);
+    return clip.root.back().y / clip.Seconds();
+}
+
+// The gait that suits the speed it carries on its way to `asked`: it changes up and down midway between two gaits' speeds.
+inline Gait GaitAt(const Walker& w, const Rig& rig, Gait asked)
+{
+    const float speed = w.speed.y;
+    float pace = PaceOf(rig, Gait::kWalk);
+    if (speed < 0) return Gait::kBack;
+    if (speed < 0.5F * pace) return PaceOf(rig, asked) <= 0 ? asked : w.gait == Gait::kWalk ? Gait::kWalk : Gait::kStart;
+    Gait at = w.gait == Gait::kStart ? Gait::kStart : Gait::kWalk;
+    for (const auto gait : {Gait::kTrot, Gait::kCanter, Gait::kRun}) {
+        if (!Has(rig, gait)) continue;
+        const float next = PaceOf(rig, gait);
+        if (speed < std::sqrt(pace * next) * (Paced(w.gait) && w.gait >= gait ? 0.92F : 1.08F)) break;
+        at = gait, pace = next;
+    }
+    return at;
+}
+
 // One frame of the legs: the gait the keys ask for, blended in over the pose as it stands, so keys pressed in any order
 // and at any time leave no jump. `m.run` quickens the walk; walking, it turns at `m.turnRate`.
-inline Motion Step(Walker& w, const Rig& rig, const Mech& m, const Wish& wish, float delta)
+inline Motion Step(Walker& w, const Rig& rig, const Mech& m, Wish wish, float delta)
 {
     if (w.shown.size() != rig.bones.size()) {
         w = Walker{.torso = w.torso};
@@ -376,15 +417,33 @@ inline Motion Step(Walker& w, const Rig& rig, const Mech& m, const Wish& wish, f
     }
     if (!(delta > 0)) return {};
     w.hurried = wish.run && wish.ahead > 0 ? w.hurried + delta : 0.0F;
-    if (const auto gait = GaitFor(w, wish, rig); gait != w.gait) {
+    const bool carries = m.creature && m.creature->accel > 0;
+    bool brakes = false;
+    if (carries) {
+        if (wish.blocked) w.speed.y = 0;
+        brakes = wish.ahead * w.speed.y < 0;
+        if (brakes) wish.ahead = 0;
+        if (wish.turn * w.turning < 0 && std::abs(w.turning) > kTurnedOut) wish.turn = 0;
+    }
+    const auto asks = GaitFor(w, wish, rig);
+    if (const auto gait = carries && Carried(asks) ? GaitAt(w, rig, asks) : asks; gait != w.gait) {
         if (gait == Gait::kHop || gait == Gait::kJump) w.way = std::max(w.speed.y, wish.ahead > 0 ? kHopSpeed : 0.0F);
         Change(w, gait);
     }
 
-    if (wish.hurl && !Busy(w)) w.hurl = 0.0F;
+    if (wish.hurl && !Busy(w)) w.hurl = 0.0F, w.lowers = false;
+    if (wish.lower && w.hurl && *w.hurl <= MarkAt(*rig.Named("throw"), "weaponFire.0")) w.lowers = true;
 
     const bool turns = w.gait == Gait::kLeft || w.gait == Gait::kRight;
-    const float rate = turns ? std::clamp(std::abs(wish.turn), 0.2F, 1.0F) : w.gait == Gait::kSwim ? (wish.ahead <= 0 ? kTreadWater : wish.run ? kSwimHard : 1.0F) : w.gait != Gait::kIdle && !Planted(w.gait) && !Paced(w.gait) && wish.run ? m.run : 1.0F;
+    // The gallop's slide lasts as long as its speed does: the clip's own is over in a third of that.
+    const bool slides = w.gait == Gait::kHalt, carried = carries && (Carried(w.gait) || slides);
+    if (carried) {
+        const float pace = PaceOf(rig, asks), gain = std::abs(pace) > std::abs(w.speed.y) ? 1.0F : brakes || slides ? kBrakes : kCoasts;
+        w.speed = {0, Approach(w.speed.y, pace, m.creature->accel * kHavokToGame * gain * delta), 0};
+    }
+    const float own = carried ? PaceOf(rig, w.gait) : 0.0F;
+    // The hooves keep up with the ground.
+    const float rate = own != 0 ? std::clamp(w.speed.y / own, 0.5F, 2.0F) : turns ? std::clamp(std::abs(wish.turn), 0.2F, 1.0F) : w.gait == Gait::kSwim ? (wish.ahead <= 0 ? kTreadWater : wish.run ? kSwimHard : 1.0F) : w.gait != Gait::kIdle && !Planted(w.gait) && !Paced(w.gait) && wish.run ? m.run : 1.0F;
     Motion clip;
     for (float left = delta * rate; left > 0;) {
         const auto& playing = ClipOf(rig, w.gait);
@@ -412,9 +471,12 @@ inline Motion Step(Walker& w, const Rig& rig, const Mech& m, const Wish& wish, f
     w.blended = std::min(1.0F, w.blended + delta / w.over);
     const float share = Smooth(w.blended);
 
-    const float asked = (wish.ahead != 0 || w.gait == Gait::kSwim) && !Planted(w.gait) ? wish.turn * m.turnRate : 0.0F;
-    w.walkTurn += std::clamp(asked - w.walkTurn, -m.turnRate * delta / kWalkTurnSeconds, m.turnRate * delta / kWalkTurnSeconds);
-    w.speed = w.fromSpeed * (1.0F - share) + clip.move * (share / delta);
+    const float fast = carries ? std::abs(w.speed.y) : 0.0F;
+    const float turnRate = std::min(m.turnRate, kSidePull / std::max(fast, 1.0F));
+    const float asked = (wish.ahead != 0 || own != 0 || w.gait == Gait::kSwim) && !Planted(w.gait) ? wish.turn * turnRate : 0.0F;
+    const float turnStep = m.turnRate * delta / (kWalkTurnSeconds * (carries ? 1.0F + fast / PaceOf(rig, Gait::kRun) : 1.0F));
+    w.walkTurn += std::clamp(asked - w.walkTurn, -turnStep, turnStep);
+    if (!carried) w.speed = w.fromSpeed * (1.0F - share) + clip.move * (share / delta);
     w.turning = w.fromTurn * (1.0F - share) + clip.turn * share / delta;
 
     PoseAt(ClipOf(rig, w.gait), w.at, w.shown);
@@ -429,7 +491,7 @@ inline Motion Step(Walker& w, const Rig& rig, const Mech& m, const Wish& wish, f
         for (std::size_t i = 0; i < w.shown.size(); ++i) w.shown[i] = Lerp(w.from[i], w.shown[i], share);
     if (w.hurl) {
         const auto& hurl = *rig.Named("throw");
-        const float from = *w.hurl, to = from + delta;
+        const float from = *w.hurl, to = w.lowers ? std::max(0.0F, from - delta) : from + delta;
         for (const auto& [when, name] : hurl.events)
             if (when >= from && when < to) clip.events.push_back(name);
         std::vector<BonePose> arms;
@@ -441,7 +503,7 @@ inline Motion Step(Walker& w, const Rig& rig, const Mech& m, const Wish& wish, f
             above[i] = static_cast<int>(i) == rig.spine || (parent >= 0 && above[static_cast<std::size_t>(parent)]);
             if (above[i]) w.shown[i] = Lerp(w.shown[i], arms[i], weight);
         }
-        w.hurl = to < hurl.Seconds() ? std::optional(to) : std::nullopt;
+        w.hurl = to > 0 && to < hurl.Seconds() ? std::optional(to) : std::nullopt;
     }
     return {w.speed * delta, (w.turning + w.walkTurn) * delta, std::move(clip.events)};
 }
@@ -595,6 +657,17 @@ inline std::vector<std::string_view> Loaf(Loafer& l, Walker& w, const Rig& rig, 
     if (const float share = Smooth(w.blended); share < 1.0F && w.from.size() == w.shown.size())
         for (std::size_t i = 0; i < w.shown.size(); ++i) w.shown[i] = Lerp(w.from[i], w.shown[i], share);
     return events;
+}
+
+// The least and most seconds between a creature's calls, ridden or not.
+inline constexpr std::array<float, 2> kCallSeconds{15.0F, 45.0F};
+
+// Whether it calls this frame; `wait` starts at 0.
+inline bool Calls(float& wait, float delta, std::minstd_rand& random)
+{
+    const bool due = wait > 0 && wait <= delta;
+    wait = wait > delta ? wait - delta : std::uniform_real_distribution<float>(kCallSeconds[0], kCallSeconds[1])(random);
+    return due;
 }
 
 // Wrecked, he goes down from however he stood: the death clip blended in over `w.shown`, the torso coming round and the feet

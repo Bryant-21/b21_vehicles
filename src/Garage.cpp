@@ -546,7 +546,7 @@ void Install()
         spdlog::error("vehicles: activate choice hooks failed; no R) Vehicle prompt");
     // CommonLib's ContainerMenu vtable (id 1098621: OG 0x2D86418, AE 0x25AC6C8); slot 0x15 DoItemTransfer on both.
     REL::Relocation<std::uintptr_t> container{RE::VTABLE::ContainerMenu[0]};
-    originalTransfer = reinterpret_cast<TransferFn>(container.write_vfunc(0x15, &DoItemTransfer));
+    WriteVfunc(container, 0x15, originalTransfer, &DoItemTransfer);
 }
 
 bool Reloading(const RE::TESObjectREFR& vehicle)

@@ -12,6 +12,12 @@ constexpr float kGangTestAhead = 800.0F;
 // B21_Veh_Motorcycle, what most ride, B21_Veh_RaiderMonowheel (gang::OnMonowheel), and how far to its left they start.
 constexpr std::uint32_t kGangMotorcycle = 0x000801, kGangMonowheel = 0x000DF1;
 constexpr float kGangBesideBike = 120.0F;
+// B21_Veh_BoatTrawler, _Speedboat, _Motorboat and _SalvageShip, the raiders' boats,
+// and how far ahead of the player the test looks for their water.
+constexpr std::array<std::uint32_t, 4> kGangBoats{0x000961, 0x000CE0, 0x000CE1, 0x000CE2};
+constexpr float kGangTestSea = 3000.0F;
+// Its crew, along its deck or in the water beside it, boards from farther than a biker: this far past the hull's ends.
+constexpr float kBoatBoardReach = 700.0F;
 constexpr std::uint32_t kGangRecord = 'GANG';
 // How near a rider a free vehicle is taken, and how often the riders are looked after.
 constexpr float kBoardReach = 500.0F, kGangScanSeconds = 0.5F;
@@ -70,6 +76,10 @@ struct NpcDrive {
     bool crew = false;
     Vec3 post;
     npcflight::Pilot pilot;
+    // A boat's (NpcBoat.inl): the clear water round it, felt one bearing a frame.
+    npcboat::Brain helm;
+    std::optional<npcboat::Rooms> rooms;
+    int bearing = 0;
     std::array<std::uint32_t, 2> doors{};
     std::array<std::size_t, 2> doorSlots{};
     std::optional<bool> abandon;
@@ -118,21 +128,27 @@ bool NpcRides(const RE::ObjectRefHandle& handle)
 std::optional<std::size_t> FreeNpcSlot(std::size_t first = pose::kNpcSlot)
 {
     for (std::size_t slot = first; slot < pose::kSlots; ++slot)
-        if (std::ranges::none_of(npcDrives, [&](const NpcDrive& n) { return n.slot == slot || std::ranges::contains(n.doorSlots, slot); })) return slot;
+        if (std::ranges::none_of(npcDrives, [&](const NpcDrive& n) {
+            return n.slot == slot || std::ranges::contains(n.doorSlots, slot) || std::ranges::contains(n.d.passengers, slot, &Drive::Passenger::npcSlot) ||
+                std::ranges::contains(n.d.gunners, slot, &Drive::Gunner::poseSlot);
+        })) return slot;
     return std::nullopt;
 }
 
-// A loaded, whole vehicle an NPC can drive that nobody drives, the player rides or, unless `owned`, owns.
-bool FreeForNpc(RE::TESObjectREFR& ref, bool owned)
+// A loaded, whole vehicle an NPC can drive that nobody drives, the player rides or, unless `owned`, owns. A boat only for the
+// raiders who came in it (`theirs`).
+bool FreeForNpc(RE::TESObjectREFR& ref, bool owned, bool theirs = false)
 {
     const auto* config = !ref.IsDisabled() && !ref.IsDeleted() && !Destroyed(ref) ? ConfigOf(&ref) : nullptr;
-    auto* collision = config && npcdrive::Rideable(*config) ? Chassis(ref.Get3D()) : nullptr;
+    auto* collision = config && (npcdrive::Rideable(*config) || (theirs && config->boat)) ? Chassis(ref.Get3D()) : nullptr;
     if (!collision || !collision->GetBody() || MooringOf(ref) || IsLifted(ref) || CargoOf(ref) || NpcDriven(ref) ||
         (drive && drive->handle == ref.GetHandle()) || (coasting && coasting->handle == ref.GetHandle())) return false;
     if (owned) return true;
     if (owned::Owns(ref) || ref.GetOwner() || (ref.inventoryList && !ref.inventoryList->data.empty()) ||
         (ref.extraList && ref.extraList->GetByType(RE::EXTRA_DATA_TYPE::kUsedMarkers))) return false;
     if (const auto* door = ref.GetLock(); door && (door->flags & std::to_underlying(RE::REFR_LOCK::Flags::kLocked))) return false;
+    // Its crew has nowhere better to be than a battered boat.
+    if (config->boat) return true;
     const auto box = BoundsOf(*ref.GetObjectReference());
     const auto at = ToVec(ref.data.location);
     if (auto* cell = ref.GetParentCell(); cell && Flooded(WaterSurface(*cell, at, WaterAbove(config, box)), at.z, FloodDepth(*config, box.max.z))) return false;
@@ -260,15 +276,21 @@ bool AllyInFire(RE::Actor& rider, bool crew, Vec3 from, Vec3 to)
 // vehicle is parked. Not `wake`: they are about to be removed.
 void ReleaseNpc(NpcDrive& n, bool getOff, bool wake = true)
 {
-    ReleaseNpcDoorCrew(n, wake);
-    if (n.crew) vats::SetCrewTarget(0);
     auto& d = n.d;
-    StopEffects(d);
     const auto ref = d.handle.get();
     auto* root = ref ? ref->Get3D() : nullptr;
+    ExitPlace overboard;
+    if (getOff && root && d.config->boat && !n.dryExit) {
+        overboard = BoatExit(*ref, FromNi(root->world.rotate), ToVec(root->world.translate), d);
+        if (auto* cell = ref->GetParentCell(); cell && overboard.way != ExitWay::kNone && !WaterSurface(*cell, overboard.spot, 1000.0F, 0.0F)) n.dryExit = overboard.spot;
+    }
+    ReleaseNpcDoorCrew(n, wake, getOff && d.config->boat ? n.dryExit : std::nullopt);
+    if (n.crew) vats::SetCrewTarget(0);
+    StopEffects(d);
     if (root && n.crew && !d.config->rotor && Destroyed(*ref)) getOff = true;
     if (ref && d.assets->headlight && Lit(*ref)) PutOut(*ref);
-    const auto exit = getOff && root && !n.follows && !n.dryExit ? ExitSpot(*ref, FromNi(root->world.rotate), ToVec(root->world.translate), d) : ExitPlace{};
+    const auto exit = overboard.way != ExitWay::kNone ? overboard
+        : getOff && root && !n.follows && !n.dryExit ? ExitSpot(*ref, FromNi(root->world.rotate), ToVec(root->world.translate), d) : ExitPlace{};
     Unbuild(d, n.slot);
     if (root && d.savedGroup != 0xFFFF'FFFF) RE::bhkWorld::SetCollisionGroup(root, d.savedGroup, true, true);
     const auto rider = ActorOf(n.rider);
@@ -281,7 +303,8 @@ void ReleaseNpc(NpcDrive& n, bool getOff, bool wake = true)
     // on the air where the seat was, and their AI walked them nowhere.
     if (auto* controller = ControllerOf(*rider)) controller->fakeSupport = false;
     if (auto* body = rider->Get3D(); body && d.config->hideDriver) body->SetAppCulled(false);
-    if (getOff && n.dryExit) rider->SetPosition(ToNi(*n.dryExit), true);
+    if (d.config->boat && rider->IsDead(true)) getOff = false;
+    else if (getOff && n.dryExit) rider->SetPosition(ToNi(*n.dryExit), true);
     else if (exit.way != ExitWay::kNone) rider->SetPosition(ToNi(exit.spot), true);
     else if (getOff && root && n.follows)
         rider->SetPosition(ToNi(ToVec(root->world.translate) + FromNi(root->world.rotate).Apply(ExitProbes(d.seat, kExitSide)[1])), true);
@@ -500,10 +523,10 @@ bool Coordinate(NpcDrive& n, RE::TESObjectCELL& cell, RE::TESObjectREFR& ref, np
 
 // A pistol in the right hand of a rider holding another weapon or none (ride-guns fires only a pistol): a 10mm with
 // its default parts and some rounds, given once, and equipped. It stays holstered; ride-guns shows it while it is up.
-void ArmRider(NpcDrive& n, RE::Actor& rider, float delta)
+void ArmRider(float& wait, RE::Actor& rider, float delta)
 {
-    if ((n.armWait -= delta) > 0) return;
-    n.armWait = kArmSeconds;
+    if ((wait -= delta) > 0) return;
+    wait = kArmSeconds;
     static auto* pistol = fusionframework::forms::LookupForm<RE::TESObjectWEAP>(kGangPistol, "Fallout4.esm");
     static auto* ammo = fusionframework::forms::LookupForm<RE::TESAmmo>(kGangAmmo, "Fallout4.esm");
     auto* equip = RE::ActorEquipManager::GetSingleton();
@@ -539,7 +562,7 @@ bool RiderGunUp(NpcDrive& n, RE::Actor& rider, std::optional<Vec3> target, bool 
     const auto aim = ridegun::Raise(rider, wanted, from, seated.c1, seated.c0, delta);
     if (!aim) {
         n.burst = -npcdrive::kRaiderAimSeconds;
-        if (wanted) ArmRider(n, rider, delta);
+        if (wanted) ArmRider(n.armWait, rider, delta);
         return false;
     }
     d.gunAim = *aim - base;
@@ -588,6 +611,9 @@ void NpcGunFires(NpcDrive& n, RE::Actor& rider, std::optional<Vec3> target, RE::
 
 #include "NpcFlight.inl"
 
+std::uint32_t PlaceGangRef(std::uint32_t local, RE::PlayerCharacter& player, Vec3 at, float heading, const char* plugin = "B21_Vehicles.esp");
+#include "NpcBoat.inl"
+
 enum class NpcEnd { kRides, kLeaves, kGetsOff };
 
 bool NightDrive()
@@ -623,8 +649,9 @@ NpcEnd NpcFrame(NpcDrive& n, RE::PlayerCharacter& player, float delta, std::size
                 spdlog::info("vehicles: NPC wreck {:08X} salvaged fuel {:08X}", ref->GetFormID(), item->GetFormID());
             }
         }
-        return NpcEnd::kLeaves;
+        return d.config->boat ? NpcEnd::kGetsOff : NpcEnd::kLeaves;
     }
+    if (d.config->boat && (!rider || lost) && TakeHelm(n)) return NpcEnd::kRides;
     if (!rider || lost || !rider->Get3D()) return NpcEnd::kLeaves;
     if (d.built && (cell->GetbhkWorld() != d.built->world.get() || root != d.built->collision->sceneObject || !LiveChassis(*d.built))) Unbuild(d, n.slot);
     if (!d.built && !d.unbuildable) {
@@ -665,7 +692,7 @@ NpcEnd NpcFrame(NpcDrive& n, RE::PlayerCharacter& player, float delta, std::size
         sight = (*shot - shoulder).Length() < kShootRange && !gunfire::Pick(cell, shoulder, *shot, false);
     }
     const float health = healthOn && !n.follows ? HealthFraction(ObjectHealth(*ref), d.config->health) : 1.0F;
-    if (n.Raider() && !n.abandon && health <= kAbandonHealth) {
+    if (n.Raider() && !d.config->boat && !n.abandon && health <= kAbandonHealth) {
         n.abandon = Roll() < 0.5F;
         spdlog::debug("vehicles: {:08X} low vehicle health, leaving {:08X}: {}", rider->GetFormID(), ref->GetFormID(), *n.abandon);
     }
@@ -676,6 +703,10 @@ NpcEnd NpcFrame(NpcDrive& n, RE::PlayerCharacter& player, float delta, std::size
     const bool flying = n.crew && d.config->rotor;
     if (flying) {
         FlyNpcRotor(n, *ref, chassis, origin, velocity, shot, delta);
+    } else if (d.config->boat) {
+        const auto keys = SteerBoat(n, *cell, *ref, chassis, origin, alongKmh, shot, sight, delta);
+        if (!keys) return NpcEnd::kGetsOff;
+        controls = *keys;
     } else if (n.delivery) {
         auto s = situation(n.post);
         s.follows = s.delivery = true;
@@ -757,12 +788,17 @@ NpcEnd NpcFrame(NpcDrive& n, RE::PlayerCharacter& player, float delta, std::size
         b.objects->status.positionY = LimitedPedal(pedal, alongKmh, d.config->physics.topSpeedKmh);
         b.objects->status.handbrakeButtonPressed = Handbrake(d.keys.handbrake, pedal, speedKmh);
         for (std::size_t i = 0; i < d.config->wheels.size() && i < havok::kMaxWheels; ++i) b.objects->torqueRatios[i] = DriveShare(*d.config, i, speedKmh);
-        if (d.config->skidSteer) DriveTracks(d, b, chassis, pedal, alongKmh, speedKmh, d.config->physics.topSpeedKmh);
+        if (d.config->skidSteer || vats::LostTracks(b.objects->ref)) DriveTracks(d, b, chassis, pedal, alongKmh, speedKmh, d.config->physics.topSpeedKmh);
         b.objects->wheelCollide.wheelCollisionFilterInfo = WheelFilter(body.m_collisionFilterInfo);
         b.objects->aerodynamics.extraGravityws = havok::V(ExtraGravity(d.config->physics.extraGravity, chassis, OnWheels(b)));
         Shift(d, b, chassis, b.objects->status.positionY, speedKmh, delta, root);
         RollAssist(b, d, chassis, delta);
         if (n.Raider()) RamActors(d, b, *rider, chassis, origin, velocity, delta);
+        if (d.config->boat) {
+            InWater(d, b, player, *ref, chassis, origin, speedKmh, false, delta);
+            Sail(d, b, *ref, chassis, origin, Analog(d.keys), delta, *d.config->boat);
+            UpdatePropeller(d, b, delta);
+        }
     }
     UpdateAudio(d, *ref, b, speedKmh, alongKmh, delta);
     ExhaustSmoke(d, *ref);
@@ -805,16 +841,24 @@ NpcEnd NpcFrame(NpcDrive& n, RE::PlayerCharacter& player, float delta, std::size
     if (d.gunAim) ridegun::Trigger(*rider, fire);
     NpcGunFires(n, *rider, shot, *ref, drawn, index, delta);
     if (flying) CarryNpcDoorCrew(n, player, *ref, drawn, ToVec(root->world.translate), shot, delta);
+    if (d.config->boat) {
+        CarryGunners(d, player, *ref, drawn, ToVec(root->world.translate), delta, shot);
+        CarryPassengers(d, player, *ref, drawn, ToVec(root->world.translate), delta, &shot);
+    }
     return NpcEnd::kRides;
 }
 
 void FitSpawnedVehicle(RE::TESObjectREFR& vehicle, const Config& config)
 {
     std::vector<std::string> ids;
-    for (const auto* slot : {"engine", "armor", "wheels", "suspension", "saddlebags"}) {
-        if (!ids.empty() && Roll() < 0.5F) continue;
+    const std::vector<const char*> slots = config.boat ? std::vector{"armor", "bow_gun", "stern_gun", "port_gun", "starboard_gun"} : std::vector{"engine", "armor", "wheels", "suspension", "saddlebags"};
+    for (const auto* slot : slots) {
+        // A raider boat always looks the part; only its stern gun is left to chance.
+        if ((config.boat ? slot == std::string_view("stern_gun") : !ids.empty()) && Roll() < 0.5F) continue;
         auto choices = mods::Choices(mods::All(), slot, config);
         if (config.rotor) std::erase_if(choices, [](const auto* mod) { return mod->damage >= 1.0F; });
+        // Missiles would kill a player of the level raiders start at.
+        if (config.boat) std::erase_if(choices, [](const auto* mod) { return !mod->gunners.empty() && !mod->id.ends_with("_m2"); });
         if (choices.empty()) continue;
         const auto index = std::min(choices.size() - 1, static_cast<std::size_t>(Roll() * static_cast<float>(choices.size())));
         ids.push_back(choices[index]->id);
@@ -824,7 +868,7 @@ void FitSpawnedVehicle(RE::TESObjectREFR& vehicle, const Config& config)
 }
 
 // Keep the reference after its cell unloads so it can still be removed. Leveled actors roll at the player's level.
-std::uint32_t PlaceGangRef(std::uint32_t local, RE::PlayerCharacter& player, Vec3 at, float heading, const char* plugin = "B21_Vehicles.esp")
+std::uint32_t PlaceGangRef(std::uint32_t local, RE::PlayerCharacter& player, Vec3 at, float heading, const char* plugin)
 {
     auto* base = fusionframework::forms::LookupForm<RE::TESBoundObject>(local, plugin);
     auto* cell = player.GetParentCell();
@@ -874,7 +918,7 @@ RE::TESObjectREFR* GangBike(const GangMember& m)
     static const std::array vehicles{fusionframework::forms::LookupForm<RE::TESBoundObject>(kGangMotorcycle, "B21_Vehicles.esp"),
         fusionframework::forms::LookupForm<RE::TESBoundObject>(kGangMonowheel, "B21_Vehicles.esp")};
     auto* bike = m.bike ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(m.bike) : nullptr;
-    if (!bike || bike->IsDeleted() || !std::ranges::contains(vehicles, bike->GetObjectReference()) || owned::Owns(*bike)) return nullptr;
+    if (!bike || bike->IsDeleted() || (!std::ranges::contains(vehicles, bike->GetObjectReference()) && !IsRaiderBoat(bike->GetObjectReference())) || owned::Owns(*bike)) return nullptr;
     return bike->inventoryList && !bike->inventoryList->data.empty() ? nullptr : bike;
 }
 
@@ -892,15 +936,21 @@ bool InSettlement(const RE::BGSLocation* location)
 gang::Moment MomentOf(RE::PlayerCharacter& player)
 {
     constexpr std::uint32_t kCommonwealth = 0x00003C;
-    static auto* wastes = fusionframework::forms::LookupForm<RE::TESWorldSpace>(0x802, "fusion-world-fo4-private.esl");
-    const auto* cell = player.GetParentCell();
+    static const auto* world = fusionframework::forms::LoadedFile("fusion-world-fo4-private.esl");
+    auto* cell = player.GetParentCell();
+    // Between the installed worlds Fusion World shows its own exteriors, on land and at sea.
+    const bool country = world && cell && cell->worldSpace && cell->worldSpace->GetFile(0) == world && ConnectedFlight(player);
+    const auto ground = country && cell->HasWater() ? GroundTop(*cell, ToVec(player.data.location)) : std::nullopt;
+    const bool afloat = ground && *ground < cell->GetExteriorWaterHeight() - 300.0F;
     const auto* config = drive ? drive->config : nullptr;
     return {.commonwealth = cell && !cell->IsInterior() && cell->worldSpace && cell->worldSpace->GetFormID() == kCommonwealth,
-        .wastes = wastes && cell && cell->worldSpace == wastes && ConnectedFlight(player, ToVec(player.data.location)),
+        .wastes = country && !afloat,
+        .atlantic = afloat,
         .settlement = InSettlement(player.GetCurrentLocation()),
         .combat = player.IsInCombat(),
         .talking = player.GetCurrentScene() || fusionui::fo4::menurefs::IsOpen<RE::DialogueMenu>(),
         .grounded = !config || !(config->plane || config->rotor || config->boat || config->airship),
+        .afloat = config && config->boat,
         .level = static_cast<int>(player.GetLevel())};
 }
 
@@ -970,7 +1020,7 @@ void TendGang(RE::PlayerCharacter& player)
         if (gang::Left(m.away, near(rider) || near(bike), kGangScanSeconds)) {
             spdlog::info("vehicles: gang rider {:08X} and vehicle {:08X} left behind, removed", m.rider, m.bike);
             for (std::size_t i = npcDrives.size(); rider && i-- > 0;) {
-                if (npcDrives[i].rider != rider->GetHandle()) continue;
+                if (npcDrives[i].rider != rider->GetHandle() && !Rides(npcDrives[i].d, rider->GetHandle())) continue;
                 ReleaseNpc(npcDrives[i], false, false);
                 npcDrives.erase(npcDrives.begin() + static_cast<std::ptrdiff_t>(i));
             }
@@ -978,10 +1028,14 @@ void TendGang(RE::PlayerCharacter& player)
             if (bike) Remove(bike->GetHandle());
             return true;
         }
+        const auto* config = bike ? ConfigOf(bike) : nullptr;
         if (!raiderBikers || !rider || !bike || rider->IsDead(true) || !rider->Get3D() || !rider->GetParentCell() || onFoot.contains(m.rider) ||
-            NpcRides(rider->GetHandle()) || !FreeForNpc(*bike, false) || bike->data.location.GetDistance(rider->data.location) > kBoardReach)
+            NpcRides(rider->GetHandle()) || bike->data.location.GetDistance(rider->data.location) > (config && config->boat ? config->boat->halfLength + kBoatBoardReach : kBoardReach))
             return false;
-        if (const auto slot = FreeNpcSlot())
+        const auto slot = FreeNpcSlot();
+        const auto crewed = std::ranges::find_if(npcDrives, [&](const NpcDrive& n) { return n.d.config->boat && n.d.handle == bike->GetHandle(); });
+        if (slot && crewed != npcDrives.end()) JoinBoat(*crewed, *rider, *slot);
+        else if (slot && FreeForNpc(*bike, false, true))
             if (auto n = BoardNpc(*rider, *bike, *slot)) {
                 if (std::exchange(m.reserve, false) && gang::MayManeuver(MomentOf(player))) n->reserveLeft = gang::kReserveSeconds;
                 npcDrives.push_back(std::move(*n));
@@ -1035,13 +1089,36 @@ void ScanGang(RE::PlayerCharacter& player)
         }
         return;
     }
+    if (test && test->value <= -1.0F) {
+        const auto which = static_cast<std::size_t>(-test->value) - 1;
+        test->value = 0;
+        if (!raiderBikers) return Notify(i18n::Text("Enable Raider encounters under Vehicles > Combat first.").c_str());
+        auto* cell = player.GetParentCell();
+        const auto* base = RaiderBoat(which);
+        const auto* config = base ? VehicleConfig(*base) : nullptr;
+        if (!cell || cell->IsInterior() || !config || !config->boat) return;
+        const float heading = player.data.angle.z + 0.5F * kPi;
+        const Vec3 ahead = ToVec(player.data.location) + RotateZ(-player.data.angle.z).Apply(kForward * kGangTestSea);
+        const auto at = NearestWater(*cell, BoundsOf(*base), *config->boat, ahead, RotateZ(-heading), kResetReach);
+        if (!at) return Notify(i18n::Text("No open water nearby to move the boat to.").c_str());
+        return PlaceGangBoat(player, *base, *at, heading);
+    }
     TendRaiderFlare(player);
     if (!raiderBikers) return;
     VisitRaiderCamps(player);
     BoardRaiders(player);
     if (gangWait < 0.0F) gangWait = gang::WaitOf(Roll());
-    if (!gang::Due(gangWait, !gangMembers.empty(), gangMembers.empty() && gang::MayRideIn(MomentOf(player)), kGangScanSeconds)) return;
+    const auto moment = gangMembers.empty() ? MomentOf(player) : gang::Moment{};
+    const bool rides = gang::MayRideIn(moment), sails = gang::MaySailIn(moment);
+    if (!gang::Due(gangWait, !gangMembers.empty(), rides || sails, kGangScanSeconds)) return;
     float heading = 0;
+    const auto* boat = sails ? RaiderBoat(static_cast<std::size_t>(Roll() * static_cast<float>(kGangBoats.size()))) : nullptr;
+    if (const auto at = boat ? GangBoatPlace(player, *boat, heading) : std::nullopt) {
+        PlaceGangBoat(player, *boat, *at, heading);
+        gangWait = -1.0F;
+        return;
+    }
+    if (!rides) return;
     const auto places = GangPlaces(player, gang::SizeOf(Roll()), heading);
     const int count = static_cast<int>(places.size());
     for (int i = 0; i < count; ++i) PlaceGangMember(player, i, count, places[static_cast<std::size_t>(i)], heading);
@@ -1195,7 +1272,11 @@ void NpcDrives(RE::PlayerCharacter& player, float delta)
         }
         if (const auto rider = ActorOf(n.rider); rider && end == NpcEnd::kGetsOff) {
             if (n.follows && !n.delivery && LeaderRides()) teamOnFoot.insert(rider->GetFormID());
-            if (n.Raider() && (n.d.unbuildable || npcdrive::GivesUp(n.brain))) onFoot.insert(rider->GetFormID());
+            // `dryExit`: a boat's crew has left it stuck for the shore.
+            if (n.Raider() && (n.d.unbuildable || npcdrive::GivesUp(n.brain) || (n.d.config->boat && n.dryExit))) {
+                onFoot.insert(rider->GetFormID());
+                for (const auto& mate : CompanionsAboard(n.d)) onFoot.insert(mate->GetFormID());
+            }
         }
         ReleaseNpc(n, end == NpcEnd::kGetsOff);
         npcDrives.erase(npcDrives.begin() + static_cast<std::ptrdiff_t>(i));
@@ -1211,6 +1292,8 @@ void ParkNpcDrives()
         Unbuild(n.d, n.slot);
         if (const auto rider = ActorOf(n.rider)) SetRestrained(*rider, false);
     }
+    // A boat's crew is back in its seats by the next frame.
+    npcScan = 0;
 }
 
 // kPreLoadGame: the riders and vehicles are the old game's. The loaded one's get back on their bikes (TendGang).

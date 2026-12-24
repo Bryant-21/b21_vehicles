@@ -77,7 +77,7 @@ std::optional<Vec3> DownSpot(RE::TESObjectREFR& ref, const Drive& d)
     const auto origin = ToVec(ref.data.location);
     if (d.config->airship) return origin + axes.Apply(d.config->airship->exit);
     if (const auto* ferry = FerryConfig(ref)) return origin + axes.Apply(ferry->exit);
-    const auto place = d.config->boat ? BoatExit(ref, axes, origin) : ExitSpot(ref, axes, origin, d, true);
+    const auto place = d.config->boat ? BoatExit(ref, axes, origin, d) : ExitSpot(ref, axes, origin, d, true);
     if (place.way != ExitWay::kNone) return place.spot;
     // A normal exit probes only as far as the step down from a parked vehicle.
     if (const auto clear = ClearOfFall(ref, d.lastVelocity)) return PickPast(*cell, *clear + kUp * 50, *clear - kUp * kUnstuckDepth, ref);

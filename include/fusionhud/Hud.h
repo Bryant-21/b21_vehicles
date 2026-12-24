@@ -39,12 +39,16 @@ namespace fusionui::screens::hud {
         float Healed() const { return std::clamp(hp + healing, 0.0F, 1.0F - std::clamp(rads, 0.0F, 1.0F)); }
     };
 
-    // The Custom scheme's Warning color takes the bar over at low health.
+    // The Custom scheme's Warning color takes the health group over at low health.
     inline bool LowHealth(const Health& health) { return health.hp <= 0.25F && uicolors::Picked(uicolors::Role::Warning); }
     // `palette` for the health group, its HUD colour in the bar's.
     inline Palette HealthPalette(Palette palette, const Health& health) {
         palette.hud = LowHealth(health) ? WarningInk(palette) : HealthInk(palette);
         return palette;
+    }
+    // The bar's fill beside rads keeps the health color: Warning and rads are both red, so the two read as one full bar.
+    inline ImU32 HealthFillInk(const Palette& palette, const Health& health) {
+        return LowHealth(health) && health.rads <= 0 ? WarningInk(palette) : HealthInk(palette);
     }
 
     struct Effect {
@@ -399,7 +403,7 @@ namespace fusionui::screens::hud {
         float heading = 0.0F;  // degrees, 0 = north
         std::vector<CompassMarker> markers;
         bool chevrons = false;  // height arrows (CompassMarker::arrow) as FO4's chevrons, else solid triangles
-        bool locationIcons = false;  // [Status] bLocationIcons: locations as their map icon where a style draws triangles
+        bool locationIcons = true;  // [Status] bCompassLocationIcons: locations as their map icon where a style draws triangles
         // Where the player is: the current location's name and its map marker's art (the Starfield watch's centre).
         std::string place, placeIcon;
         // In power armor, the helmet's own compass: every style puts its markers on it, in its ink, in place of the style's
@@ -498,6 +502,11 @@ namespace fusionui::screens::hud {
     inline Strain SleepStrain(int level) {
         if (level >= static_cast<int>(SleepLevel::Exhausted)) return Strain::Danger;
         return level >= static_cast<int>(SleepLevel::Tired) ? Strain::Caution : Strain::None;
+    }
+    // Hunger and thirst by what is left: yellow from Survival's Famished and Mildly Dehydrated, red near empty.
+    inline Strain NeedStrain(float left) {
+        if (left < 0 || left > 0.625F) return Strain::None;
+        return left < 0.3F ? Strain::Danger : Strain::Caution;
     }
     // The sleep meter's fill, full while rested and empty when incapacitated; < 0 hides it.
     inline float SleepFill(int level) {

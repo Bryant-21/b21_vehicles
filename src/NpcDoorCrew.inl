@@ -43,12 +43,15 @@ void CarryNpcDoorCrew(NpcDrive& n, RE::PlayerCharacter& player, RE::TESObjectREF
     CarryGunners(d, player, ref, chassis, origin, delta, target);
 }
 
-void ReleaseNpcDoorCrew(NpcDrive& n, bool wake)
+// A boat's crew too. `ashore`: where they all go.
+void ReleaseNpcDoorCrew(NpcDrive& n, bool wake, std::optional<Vec3> ashore = std::nullopt)
 {
-    if (n.d.gunners.empty()) return;
+    if (n.d.gunners.empty() && n.d.passengers.empty()) return;
     const auto actors = CompanionsAboard(n.d);
     const auto ref = n.d.handle.get();
-    UnloadCompanions(n.d, wake ? ref.get() : nullptr, std::nullopt);
+    UnloadCompanions(n.d, wake ? ref.get() : nullptr, ashore);
+    for (const auto& actor : actors)
+        if (auto* controller = ControllerOf(*actor)) controller->fakeSupport = false;
     if (wake)
         for (const auto& actor : actors)
             if (actor->Get3D() && !actor->IsDisabled() && !actor->IsDeleted()) WakeRider(*actor, false);

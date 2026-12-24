@@ -133,8 +133,10 @@ void RailFrame(Drive& d, RE::PlayerCharacter& player, float delta)
 {
     const auto ref = d.handle.get();
     B21RailState state{};
-    if (!ref || ref->IsDisabled() || ref->IsDeleted() || !ref->Get3D() ||
+    if (!ref || ref->IsDisabled() || ref->IsDeleted() ||
         !trains.at(ref->GetFormID()).read(ref->GetFormID(), &state)) return End();
+    // Between two worlds the engine has no model for a few frames. The provider ends the drive if it stays away.
+    if (!ref->Get3D()) return;
     if (MenuHasInput()) {
         ReleaseControls(d);
         Repedal(d);

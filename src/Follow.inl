@@ -8,7 +8,7 @@ void MoveParked(RE::TESObjectREFR& ref, const Config& config, Vec3 at, Vec3 angl
 
 constexpr std::uint32_t kFollowRecord = 'PFOL';
 // How often it looks for a target and tells B21_Teams its row; seconds between bombs; how far behind the player a warp
-// puts it, and how long a warp into an unloaded cell waits for its 3D.
+// puts it, and how long until the next one, for its 3D to load or for the player to move on to where it has room.
 constexpr float kTargetScanSeconds = 0.5F, kGuestSeconds = 0.5F, kBombSeconds = 12.0F, kWarpBehind = 1500.0F, kWarpWait = 10.0F;
 // Of the hostiles round it, only this many nearest get a line-of-sight pick each scan.
 constexpr std::size_t kSightPicks = 8;
@@ -24,8 +24,6 @@ struct Follower {
     // Asked to stop (or out of power): it lands and stands first.
     bool stopping = false;
     bool toldWaits = false;
-    // Moved into a cell that was not loaded: set on clear ground once its 3D is there.
-    bool settle = false;
     // His head and shoulders for the team row, 128 square RGBA; empty until drawn.
     std::vector<std::uint8_t> portrait;
 };
@@ -106,28 +104,41 @@ void ParkFollower()
     follower->d.boostShown = follower->d.verticalShown = false;
 }
 
-// Behind the player: on clear ground near there when its 3D is in their world, else into their cell (settled once loaded).
-void Warp(Follower& f, RE::TESObjectREFR& ref, RE::PlayerCharacter& player)
+// Onto clear ground behind the player. False: it stays where it is, with no room there (a tight street, the deck of an
+// airship high up) or a warp just made.
+bool Warp(Follower& f, RE::TESObjectREFR& ref, RE::PlayerCharacter& player)
 {
     auto* cell = player.GetParentCell();
-    if (!cell || f.warpWait > 0) return;
+    const auto* base = ref.GetObjectReference();
+    if (!cell || !base || f.warpWait > 0) return false;
     const float heading = player.data.angle.z;
     const Vec3 behind = ToVec(player.data.location) - RotateZ(-heading).c1 * kWarpBehind;
     auto& d = f.d;
+    const auto place = FindRoom(*cell, *base, behind, heading, true);
+    if (!place) {
+        f.warpWait = kWarpWait;
+        spdlog::info("vehicles: {} {:08X} finds no room behind the player ({:.0f} {:.0f} {:.0f}) and waits", d.config->editorId, ref.GetFormID(), behind.x, behind.y, behind.z);
+        return false;
+    }
+    const Vec3 at = place->origin + place->axes.c2 * d.config->stance;
     d.walking.reset();
     f.brain = {};
-    const auto* at = ref.GetParentCell();
-    const bool here = ref.Get3D() && at && !at->IsInterior() && at->worldSpace == cell->worldSpace;
-    const auto place = here ? FindUnstuck(ref, behind, heading) : std::nullopt;
-    if (place) MoveParked(ref, *d.config, place->origin, {0, 0, heading});
+    const auto* from = ref.GetParentCell();
+    const bool here = ref.Get3D() && from && SamePlace(*from, *cell);
+    if (here) MoveParked(ref, *d.config, at, {0, 0, heading});
     else {
-        MoveInto(ref, *cell, behind + kUp * d.config->stance, {0, 0, heading});
-        f.settle = true;
+        // Its light is a reference of its own, which would stay behind: MoveHeadlight places it again there.
+        {
+            const std::scoped_lock guard(lightsLock);
+            if (const auto found = lit.find(ref.GetFormID()); found != lit.end()) RemoveLight(std::exchange(found->second, 0));
+        }
+        MoveInto(ref, *cell, at, {0, 0, heading});
         f.warpWait = kWarpWait;
     }
-    d.grid = ExteriorCell(behind);
-    spdlog::info("vehicles: {} {:08X} warps behind the player ({:.0f} {:.0f} {:.0f}{})", d.config->editorId, ref.GetFormID(), behind.x, behind.y, behind.z,
-        place ? "" : ", waiting for its 3D");
+    d.grid = ExteriorCell(at);
+    spdlog::info("vehicles: {} {:08X} warps behind the player ({:.0f} {:.0f} {:.0f}{})", d.config->editorId, ref.GetFormID(), at.x, at.y, at.z,
+        here ? "" : ", waiting for its 3D");
+    return true;
 }
 
 // The player's nearest enemy in its sight (follow::Choose), kept while not much farther than the nearest.
@@ -233,13 +244,8 @@ void Following(RE::PlayerCharacter& player, float delta)
     const bool sameWorld = cell && !cell->IsInterior() && cell->worldSpace == here->worldSpace;
     const Vec3 origin = ToVec(ref->data.location), to = ToVec(player.data.location) - origin;
     const float distance = std::hypot(to.x, to.y);
-    if (!f.stopping && follow::Warps(loaded, sameWorld, distance)) return Warp(f, *ref, player);
+    if (!f.stopping && follow::Warps(loaded, sameWorld, distance) && Warp(f, *ref, player)) return;
     if (!loaded) return;
-    if (std::exchange(f.settle, false)) {
-        if (const auto place = FindUnstuck(*ref, origin, ref->data.angle.z)) MoveParked(*ref, *d.config, place->origin, {0, 0, ref->data.angle.z});
-        d.walking.reset();
-        return;
-    }
 
     const auto* w = d.walking ? &*d.walking : nullptr;
     const Vec3 eyes = w ? ToVec(w->root->world.translate) + FromNi(w->root->world.rotate).Apply(w->eye) : origin + kUp * 800.0F;
@@ -256,7 +262,7 @@ void Following(RE::PlayerCharacter& player, float delta)
     const follow::Situation s{distance, to.z, std::remainder(Heading(to) - ref->data.angle.z, 2.0F * kPi), w ? w->stop : mech::Stop::kNone,
                               BoostsUp(*d.config), d.boostMeter.charge, w && w->jet.airborne};
     const auto orders = f.stopping ? follow::Orders{} : follow::Step(f.brain, s, delta);
-    if (orders.warp) return Warp(f, *ref, player);
+    if (orders.warp && Warp(f, *ref, player)) return;
     d.keys = {};
     d.keys.stickY = orders.ahead;
     d.keys.stickX = orders.turn;
@@ -271,18 +277,23 @@ void Following(RE::PlayerCharacter& player, float delta)
         const auto hurled = HurledGun(d);
         const bool bombReady = hurled && d.power[*hurled].cooldown <= 0.0F &&
                             (GodMode() || ammo::Loaded(d.power[*hurled].charge, ammo::Capacity(d.assets->guns[*hurled].config)) > 0);
-        if (aim && bombReady && f.bomb <= 0) {
-            float nearest = (*aim - ToVec(player.data.location)).Length();
+        const bool throws = d.walking->walker.hurl.has_value();
+        float nearest = 0;
+        if (aim && (throws || (bombReady && f.bomb <= 0))) {
+            nearest = (*aim - ToVec(player.data.location)).Length();
             for (const auto* other : FindCompanions(d, player)) nearest = std::min(nearest, (*aim - ToVec(other->data.location)).Length());
-            if (follow::Bombs((*aim - origin).Length(), nearest)) {
-                d.walking->hurlAsked = true;
-                f.bomb = kBombSeconds;
-            }
+        }
+        if (throws) d.walking->lowerAsked = follow::PutsBack(aim ? std::hypot(aim->x - origin.x, aim->y - origin.y) : 0.0F, nearest);
+        else if (aim && bombReady && f.bomb <= 0 && follow::Bombs((*aim - origin).Length(), nearest)) {
+            d.walking->hurlAsked = true;
+            f.bomb = kBombSeconds;
         }
     }
     WalkMech(d, player, *ref, *root, delta);
     if (!d.walking) return;
-    UpdateTurret(d, player, *ref, RotateZ(-ref->data.angle.z), delta);
+    const Basis chassis = RotateZ(-ref->data.angle.z);
+    UpdateTurret(d, player, *ref, chassis, delta);
+    MoveHeadlight(*ref, *d.config, *d.assets, chassis, ToVec(ref->data.location));
     if (followVoice && !f.stopping && f.barks.Step(delta, spotted, aim.has_value(), Roll())) Speak(d);
     if (!d.powered && !f.stopping) {
         Notify(i18n::Format("{} is out of power and stops following you.", garage::DisplayName(*ref)).c_str());

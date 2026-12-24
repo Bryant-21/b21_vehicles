@@ -363,6 +363,19 @@ ImVec2 ClusterSize(const View& v)
 }
 
 // Its box's top-left at stage (x, y).
+// The meter beside the health: the boost's, or a ship's shield.
+struct SideMeter {
+    float fill;
+    ImU32 color;
+};
+
+std::optional<SideMeter> SideMeterOf(const View& v)
+{
+    if (v.shield) return SideMeter{*v.shield, *v.shield < 0.15F ? theme::Warning : style.boost};
+    if (v.hasBoost) return SideMeter{v.boost, v.boosting ? style.light : v.boost < 0.15F ? theme::Warning : style.boost};
+    return std::nullopt;
+}
+
 void Cluster(const View& v, float x, float y)
 {
     pivotX = x + ClusterLeft(v) * kScale;
@@ -376,8 +389,7 @@ void Cluster(const View& v, float x, float y)
         const Pt wrench = Polar({}, kOuter, wrenchAt);
         if (v.healthMax) Label({wrench.x + 8.0F + kSpacing, wrench.y + 1.0F}, 10.0F, HealthText(*v.health, v.healthMax), color, fo4::Align::Left, true);
     }
-    if (v.hasBoost)
-        Bar(kBoostFrom, kBoostTo, v.boost, v.boosting ? style.light : v.boost < 0.15F ? theme::Warning : style.boost, "damage.energy", kBoostTo + kArcIcon);
+    if (const auto side = SideMeterOf(v)) Bar(kBoostFrom, kBoostTo, side->fill, side->color, "damage.energy", kBoostTo + kArcIcon);
     if (v.hasWeapon) Magazine(v);
     Housing();
 
@@ -746,9 +758,8 @@ std::vector<Meter> Meters(const View& v)
     if (v.health)
         meters.push_back({Meter::Icon::kHealth, *v.health, *v.health * 100.0F <= kFirePercent ? theme::Warning : style.health,
                           HealthText(*v.health, v.healthMax)});
-    if (v.hasBoost)
-        meters.push_back({Meter::Icon::kBoost, v.boost, v.boosting ? style.light : v.boost < 0.15F ? theme::Warning : style.boost,
-                          std::format("{:.0f}%", std::clamp(v.boost, 0.0F, 1.0F) * 100.0F)});
+    if (const auto side = SideMeterOf(v))
+        meters.push_back({Meter::Icon::kBoost, side->fill, side->color, std::format("{:.0f}%", std::clamp(side->fill, 0.0F, 1.0F) * 100.0F)});
     if (v.fuel)
         meters.push_back({Meter::Icon::kFuel, *v.fuel, *v.fuel <= fuel::kLowCharge ? theme::Warning : style.ink,
                           v.pedalling ? i18n::Text("PEDAL") : v.fuelSeconds ? TimeLeft(*v.fuelSeconds) : std::format("{:.0f}%", std::clamp(*v.fuel, 0.0F, 1.0F) * 100.0F)});
@@ -1012,8 +1023,8 @@ ImVec2 Walker(const View& v, float x, float y, bool draw)
             Arc({}, radius, std::min(a + split, a + step - split), std::max(a + split, a + step - split), static_cast<float>(i) < lit * static_cast<float>(count) ? color : style.track, width);
         }
     };
-    if (v.hasBoost) {
-        plates(kBoostRing, kOuterW, -150.0F, -30.0F, 12, std::clamp(v.boost, 0.0F, 1.0F), v.boosting ? style.light : v.boost < 0.15F ? theme::Warning : style.boost);
+    if (const auto side = SideMeterOf(v)) {
+        plates(kBoostRing, kOuterW, -150.0F, -30.0F, 12, std::clamp(side->fill, 0.0F, 1.0F), side->color);
         Icon("hud.ap", Polar({}, kBoostRing, -19.0F), 12.0F, style.boost);
     }
     if (v.hasWeapon && !v.hook) {

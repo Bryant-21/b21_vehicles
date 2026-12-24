@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "vehicles": {
+    "B21_Vehicles.esp|000CE2": {
+      "editor_id": "B21_Veh_SalvageShip",
+      "build_class": "big_boat",
+      "trunk": 600,
+      "health": 6000,
+      "armor": 0.3,
+      "explosion": "Fallout4.esm|023D3B",
+      "fuel_rate": 1.2,
+      "fuel_type": "coolant",
+      "repair": { "steel": 120, "rubber": 6, "oil": 20, "gears": 16, "screws": 40, "circuitry": 4 },
+      "chase_distance": 3200.0,
+      "boat": {
+        "draft": 163.0,
+        "half_beam": 230.0,
+        "half_length": 1240.0,
+        "propeller": [0.0, -1410.0, 62.0],
+        "propeller_spin": { "node": "B21Veh_Propeller", "axis": [0.0, 1.0, 0.0], "rpm": 200.0 },
+        "thrust": 0.8,
+        "top_speed_kmh": 28.0,
+        "turn_deg_per_s": 11.0,
+        "walks": [
+          [[195, -35, 442], [195, -425, 430], [148, -500, 426.1], [148, -868, 425.2], [-148, -868, 425.2], [-148, -500, 426.1], [-195, -425, 430], [-195, -35, 442]],
+          [[170, 500, 387.6], [80, 590, 399.2], [80, 730, 420], [48, 840, 437.4], [-48, 840, 437.4], [-80, 730, 420], [-80, 590, 399.2], [-170, 500, 387.6]]
+        ]
+      },
+      "wreck": "B21_Vehicles.esp|000CE5",
+      "seats": [
+        { "offset": [0.0, 0.0, 0.0] },
+        {
+          "offset": [-2.715, -17.159, -5.135],
+          "facing_deg": -90,
+          "floor": 296.0,
+          "rifle": [-80, 60, 4],
+          "gun": [-60, 60, 8],
+          "rise": 20,
+          "footrest": { "left": [-214, -1164, 296], "right": [-214, -1146, 296] }
+        },
+        {
+          "offset": [2.715, -17.159, -5.135],
+          "facing_deg": 90,
+          "floor": 296.0,
+          "rifle": [-60, 80, 4],
+          "gun": [-60, 80, 4],
+          "rise": 20,
+          "footrest": { "left": [214, -1146, 296], "right": [214, -1164, 296] }
+        },
+        {
+          "offset": [-2.715, -17.945, -5.135],
+          "facing_deg": -90,
+          "floor": 298.5,
+          "rifle": [-70, 70, 4],
+          "gun": [-60, 70, 4],
+          "rise": 20,
+          "footrest": { "left": [-214, -1219, 298.5], "right": [-214, -1201, 298.5] }
+        },
+        {
+          "offset": [2.715, -17.945, -5.135],
+          "facing_deg": 90,
+          "floor": 298.5,
+          "rifle": [-70, 80, 4],
+          "gun": [-60, 80, 4],
+          "rise": 20,
+          "footrest": { "left": [214, -1201, 298.5], "right": [214, -1219, 298.5] }
+        },
+        { "offset": [-1.0, -0.943, -0.517], "stand": true },
+        { "offset": [1.0, -0.943, -0.517], "stand": true },
+        { "offset": [-1.286, -3.515, -0.606], "stand": true },
+        { "offset": [1.286, -3.515, -0.606], "stand": true },
+        { "offset": [-1.286, -15.588, -5.392], "stand": true },
+        { "offset": [1.286, -15.588, -5.392], "stand": true }
+      ],
+      "rider": {
+        "floor": 635.0,
+        "footrest": { "left": [-12, 53, 635.0], "right": [12, 53, 635.0] },
+        "steering": { "node": "SteeringWheel", "axis": [0.0, 1.0, 0.0], "turn_deg": 120.0, "left_hand": [-17.54, 0.0, 10.12], "right_hand": [17.54, 0.0, 10.12], "grip_radius": 1.2 },
+        "lean_deg_per_g": 0.0
+      },
+      "sounds": {
+        "water_idle": { "start_sndr": "B21_Vehicles.esp|000C60", "rtpc": "speed", "throttle_db": [-40, 40] },
+        "water": { "start_sndr": "B21_Vehicles.esp|000C61", "rtpc": "speed", "pitch": [0.8, 1.2], "throttle_db": [40, -40] },
+        "horn": { "start_sndr": "B21_Vehicles.esp|000836" },
+        "motor": { "start_sndr": "Fallout4.esm|062BC7", "rtpc": "rpm" }
+      },
+      "back": true,
+      "wheels": [
+        { "node": "BoatWheelFL", "axle": 0, "steers": true },
+        { "node": "BoatWheelFR", "axle": 0, "steers": true },
+        { "node": "BoatWheelRL", "axle": 1 },
+        { "node": "BoatWheelRR", "axle": 1 }
+      ],
+      "physics": {
+        "chassis": { "mass": 400000.0, "unit_inertia_yaw": 120.0, "unit_inertia_roll": 11.0, "unit_inertia_pitch": 118.0 },
+        "driver_input": { "steer_seconds": 0.6 },
+        "transmission": { "gear_ratios": [1.0] },
+        "wheel": { "radius": 0.3, "width": 0.2, "mass": 20.0 },
+        "suspension": { "suspension_length": 0.2 },
+        "aerodynamics": { "drag_coefficient": 0.0, "lift_coefficient": 0.0, "extra_gravity": [0.0, 0.0, 0.0] },
+        "velocity_damper": { "normal_spin_damping": 0.0, "collision_threshold": 100.0 }
+      }
+    }
+  }
+}

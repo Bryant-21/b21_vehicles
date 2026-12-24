@@ -27,9 +27,9 @@ inline constexpr float kInViewCos = 0.3F;
 // A rider or bike this far from the player, or not in the same place, for this long is removed.
 inline constexpr float kLeftBehind = 10000.0F, kLeftSeconds = 60.0F;
 
-// What the player is in the middle of. `grounded`: on foot or in a ground vehicle.
+// What the player is in the middle of. `grounded`: on foot or in a ground vehicle; `afloat`: in a boat.
 struct Moment {
-    bool commonwealth = false, wastes = false, settlement = false, combat = false, talking = false, grounded = true;
+    bool commonwealth = false, wastes = false, atlantic = false, settlement = false, combat = false, talking = false, grounded = true, afloat = false;
     int level = 1;
 };
 
@@ -39,6 +39,14 @@ inline bool MayManeuver(const Moment& m)
 }
 
 inline bool MayRideIn(const Moment& m) { return (m.commonwealth || m.wastes) && !m.combat && MayManeuver(m); }
+
+// The same for a raider boat, which also comes out to a boat.
+inline bool MaySailIn(Moment m)
+{
+    m.commonwealth |= m.atlantic;
+    m.grounded |= m.afloat;
+    return MayRideIn(m);
+}
 
 inline constexpr float kFlareChance = 0.20F, kEndFight = 15.0F;
 inline constexpr int kFlareBikes = 2, kEdgeTries = 5;
@@ -76,6 +84,8 @@ inline Vec3 FarEdge(Vec3 player, int attempt)
 // `roll`: 0 up to 1.
 inline float WaitOf(float roll) { return kWaitShortest + (kWaitLongest - kWaitShortest) * roll; }
 inline int SizeOf(float roll) { return std::min(kLargest, kSmallest + static_cast<int>(roll * static_cast<float>(kLargest - kSmallest + 1))); }
+// A raider boat's: a driver, and someone to shoot over either side; two more on a ship with more than one deck to walk (Boat::walks).
+inline int CrewOf(float roll, std::size_t decks = 0) { return std::max(3, SizeOf(roll)) + (decks > 1 ? 2 : 0); }
 
 // Whether the `index`th of `count` riders comes on the armed Raider Monowheel: the last of a gang of three or more.
 inline bool OnMonowheel(int index, int count) { return count >= 3 && index == count - 1; }

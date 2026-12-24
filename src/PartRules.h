@@ -3,6 +3,7 @@
 #include "CoSaveReader.h"
 #include "VehicleRules.h"
 
+#include <format>
 #include <limits>
 #include <map>
 #include <unordered_map>
@@ -13,12 +14,18 @@ namespace vehicles::parts {
 
 using Kind = VatsPart::Kind;
 
+// What a broken track takes to mend by itself, and once someone on foot has set to it with this much steel.
+inline constexpr float kTrackSeconds = 60.0F, kTrackByHandSeconds = 5.0F;
+inline constexpr std::uint32_t kTrackSteel = 5;
+
 struct Part {
     float damage = 0;
     bool off = false;
     Kind kind = Kind::kBody;
     // Which side of the model it is on (-1 left, 1 right), set when it comes off.
     std::int8_t side = 0;
+    // Seconds until a broken track is whole again; not saved, so a load starts it over.
+    float mending = kTrackSeconds;
 };
 
 using Damage = std::unordered_map<std::uint32_t, std::map<std::string, Part>>;
@@ -35,7 +42,7 @@ inline bool ReadDamage(auto& serial, std::uint32_t length, Damage& damaged)
         Part part;
         if (!record.Bytes(node.data(), size) || !record.Read(part.damage, off, part.kind, part.side)) return false;
         if (node.contains('\0') || !std::isfinite(part.damage) || part.damage < 0 || off > 1 ||
-            part.kind > Kind::kRotor || part.side < -1 || part.side > 1)
+            part.kind > Kind::kTrack || part.side < -1 || part.side > 1)
             return false;
         part.off = off != 0;
         if (const auto resolved = serial.ResolveFormID(id)) damaged[*resolved][node] = part;
@@ -51,12 +58,18 @@ struct Defaults {
 inline constexpr Defaults DefaultsOf(Kind kind)
 {
     switch (kind) {
+    // One hit that can break it does (PenetrationRules.h BreaksTrack).
+    case Kind::kTrack: return {0.0F, 0.0F};
     case Kind::kWheel: return {65.0F, 0.3F};
     case Kind::kWing: return {70.0F, 0.25F};
     case Kind::kRotor: return {65.0F, 0.2F};
     default: return {90.0F, 0.0F};
     }
 }
+
+// Names of parts, not nodes: a track is where its sprockets and wheels are (TrackBox), and takes its links with it.
+inline constexpr std::string_view kTrackNodes[]{"B21Veh_LeftTrack", "B21Veh_RightTrack"};
+inline bool Tracked(const Config& c) { return !c.tracks.empty() || !c.chains.empty(); }
 
 // Everything VATS offers on a vehicle, the body (the whole model, node "") first: its wheels (not a boat's, hover
 // car's, airship's or tracked vehicle's, which are hidden or under tracks, nor a monowheel's, which is all round its rider), a rotorcraft's rotors, a plane's wings (its
@@ -74,6 +87,14 @@ inline std::vector<VatsPart> PartsOf(const Config& c)
         for (const auto& rotor : c.rotor->rotors) add(rotor.node, Kind::kRotor);
     if (c.plane && std::ranges::none_of(c.vats, [](const VatsPart& p) { return p.kind == Kind::kWing; }))
         for (const auto& aileron : c.ailerons.parts) add(aileron.node, Kind::kWing);
+    if (Tracked(c))
+        for (const float side : {-1.0F, 1.0F}) {
+            VatsPart track{std::string(kTrackNodes[side > 0]), Kind::kTrack};
+            for (const auto& chain : c.chains)
+                if (chain.x * side > 0)
+                    for (int i = 0; i < chain.count; ++i) track.with.push_back(std::format("{}{:02d}", chain.node, i));
+            parts.push_back(std::move(track));
+        }
     for (const auto& part : c.vats) {
         std::erase_if(parts, [&](const VatsPart& p) { return p.node == part.node; });
         parts.push_back(part);
@@ -137,7 +158,40 @@ inline float TyreMiss(const Tyre& tyre, Vec3 centre, Vec3 from, Vec3 to)
     return (across + way * t).Length() / tyre.radius;
 }
 
+// A track in the vehicle's own axes, round every sprocket and wheel it runs over.
+struct TrackBox {
+    Vec3 low{1e9F, 1e9F, 1e9F}, high{-1e9F, -1e9F, -1e9F};
+    bool Any() const { return low.x <= high.x; }
+    void Add(Vec3 centre, float radius, float halfWidth)
+    {
+        low = {std::min(low.x, centre.x - halfWidth), std::min(low.y, centre.y - radius), std::min(low.z, centre.z - radius)};
+        high = {std::max(high.x, centre.x + halfWidth), std::max(high.y, centre.y + radius), std::max(high.z, centre.z + radius)};
+    }
+    float Distance(Vec3 p) const
+    {
+        const auto out = [](float at, float least, float most) { return std::max({least - at, at - most, 0.0F}); };
+        return Vec3{out(p.x, low.x, high.x), out(p.y, low.y, high.y), out(p.z, low.z, high.z)}.Length();
+    }
+    // Where along from -> to (0..1) a shot enters it.
+    std::optional<float> Enters(Vec3 from, Vec3 to) const
+    {
+        float in = 0, out = 1;
+        for (const auto axis : {&Vec3::x, &Vec3::y, &Vec3::z}) {
+            const float start = from.*axis, way = to.*axis - start;
+            if (std::abs(way) < 1e-6F) {
+                if (start < low.*axis || start > high.*axis) return std::nullopt;
+                continue;
+            }
+            const float a = (low.*axis - start) / way, b = (high.*axis - start) / way;
+            in = std::max(in, std::min(a, b));
+            out = std::min(out, std::max(a, b));
+        }
+        return in <= out ? std::optional(in) : std::nullopt;
+    }
+};
+
 // The share of the vehicle's health a part that comes off costs it: a wheel's is less than it took, or three would wreck it.
+// A track costs none: it mends apart from the vehicle.
 inline float LossShare(const VatsPart& part) { return part.kind == Kind::kWheel ? std::min(part.health, 0.1F) : part.health; }
 
 // Whether `taken` damage takes off a part with `share` of a vehicle of `health`.

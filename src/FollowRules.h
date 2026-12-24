@@ -161,6 +161,11 @@ inline std::optional<std::size_t> Choose(std::span<const Candidate> candidates, 
 // `friendNearest`: the nearest of the player and their companions to the target.
 inline bool Bombs(float targetDistance, float friendNearest) { return targetDistance >= kBombFrom && friendNearest >= kBombClear; }
 
+// A bomb in hand goes back: the wind-up takes 3 s, in which the target may die (`targetDistance` 0) or a friend walk up to it.
+// One that came nearer than kBombLeast would be thrown over, at whoever stands behind it.
+inline constexpr float kBombLeast = 1500.0F;
+inline bool PutsBack(float targetDistance, float friendNearest) { return targetDistance < kBombLeast || friendNearest < kBombClear; }
+
 // --- Voice ------------------------------------------------------------------------------------------------
 
 // A line on spotting a new enemy (at least kGap after the last), every 12-25 s in a fight and every 45-90 s otherwise.

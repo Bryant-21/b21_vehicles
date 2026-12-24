@@ -402,6 +402,7 @@ Every field is optional except `wheels` (and an airship has none).
 | `chase_distance` | 650 | game units from the driver to the chase camera |
 | `lean_node` | none | the two-wheeler's lean node |
 | `buildable` | true | false: no build terminal lists it, so it has to be spawned or placed |
+| `spaceship` | false | true: only the Spaceship Terminal (`B21_VehiclesStarfield.esp`) builds and recalls it, on open ground up to 9000 units away |
 | `one` | false | true: the player may own only one; the terminal says "You already have one." while theirs is not wrecked |
 | `flood_depth` | half the vehicle's height (its bounds' top) | game units of water above the origin that flood the vehicle: where its engine takes in air |
 | `wheels` | **required** | 2 to 16 entries, [below](#wheels-1) |
@@ -414,6 +415,8 @@ Every field is optional except `wheels` (and an airship has none).
 | `back` | false | true: companions without a seat ride too, out of sight (a van's cargo space). See `Van.json` |
 | `armor` | 1 (0.25 with a `lean_node`) | the share of its riders' damage the vehicle takes, 0 to 1 |
 | `resist` | `{"ballistic": 0.05, "energy": 0.05, "explosive": 0, "fire": 0, "radiation": 0.25}` | with `bDamageResistances` on (off by default), the share of each kind of hit it stops, -1 to 1 (under 0 it takes more); a key left out keeps its default. `"always": true` applies them with `bDamageResistances` off too (a heavy tank whose armor must hold for every player: `{"always": true, "ballistic": 1, "radiation": 1, "energy": 0, "explosive": 0}` stops bullets, melee and the Gamma Gun, while blasts and energy weapons still hurt it). Ballistic is every physical hit (bullets, melee), explosive a blast's physical damage, energy also electrical; cryo and poison are not resisted. Armor mods stack on top. Tanks: `Tank.json`, military: `APC.json` |
+| `shield` | none | a ship's shield, which takes the hits before its health: `{"strength": 1500, "delay": 6, "recharge_seconds": 12}`. It starts to come back `delay` seconds after the last hit (default 6) and is full `recharge_seconds` later (default 12). The HUD shows it in the boost meter's place. Crashes, hard landings and burning go past it |
+| `ballistics` | none | an armor model that decides which shots get through, [below](#armor-ballistics). Without it every hit costs health, as always |
 | `ram_damage` | 1 | multiplies what it does to people it runs over (spikes: `RaiderMonowheel.json` has 4) |
 | `hop_height` | 0.3; 0.8 with `lean_node` | metres the hop lifts the front wheels, or with `lean_node` (two-wheelers) the whole vehicle; 0 for none |
 | `reorient` | `{ "strength": 10, "damping": 4 }` | how hard the roll-over assist pushes it back upright |
@@ -734,7 +737,9 @@ turret is part of its model: three nodes, each under the one before.
 | `reload_seconds` | Use this in place of `recharge_seconds` for a magazine. Set `shots_per_charge` to the number of rounds. The gun reloads all available rounds together after this many seconds. An empty gun starts immediately. A partial reload starts after two idle seconds and firing cancels it. |
 | `fire_sndr` | Its fire sound. |
 | `stream` | An ARTO shown on every muzzle while it fires, +Y out: a flamethrower's flame. |
+| `penetration` | What its rounds do to an [armor model](#armor-ballistics). Each `warheads` entry can have its own. |
 | `drop` | `true`: a bomb, falling from its muzzle with the vehicle's speed. Shapes under that muzzle are the bomb on its rack: gone once dropped, back with the next round. |
+| `bay` | `true`: a plane's `bay_doors` open while this weapon is selected in the air, as they do for bombs, and shut once another is: a fighter's missiles, fired from under its weapons bay. It fires only once they are all the way open, so not on the ground. |
 | `muzzles` | Nodes in the vehicle's model, fired in turn. A muzzle under `C_Head` aims with the turret, as the tank's two barrels do. `{ "node": …, "recoil": …, "travel": … }` slides a barrel node back as it fires; `"aims": …` names a node the muzzle hangs under, which turns to the aim within the weapon's `aim`; `"spins": …` a cluster of barrels that turns about its Y while it fires. Two muzzles are one gun's fire shared, not two guns'. |
 
 | `crosshair` | The aiming reticle, in first and third person: `"ring"`, `"cross"`, `"cannon"`, `"missile"`, `"flame"`, `"bomb"` or `"dot"`, or a PNG or DDS under `Data` (`"Interface/MyMod/Reticle.png"`, drawn square, as wide as the spread). Without it the weapon's kind picks one: `stream` a flamer's, `drop` a bomb's, `lob` or `guided` a missile's, a `shell`, shells (`warheads`), a magazine or a second or more between shots a cannon's, 0.3 seconds or less between shots a machine gun's cross, anything else the ring. The player's Reticle style setting can draw one style for every gun. |
@@ -762,6 +767,106 @@ A turret that isn't part of the model:
 - `turret.model` loads a turret there: any NIF, or the weapon's own model when absent. `turret.offset` places it, and
   `turret.muzzle_node` names its muzzle.
 - That model turns at its `C_Spine` bone and tilts at `C_Head`. Starfield's REV-8 is built this way.
+
+### Armor (`ballistics`)
+
+A vehicle can have armor plates that decide which shots get through. Rifle fire bounces off, a shell can glance off a
+sloped plate, and a big enough gun goes straight in. It is opt-in: none of the shipped vehicles use it, and a vehicle
+without `ballistics` takes damage as it always has. It needs `bHealth` on.
+
+**The armor model** is a NIF of its own, never drawn and never solid.
+
+1. Copy the vehicle's model in your 3D program and build simple plates over it: a few flat faces a side are enough.
+   Keep the vehicle's origin, axes and scale, with every part (the turret too) where it stands in the vehicle's model.
+2. Make one mesh for each thickness and give each its own name: `Front`, `Sides`, `Rear`, `Turret`.
+3. Export it as a Fallout 4 NIF of plain `BSTriShape` meshes. It needs no collision, materials or skinning.
+4. Name it in the catalog, with each mesh's thickness.
+
+```json
+"ballistics": {
+  "model": "MyMod\\MyTank_Armor.nif",
+  "plates": {
+    "Front":  { "mm": 80 },
+    "Sides":  { "mm": 40 },
+    "Rear":   { "mm": 30, "strength": 0.8 },
+    "Turret": { "mm": 90, "node": "B21Veh_TurretAim" }
+  }
+}
+```
+
+| Plate field | Default | Meaning |
+|---|---|---|
+| `mm` | **required** | thickness in millimetres, measured straight through. Don't add anything for slope: the angle of the mesh does that |
+| `strength` | 1 | the material, against good armor steel: about 0.5 for mild steel, 0.3 for aluminium |
+| `node` | the hull | the node of the vehicle's model the plate moves with |
+
+`model` is a path under `Meshes`. Only the first plate on a shot's way counts, so two plates one behind the other don't add
+up. Both faces of a plate work. A shot that meets no plate does its normal damage: leave gaps on purpose for weak spots,
+such as an open top or a driver's seat.
+
+**What a shot does**
+
+- **It goes through:** its normal damage.
+- **It is stopped:** none. Its impact still shows.
+- **It ricochets:** none, with sparks and a whine. A tank shell flies on as a second shell with half the damage, and can hit
+  something else. Shells and bullets glance off past 70 degrees from straight on, unless they are three times as wide as
+  the plate is thick.
+
+Riders are hit as before: armor covers the vehicle, not a person on an open seat. Explosions, grenades, mines and melee are
+weighed too, and get through thin plates only. Ramming ignores armor. With `bVehiclePartDamage` on, a plate also protects the
+parts behind it.
+
+**What a round goes through** comes from the De Marre formula, from its width, weight and speed when it hits. Shots lose
+speed with distance. These are set already:
+
+| Round | Straight on, close up |
+|---|---|
+| pistols and shotguns | 1 to 6 mm |
+| 5.56, .308 | about 9, 10 mm |
+| .50 | about 20 mm |
+| 2mm EC (Gauss rifle) | 40 mm |
+| missile launcher | 150 mm |
+| 37 mm (APC), 76 mm (Tank) | 81, 143 mm |
+| 90 mm, 120 mm | 183, 316 mm |
+| the gun-launcher's missile | 400 mm |
+| lasers, plasma | 5 to 8 mm |
+| flamers | 1 mm |
+
+Any other gun is judged by its damage: 0.2 mm a point for bullets, 0.15 for energy, 0.08 for blasts, 0.04 for melee.
+
+Set your own with `penetration`, on a `weapons` entry or on one of its `warheads`. For ammo, projectiles and weapons on
+foot, put a top-level `penetration` in any catalog file, keyed by the AMMO, PROJ or WEAP:
+
+```json
+{
+  "penetration": {
+    "MyMod.esp|000810": { "type": "ap", "caliber_mm": 76, "mass_kg": 7, "velocity_ms": 792 },
+    "MyMod.esp|000811": { "type": "heat", "caliber_mm": 90, "penetration_mm": 250 }
+  }
+}
+```
+
+| `type` | How it behaves |
+|---|---|
+| `ap` (default) | a solid shot, by the formula |
+| `apcr`, `apds` | a hard core: goes through more, loses more to slope. Give the core's `caliber_mm` and `mass_kg`, not the shell's |
+| `apfsds` | a long dart; glances off only past 82 degrees |
+| `heat` | the same at any range; needs `penetration_mm`. Fails past 80 degrees |
+| `hesh` | the same at any range, and slope hardly matters; needs `penetration_mm` |
+| `he` | its blast only; needs `penetration_mm` |
+| `energy`, `fire` | needs `penetration_mm` |
+
+`penetration_mm`, straight on at the muzzle, can stand in for the formula on any type. `k` (2000; about 2400 for poorer shot,
+2800 for ball rounds), `n` (1.4; 1.15 for cores and darts) and `ricochet_deg` tune the rest.
+
+**Testing it:** set `sLogLevel = "debug"` under `[General]` in `B21_Vehicles.toml` and shoot the vehicle. Each hit writes one line:
+
+```
+vehicles: 0A000801 plate Front: 80 mm at 34 degrees, 21 m; goes through 107.3 mm: penetrated
+```
+
+`hit where it has no plate` means a gap. The log also names a model that did not load, a mesh missing from `plates`, a
+plate with no mesh, no `mm` or an unknown `node`. Any of those leaves that plate out (or on the hull) and the rest working.
 
 ### Vehicle mods (`Mods/`)
 

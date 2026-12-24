@@ -241,6 +241,11 @@ void Trigger(RE::Actor& rider, bool held, bool reload)
     if (data->ammo && r.loaded == 0) startReload();
 }
 
+void Carry(RE::Actor& rider, bool shown)
+{
+    if (!rider.GetWeaponMagicDrawn()) Show(rider, shown);
+}
+
 ShotMotion Motion(const RE::Actor& rider, bool first)
 {
     const auto found = riders.find(rider.GetFormID());

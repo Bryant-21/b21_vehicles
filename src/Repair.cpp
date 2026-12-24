@@ -15,11 +15,13 @@
 #include "NiBasis.h"
 #include "Owned.h"
 #include "GarageRules.h"
+#include "PartRules.h"
 #include "Pump.h"
 #include "RepairRules.h"
 #include "Settings.h"
 #include "TrailerRules.h"
 #include "FerryRules.h"
+#include "VatsBridge.h"
 #include "Vehicles.h"
 
 #include "fusionframework/Api.h"
@@ -87,23 +89,49 @@ const std::array<RE::BGSComponent*, kParts>& Parts()
     return parts;
 }
 
-// Who a page counts and takes from, in order: a workshop item's settlement workbench, then the player, then B21_Stash's
-// shared stash (TakeSplit); the player alone anywhere else. Scrap given back goes to the first.
+// Who a page counts and takes from, in order (TakeSplit): the settlement's workbench, those its supply lines reach, the
+// player, then B21_Stash's shared stash; the player alone outside a settlement. Scrap given back goes to the first.
 struct Stores {
     std::vector<RE::TESObjectREFR*> holders;
     Stores(RE::TESObjectREFR& holder) : holders{&holder} {}
 };
 
-// A workshop item's settlement workbench: its WorkshopItemKeyword (054BA6) link, which Workshop::GetWorkshop reads.
-// shortcut: only that settlement's own workbench; vanilla also counts the ones its supply lines reach
-// (Workshop::AddOtherContainers, no AE id), so add those when someone misses them.
-RE::TESObjectREFR* Workbench(RE::TESObjectREFR& item)
+// The settlement workbench of a workshop item, by its WorkshopItemKeyword (054BA6) link, which Workshop::GetWorkshop reads;
+// of anything else (a parked vehicle, a wreck), by the build area it stands in.
+RE::TESObjectREFR* Workbench(RE::TESObjectREFR& ref)
 {
     static auto* const keyword = fusionframework::forms::LookupForm<RE::BGSKeyword>(0x054BA6, "Fallout4.esm");
-    auto* bench = keyword ? item.GetLinkedRef(keyword) : nullptr;
-    const auto* base = bench ? bench->GetObjectReference() : nullptr;
-    // A workbench that is no container (a mod's) keeps its storage elsewhere: the player alone then.
-    return base && base->GetFormType() == RE::ENUM_FORM_ID::kCONT ? bench : nullptr;
+    if (auto* linked = keyword ? ref.GetLinkedRef(keyword) : nullptr) return linked;
+    auto* nearest = RE::Workshop::FindNearestValidWorkshop(ref);
+    return nearest && RE::Workshop::IsLocationWithinBuildableArea(*nearest, ref.data.location) ? nearest : nullptr;
+}
+
+RE::TESObjectREFR* StorageOf(RE::TESObjectREFR& bench)
+{
+    static auto* const storage = fusionframework::forms::LookupForm<RE::BGSKeyword>(0x02682F, "Fallout4.esm");
+    const auto isContainer = [](const RE::TESObjectREFR* ref) {
+        const auto* base = ref ? ref->GetObjectReference() : nullptr;
+        return base && base->GetFormType() == RE::ENUM_FORM_ID::kCONT;
+    };
+    if (isContainer(&bench)) return &bench;
+    // A workbench that is no container (a mod's) links its storage by WorkshopLinkContainer, as Workshop::GetWorkshopContainer reads it.
+    auto* linked = storage ? bench.GetLinkedRef(storage) : nullptr;
+    return isContainer(linked) ? linked : nullptr;
+}
+
+// `add` for the storage of each settlement `bench`'s supply lines reach.
+template <class Add>
+void ForSupplyLines(RE::TESObjectREFR& bench, Add&& add)
+{
+    static auto* const settlement = fusionframework::forms::LookupForm<RE::BGSKeyword>(0x0234F1, "Fallout4.esm");  // LocTypeWorkshop
+    auto* location = settlement ? bench.GetCurrentLocation() : nullptr;
+    while (location && !location->HasKeyword(settlement)) location = location->parentLoc;
+    if (!location) return;
+    RE::BSScrapArray<RE::NiPointer<RE::TESObjectREFR>> reached;
+    static REL::Relocation<void (*)(RE::BSScrapArray<RE::NiPointer<RE::TESObjectREFR>>&, RE::BGSLocation*, bool)> collect{ids::WorkshopAddOtherContainers};
+    collect(reached, location, true);
+    for (const auto& storage : reached)
+        if (storage) add(*storage);
 }
 
 // B21_Stash's shared stash (a soft dependency, fusionframework/contracts/B21Stash.h): it feeds vanilla benches through
@@ -120,12 +148,25 @@ Stores AtWorkshopItem(RE::TESObjectREFR& item, RE::PlayerCharacter& player)
     Stores stores{player};
     const auto* stash = StashApi();
     auto* home = FUSIONFRAMEWORK_API_HAS(stash, stashHome) ? stash->stashHome() : nullptr;
-    // A workbench that mirrors the stash shows the home's inventory: counted once, as the home.
-    auto* bench = Workbench(item);
-    if (bench && home && FUSIONFRAMEWORK_API_HAS(stash, isStashMember) && stash->isStashMember(bench)) bench = nullptr;
-    if (bench) stores.holders.insert(stores.holders.begin(), bench);
-    if (home && home != bench) stores.holders.push_back(home);
+    std::vector<RE::TESObjectREFR*> benches;
+    const auto add = [&](RE::TESObjectREFR& storage) {
+        // A workbench that mirrors the stash shows the home's inventory: counted once, as the home.
+        if (home && (&storage == home || (FUSIONFRAMEWORK_API_HAS(stash, isStashMember) && stash->isStashMember(&storage)))) return;
+        if (!std::ranges::contains(benches, &storage)) benches.push_back(&storage);
+    };
+    if (auto* bench = Workbench(item)) {
+        if (auto* storage = StorageOf(*bench)) add(*storage);
+        ForSupplyLines(*bench, add);
+    }
+    stores.holders.insert(stores.holders.begin(), benches.begin(), benches.end());
+    if (home) stores.holders.push_back(home);
     return stores;
+}
+
+// The same for what no workshop placed: a vehicle, a wreck, a ship's terminal.
+Stores StoresAt(RE::TESObjectREFR& ref, RE::PlayerCharacter& player)
+{
+    return Workbench(ref) ? AtWorkshopItem(ref, player) : Stores{player};
 }
 
 // How many of each inventory object `holder` holds outside quest stacks.
@@ -301,7 +342,7 @@ std::vector<Way> Ways(RE::TESObjectREFR& vehicle, RE::PlayerCharacter& player, f
     }
     const auto bill = config->repairBill.value_or(DefaultBill(config->health));
     Way scrap{Method::kScrap};
-    scrap.scrapHeld = ScrapHeld(player);
+    scrap.scrapHeld = ScrapHeld(StoresAt(vehicle, player));
     scrap.plan = ScrapPlan(condition, wreck, bill, scrap.scrapHeld);
     Bill all;
     all.fill(kAll);
@@ -421,7 +462,7 @@ Ingredients ItemsOf(const std::vector<std::pair<FormKey, std::uint32_t>>& items,
     return out;
 }
 
-Ingredients RestoreItems(const RE::TESFurniture& vehicle, RE::PlayerCharacter& player) { return ItemsOf(VehicleConfig(vehicle)->restoreItems, player); }
+Ingredients RestoreItems(const RE::TESFurniture& vehicle, const Stores& stores) { return ItemsOf(VehicleConfig(vehicle)->restoreItems, stores); }
 
 // The material replacements of `swap`, as MaterialKey.
 std::vector<std::string> Replacements(const RE::BGSMaterialSwap* swap)
@@ -482,8 +523,9 @@ menu::Page RestorePage(RE::TESObjectREFR& wreck)
     auto* vehicle = Restorable(wreck);
     if (!player || !vehicle) return {};
     const char* name = vehicle->GetFullName();
+    const auto stores = StoresAt(wreck, *player);
     return {.status = RestoreStatus(name && *name ? i18n::Text(name) : i18n::Text("vehicle")),
-        .options = {DescribeRestore(RestoreCost(*vehicle), ScrapHeld(*player), RestoreItems(*vehicle, *player).needs, GodMode())}};
+        .options = {DescribeRestore(RestoreCost(*vehicle), ScrapHeld(stores), RestoreItems(*vehicle, stores).needs, GodMode())}};
 }
 
 namespace {
@@ -532,8 +574,9 @@ bool RestoreWreck(RE::TESObjectREFR& wreck, std::size_t option)
     if (!player || !vehicle || !data || option != 0) return false;
     const bool free = GodMode();
     const auto cost = RestoreCost(*vehicle);
-    const auto ingredients = RestoreItems(*vehicle, *player);
-    if (!free && !CanRestore(cost, ScrapHeld(*player), ingredients.needs)) return false;
+    const auto stores = StoresAt(wreck, *player);
+    const auto ingredients = RestoreItems(*vehicle, stores);
+    if (!free && !CanRestore(cost, ScrapHeld(stores), ingredients.needs)) return false;
     // A precombined wreck is hidden by FusionFramework's precombined service when the setting asks (its triangles are
     // instances in the cell's merged meshes, its collision part of the cell's one combined physics mesh). Otherwise, or
     // when its collision is not found, the vehicle is set down on clear ground beside it (FindRoom); a boat always is,
@@ -574,9 +617,9 @@ bool RestoreWreck(RE::TESObjectREFR& wreck, std::size_t option)
         return false;
     }
     // Counted a moment ago on this thread: running out part way is a bug, logged; the vehicle stays.
-    if (!free && !TakeScrap(*player, cost)) spdlog::error("vehicles: restore: the player ran out of scrap part way");
+    if (!free && !TakeScrap(stores, cost)) spdlog::error("vehicles: restore: the player ran out of scrap part way");
     for (std::size_t i = 0; i < ingredients.items.size() && !free; ++i)
-        if (const auto need = ingredients.needs[i].need; Take(*player, ingredients.items[i], need) != need)
+        if (const auto need = ingredients.needs[i].need; Take(stores, ingredients.items[i], need) != need)
             spdlog::error("vehicles: restore: the player ran out of {} part way", ingredients.needs[i].label);
     // A restored wreck keeps its colour.
     if (const auto paint = HulkPaintOf(wreck, *vehicle)) garage::SetPaint(*placed, *paint);
@@ -637,8 +680,6 @@ std::uint32_t ComponentHeld(const Stores& stores, const RE::BGSComponent* part)
     return held;
 }
 
-std::uint32_t AcidHeld(RE::PlayerCharacter& player) { return ComponentHeld(player, Acid()); }
-
 // c_Adhesive, for Customize's paint bill (GarageRules.h kPaintAdhesive).
 RE::BGSComponent* Adhesive()
 {
@@ -660,14 +701,14 @@ PrewarBill PrewarCostOf(const RE::TESObjectREFR& vehicle)
     return PrewarCost(config->repairBill.value_or(DefaultBill(config->health)));
 }
 
-std::vector<menu::Need> PrewarNeeds(const PrewarBill& cost, RE::PlayerCharacter& player)
+std::vector<menu::Need> PrewarNeeds(const PrewarBill& cost, const Stores& stores)
 {
     std::uint32_t cans = 0;
-    for (auto* can : PaintCans()) cans += Held(player, can);
-    const auto coolant = Held(player, Coolant());
+    for (auto* can : PaintCans()) cans += Held(stores, can);
+    const auto coolant = Held(stores, Coolant());
     // Coolant scraps to acid: the bottles the bill takes as coolant are not there to scrap.
     const auto* bottle = Coolant() ? Coolant()->As<RE::TESObjectMISC>() : nullptr;
-    const auto acid = AcidHeld(player), reserved = bottle ? std::min(coolant, cost.coolant) * Yield(*bottle, Acid()) : 0;
+    const auto acid = ComponentHeld(stores, Acid()), reserved = bottle ? std::min(coolant, cost.coolant) * Yield(*bottle, Acid()) : 0;
     return {{i18n::Text("Paint"), cost.paint, cans}, {i18n::Text("Acid"), cost.acid, acid - std::min(acid, reserved)}, {i18n::Text("Coolant"), cost.coolant, coolant}};
 }
 
@@ -677,7 +718,7 @@ menu::Page PrewarPage(RE::TESObjectREFR& vehicle)
     const auto index = PrewarIndex(vehicle);
     if (!player || !index) return {};
     return {.status = PrewarStatus(i18n::Text(VehicleConfig(vehicle)->paints[*index].name)),
-        .options = {DescribeRestore({}, {}, PrewarNeeds(PrewarCostOf(vehicle), *player), GodMode(), i18n::Text("Materials"))}};
+        .options = {DescribeRestore({}, {}, PrewarNeeds(PrewarCostOf(vehicle), StoresAt(vehicle, *player)), GodMode(), i18n::Text("Materials"))}};
 }
 
 // Takes the paint cans, acid and coolant and repaints the vehicle pre-war (kept as Customize keeps a paint).
@@ -688,13 +729,14 @@ bool RestorePrewar(RE::TESObjectREFR& vehicle, std::size_t option)
     if (!player || !index || option != 0) return false;
     const bool free = GodMode();
     const auto cost = PrewarCostOf(vehicle);
-    if (!free && !CanRestore({}, {}, PrewarNeeds(cost, *player))) return false;
+    const auto stores = StoresAt(vehicle, *player);
+    if (!free && !CanRestore({}, {}, PrewarNeeds(cost, stores))) return false;
     if (!free) {
         // Counted a moment ago on this thread: running out part way is a bug, logged; the paint is still restored.
         std::uint32_t paint = cost.paint;
-        for (auto* can : PaintCans()) paint -= Take(*player, can, paint);
+        for (auto* can : PaintCans()) paint -= Take(stores, can, paint);
         // Coolant first, or scrapping for acid could take the bottles.
-        const bool coolant = Take(*player, Coolant(), cost.coolant) == cost.coolant, acid = TakePart(*player, Acid(), cost.acid);
+        const bool coolant = Take(stores, Coolant(), cost.coolant) == cost.coolant, acid = TakePart(stores, Acid(), cost.acid);
         if (paint || !acid || !coolant)
             spdlog::error("vehicles: pre-war restore: the player ran out part way");
     }
@@ -775,13 +817,14 @@ menu::Page BuildPage(RE::TESObjectREFR& terminal)
     auto* player = RE::PlayerCharacter::GetSingleton();
     if (!player) return {};
     const auto bays = DockBays(ShipyardShip(terminal));
-    const auto scrap = ScrapHeld(*player);
+    const auto stores = StoresAt(terminal, *player);
+    const auto scrap = ScrapHeld(stores);
     menu::Page out{.status = BaysStatus(bays.free, bays.all)};
     for (const auto* vehicle : openBuilds) {
         const auto* config = VehicleConfig(*vehicle);
-        out.options.push_back(DescribeBuild(BuildName(*vehicle), RestoreCost(*vehicle), scrap, ItemsOf(config->dockBuild, *player).needs, GodMode(),
+        out.options.push_back(DescribeBuild(BuildName(*vehicle), RestoreCost(*vehicle), scrap, ItemsOf(config->dockBuild, stores).needs, GodMode(),
             bays.free > 0));
-        out.options.back().stats = WithAmmo(VehicleStats(*config), *config, *player);
+        out.options.back().stats = WithAmmo(VehicleStats(*config), *config, stores);
     }
     return out;
 }
@@ -794,8 +837,9 @@ bool BuildVertibird(RE::TESObjectREFR& terminal, std::size_t option)
     auto& vehicle = *builds[option];
     const bool free = GodMode();
     const auto cost = RestoreCost(vehicle);
-    const auto ingredients = ItemsOf(VehicleConfig(vehicle)->dockBuild, *player);
-    if (!free && !CanRestore(cost, ScrapHeld(*player), ingredients.needs)) return false;
+    const auto stores = StoresAt(terminal, *player);
+    const auto ingredients = ItemsOf(VehicleConfig(vehicle)->dockBuild, stores);
+    if (!free && !CanRestore(cost, ScrapHeld(stores), ingredients.needs)) return false;
     if (!free && RefusedForPerk(vehicle)) return false;
     const auto* built = BuildDocked(ShipyardShip(terminal), vehicle);
     if (!built) {
@@ -803,9 +847,9 @@ bool BuildVertibird(RE::TESObjectREFR& terminal, std::size_t option)
         return false;
     }
     // Counted a moment ago on this thread: running out part way is a bug, logged; the vehicle stays.
-    if (!free && !TakeScrap(*player, cost)) spdlog::error("vehicles: shipyard: the player ran out of scrap part way");
+    if (!free && !TakeScrap(stores, cost)) spdlog::error("vehicles: shipyard: the player ran out of scrap part way");
     for (std::size_t i = 0; i < ingredients.items.size() && !free; ++i)
-        if (const auto need = ingredients.needs[i].need; Take(*player, ingredients.items[i], need) != need)
+        if (const auto need = ingredients.needs[i].need; Take(stores, ingredients.items[i], need) != need)
             spdlog::error("vehicles: shipyard: the player ran out of {} part way", ingredients.needs[i].label);
     fuel::FillNew(*built);
     return true;
@@ -1787,6 +1831,19 @@ void HealMount(RE::TESObjectREFR& vehicle)
     RE::SendHUDMessage::ShowHUDMessage(i18n::Format("{} healed", garage::DisplayName(vehicle)).c_str(), nullptr, true, true);
 }
 
+void RepairTrack(RE::TESObjectREFR& vehicle)
+{
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player) return;
+    Bill bill{};
+    bill[kSteel] = parts::kTrackSteel;
+    const auto say = [](const std::string& text) { RE::SendHUDMessage::ShowHUDMessage(text.c_str(), nullptr, true, true); };
+    const auto stores = StoresAt(vehicle, *player);
+    if (!GodMode() && (ScrapHeld(stores)[kSteel] < bill[kSteel] || !TakeScrap(stores, bill))) return say(i18n::Text("You need 5 steel to repair the track."));
+    vats::FixTracks(vehicle);
+    say(i18n::Text("Repairing the track"));
+}
+
 void Register()
 {
     // The settlement stand's chest and the traveling trader's.
@@ -1811,6 +1868,9 @@ void Register()
                               RE::SendHUDMessage::ShowHUDMessage(i18n::Text("The vehicle could not be repaired.").c_str(), nullptr, true, true);
                               return false;
                           }});
+    garage::AddMenuEntry({.label = i18n::Text("Repair track (5 steel)"),
+        .shown = [](RE::TESObjectREFR& vehicle) { return !Wrecked(vehicle) && vats::TrackWaits(vehicle); },
+        .chosen = &RepairTrack});
     garage::AddMenuEntry({.label = i18n::Text("Restore"),
         .shown = [](RE::TESObjectREFR& wreck) { return Restorable(wreck) != nullptr; },
         .page = &RestorePage,
@@ -1877,7 +1937,7 @@ bool Apply(RE::TESObjectREFR& vehicle, std::size_t option)
     if (way.method == Method::kScrap) {
         // Ways counted the scrap a moment ago on this thread: running out part way is a bug, logged, and the vehicle
         // is still repaired for what was taken.
-        if (!TakeScrap(*player, way.plan.scrap)) spdlog::error("vehicles: repair: the player ran out of scrap part way");
+        if (!TakeScrap(StoresAt(vehicle, *player), way.plan.scrap)) spdlog::error("vehicles: repair: the player ran out of scrap part way");
     } else {
         // Counted a moment ago: a short take is a bug. What was taken goes back and nothing is repaired.
         std::vector<std::pair<RE::TESBoundObject*, std::uint32_t>> taken;

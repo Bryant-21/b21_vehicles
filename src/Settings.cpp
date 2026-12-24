@@ -136,7 +136,9 @@ std::vector<Category> BuildCategories()
             {"bCompanionShooting", i18n::Text("Companion shooting"), i18n::Text("Companions on open seats, including sidecars, can fire their equipped pistols and two-handed guns at enemies.")},
             {"bFollowerVoice", i18n::Text("Liberty Prime's voice"), i18n::Text("Liberty Prime says his lines now and then while he follows you: on spotting enemies, in a fight and when idle.")},
             {"bRaiderEncounters", i18n::Text("Raider encounters"), i18n::Text("Raider gangs can ride in on motorcycles and armed monowheels in the Commonwealth. Turn this off to make active riders dismount.")},
-            {"bVehiclePartDamage", i18n::Text("Vehicle part damage"), i18n::Text("Shots can knock off wheels, wings and rotors, including yours. VATS can target driven vehicles and their parts. Repair the vehicle to restore parts. Requires vehicle health.")},
+            {"bVehiclePartDamage", i18n::Text("Vehicle part damage"), i18n::Text("Shots can knock off wheels, wings and rotors, including yours, and shells can break a tank's tracks. VATS can target driven vehicles and their parts. Repair the vehicle to restore parts. Requires vehicle health.")},
+            {"sTrackRepair", i18n::Text("Track repair"), i18n::Text("How a tank's broken track is fixed. By hand: get out and choose Repair track in the vehicle menu, for 5 steel. Automatic: it is whole again after a minute. Requires vehicle part damage."),
+                Choices{{"both", i18n::Text("Both")}, {"hand", i18n::Text("By hand")}, {"timed", i18n::Text("Automatic")}}},
             {"bAmmo", i18n::Text("Limited ammo"), i18n::Text("Vehicle guns take ammunition from your inventory. Turn off for unlimited ammunition.")},
             {"bTankShells", i18n::Text("Tank shells"), i18n::Text("Tank and APC cannons fire 37, 76, 90 or 120 mm shells and the tank's gun-launcher fires missiles. Weapon vendors sell them now and then and military wrecks sometimes hold them. Turn off to fire cannonballs.")},
             {"fRamDamage", i18n::Text("Ram damage"), i18n::Text("Scale damage when you run someone over. Heavy vehicles hit harder than bikes. At zero a hit only knocks them down."), Range{0, 5, "%.2fx"}},
@@ -661,6 +663,7 @@ Settings Read(const Document& document)
     settings.raiderBikers = document.GetBool("Vehicles", "bRaiderEncounters", kRaiderBikersDefault);
     settings.raiderFlares = document.GetBool("Vehicles", "devRaiderFlares", false);
     settings.vehicleParts = document.GetBool("Vehicles", "bVehiclePartDamage", kVehiclePartsDefault);
+    settings.trackRepair = document.GetString("Vehicles", "sTrackRepair", "both");
     settings.passengerGuns = document.GetBool("Vehicles", "bCompanionShooting", kPassengerGunsDefault);
     settings.followerVoice = document.GetBool("Vehicles", "bFollowerVoice", true);
     settings.vehicleHealthBar = document.GetBool("Vehicles", "bEnemyVehicleHealthBar", kVehicleHealthBarDefault);
@@ -725,26 +728,30 @@ std::atomic<std::uint8_t> hudScheme{};
 std::atomic<std::uint32_t> hudHighlight{};
 std::atomic<bool> hudWhite{};
 
-// The HUD asks every frame. ReadFile, not LoadPluginToml, which warns on every read while Fusion HUD is absent.
+// ReadFile, not LoadPluginToml, which warns on every read while Fusion HUD is absent.
+void ReadUnits()
+{
+    const auto text = fusionframework::config::ReadFile(fusionframework::config::PluginTomlPath("FusionHUD"));
+    const auto doc = Document::TryParse(text ? std::string_view(*text) : std::string_view{});
+    imperial = text && vehicles::ImperialUnits(doc.GetString("Status", "sDistanceUnits", "metric"));
+}
+
+// The HUD asks every frame.
 void ReadFusionHud()
 {
     static std::atomic<std::int64_t> next{};
     const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
     if (now < next.load(std::memory_order_relaxed)) return;
     next = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::seconds(1)).count();
-    // A stat a second: the file is read and parsed only when it changed (gamestyle::Saved keeps its own cache).
-    static std::atomic<std::int64_t> readAt{};
-    const auto path = fusionframework::config::PluginTomlPath("FusionHUD");
-    std::error_code error;
-    const auto written = std::filesystem::last_write_time(path, error).time_since_epoch().count();
-    if (error) {
-        readAt = 0;
-        imperial = false;
-    } else if (readAt.exchange(written) != written) {
-        const auto text = fusionframework::config::ReadFile(path);
-        const auto doc = Document::TryParse(text ? std::string_view(*text) : std::string_view{});
-        imperial = text && vehicles::ImperialUnits(doc.GetString("Status", "sDistanceUnits", "metric"));
-    }
+    // Reading a file can take a second while the disk is busy loading what the vehicle drives into.
+    static std::atomic<bool> reading{};
+    static std::atomic<std::uint64_t> seen{~0ull};
+    const auto revision = fusionframework::config::Revision();
+    if (seen != revision && !reading.exchange(true)) std::thread([revision] {
+        seen = revision;
+        ReadUnits();
+        reading = false;
+    }).detach();
     const auto style = fusionui::gamestyle::Saved();
     const auto family = fusionui::modern::appearance::FamilyName(fusionui::gamestyle::Current().family);
     if (const auto game = ui::GameOf(family); hudGame.exchange(game) != game)

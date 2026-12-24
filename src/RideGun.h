@@ -30,6 +30,8 @@ ShotMotion Motion(const RE::Actor& rider, bool first);
 // While a two-handed gun is up: how it is held, and where its shot, bolt or reload has it.
 std::optional<longgun::Hold> Stock(const RE::Actor& rider);
 longgun::Motion Handling(const RE::Actor& rider);
+// Someone on their feet with their weapon holstered carries it in the hand, where their clip has it (`shown`), or not.
+void Carry(RE::Actor& rider, bool shown);
 // The rider is off the seat: the pistol goes back out of sight, where the engine keeps a holstered weapon.
 void Release(RE::Actor& rider);
 }
