@@ -8,6 +8,8 @@
 #include <string_view>
 
 namespace vehicles::settings {
+// Data/F4SE/Plugins/B21_Vehicles.toml, written from the shipped defaults when missing.
+fusionframework::config::Store& Store();
 // Every [Vehicles] setting, read the same at the start of the game and on a change in the page.
 Settings Read(const fusionframework::config::Document& document);
 // [General] sLogLevel.

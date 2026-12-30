@@ -7,6 +7,7 @@ struct RailEngine {
     bool (*read)(std::uint32_t, B21RailState*);
 };
 std::map<std::uint32_t, RailEngine> trains;
+bool IsTrain(std::uint32_t vehicle) { return trains.contains(vehicle); }
 B21RailHandlers railHandlers{};
 B21RailLights railLights{};
 

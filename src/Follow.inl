@@ -127,11 +127,7 @@ bool Warp(Follower& f, RE::TESObjectREFR& ref, RE::PlayerCharacter& player)
     const bool here = ref.Get3D() && from && SamePlace(*from, *cell);
     if (here) MoveParked(ref, *d.config, at, {0, 0, heading});
     else {
-        // Its light is a reference of its own, which would stay behind: MoveHeadlight places it again there.
-        {
-            const std::scoped_lock guard(lightsLock);
-            if (const auto found = lit.find(ref.GetFormID()); found != lit.end()) RemoveLight(std::exchange(found->second, 0));
-        }
+        LeaveLight(ref);
         MoveInto(ref, *cell, at, {0, 0, heading});
         f.warpWait = kWarpWait;
     }
@@ -141,8 +137,8 @@ bool Warp(Follower& f, RE::TESObjectREFR& ref, RE::PlayerCharacter& player)
     return true;
 }
 
-// The player's nearest enemy in its sight (follow::Choose), kept while not much farther than the nearest.
-RE::ObjectRefHandle FollowTarget(Follower& f, RE::PlayerCharacter& player, RE::TESObjectCELL& cell, Vec3 eyes)
+// The player's nearest enemy in its sight (follow::Choose), kept while not much farther than the nearest or a bomb is meant for it.
+RE::ObjectRefHandle FollowTarget(Follower& f, RE::PlayerCharacter& player, RE::TESObjectCELL& cell, Vec3 eyes, bool throwing)
 {
     auto* lists = RE::ProcessLists::GetSingleton();
     if (!lists) return {};
@@ -167,7 +163,7 @@ RE::ObjectRefHandle FollowTarget(Follower& f, RE::PlayerCharacter& player, RE::T
         if (actor->GetHandle() == f.target) current = candidates.size();
         candidates.push_back(candidate);
     }
-    const auto chosen = follow::Choose(candidates, current);
+    const auto chosen = follow::Choose(candidates, current, throwing);
     return chosen ? seen[*chosen].second->GetHandle() : RE::ObjectRefHandle{};
 }
 
@@ -249,15 +245,18 @@ void Following(RE::PlayerCharacter& player, float delta)
 
     const auto* w = d.walking ? &*d.walking : nullptr;
     const Vec3 eyes = w ? ToVec(w->root->world.translate) + FromNi(w->root->world.rotate).Apply(w->eye) : origin + kUp * 800.0F;
+    const bool throws = w && mech::WindsUp(w->walker, *d.assets->rig);
     bool spotted = false;
     if ((f.scan -= delta) <= 0) {
         f.scan = kTargetScanSeconds;
         const bool had = static_cast<bool>(f.target.get());
-        f.target = f.stopping ? RE::ObjectRefHandle{} : FollowTarget(f, player, *cell, eyes);
+        f.target = f.stopping ? RE::ObjectRefHandle{} : FollowTarget(f, player, *cell, eyes, throws);
         spotted = !had && f.target.get();
     }
     const auto target = ActorOf(f.target);
     const auto aim = target && !target->IsDead(false) ? std::optional{BodyMiddle(*target)} : std::nullopt;
+    // What the target of a throw hides behind: the bomb flies nearly level and may burst there.
+    const auto cover = throws && aim ? gunfire::Pick(cell, eyes, *aim, false) : std::nullopt;
 
     const follow::Situation s{distance, to.z, std::remainder(Heading(to) - ref->data.angle.z, 2.0F * kPi), w ? w->stop : mech::Stop::kNone,
                               BoostsUp(*d.config), d.boostMeter.charge, w && w->jet.airborne};
@@ -268,7 +267,7 @@ void Following(RE::PlayerCharacter& player, float delta)
     d.keys.stickX = orders.turn;
     d.boostHeld = orders.run;
     d.orders->aim = aim;
-    d.fireDown = aim.has_value();
+    d.fireDown = aim && !cover;
     if (d.walking) {
         // The key itself: let go before it lights, Jetpack::Press would stomp.
         d.walking->jet.key.Press(orders.jet);
@@ -277,13 +276,17 @@ void Following(RE::PlayerCharacter& player, float delta)
         const auto hurled = HurledGun(d);
         const bool bombReady = hurled && d.power[*hurled].cooldown <= 0.0F &&
                             (GodMode() || ammo::Loaded(d.power[*hurled].charge, ammo::Capacity(d.assets->guns[*hurled].config)) > 0);
-        const bool throws = d.walking->walker.hurl.has_value();
+        const Vec3 burst = aim ? eyes + (*aim - eyes) * cover.value_or(1.0F) : origin;
         float nearest = 0;
         if (aim && (throws || (bombReady && f.bomb <= 0))) {
-            nearest = (*aim - ToVec(player.data.location)).Length();
-            for (const auto* other : FindCompanions(d, player)) nearest = std::min(nearest, (*aim - ToVec(other->data.location)).Length());
+            const auto clear = [&](const RE::Actor& who) {
+                const Vec3 at = ToVec(who.data.location);
+                return std::min((*aim - at).Length(), (burst - at).Length());
+            };
+            nearest = clear(player);
+            for (const auto* other : FindCompanions(d, player)) nearest = std::min(nearest, clear(*other));
         }
-        if (throws) d.walking->lowerAsked = follow::PutsBack(aim ? std::hypot(aim->x - origin.x, aim->y - origin.y) : 0.0F, nearest);
+        if (throws) d.walking->lowerAsked = follow::PutsBack(std::hypot(burst.x - origin.x, burst.y - origin.y), nearest);
         else if (aim && bombReady && f.bomb <= 0 && follow::Bombs((*aim - origin).Length(), nearest)) {
             d.walking->hurlAsked = true;
             f.bomb = kBombSeconds;

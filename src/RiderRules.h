@@ -60,6 +60,8 @@ inline constexpr float kChestDrop = 7.0F, kArmBend = 0.95F;
 // first-person skeleton's own 20). kChestDrop under low grips (bars, a tiller) would put them 30-50 under the eye and
 // bend the wrists 50-100 degrees.
 inline constexpr float kSeatedEye = 91.7F, kShoulderUnderEye = 20.0F;
+// The first-person eye the engine gave a rider standing at `rider`, over `seat` instead: as far out sideways, at the seated height.
+inline Vec3 EyeOverSeat(Vec3 eye, Vec3 rider, Vec3 seat) { return {eye.x + seat.x - rider.x, eye.y + seat.y - rider.y, seat.z + kSeatedEye}; }
 // The engine holds the first-person eye straight over the player however the seat leans. Moved by this (world axes) the
 // player has it where a seat whose up is `up` carries the head.
 inline Vec3 UnderLeaningEye(Vec3 up) { return (up - kUp) * kSeatedEye; }

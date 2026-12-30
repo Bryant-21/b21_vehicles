@@ -295,6 +295,9 @@ inline bool Planted(Gait gait) { return gait == Gait::kStomp || gait == Gait::kS
 // The bomb is back where the throw took it from.
 inline bool PutBack(const Walker& w, const Rig& rig) { return !w.hurl || (w.lowers && *w.hurl < MarkAt(*rig.Named("throw"), "weaponAttach.0")); }
 
+// The throw still has the bomb to let go.
+inline bool WindsUp(const Walker& w, const Rig& rig) { return w.hurl && !w.lowers && *w.hurl <= MarkAt(*rig.Named("throw"), "weaponFire.0"); }
+
 inline bool Busy(const Walker& w) { return Planted(w.gait) || w.hurl; }
 
 inline bool Paced(Gait gait) { return gait == Gait::kTrot || gait == Gait::kCanter || gait == Gait::kRun; }
@@ -432,7 +435,7 @@ inline Motion Step(Walker& w, const Rig& rig, const Mech& m, Wish wish, float de
     }
 
     if (wish.hurl && !Busy(w)) w.hurl = 0.0F, w.lowers = false;
-    if (wish.lower && w.hurl && *w.hurl <= MarkAt(*rig.Named("throw"), "weaponFire.0")) w.lowers = true;
+    if (wish.lower && WindsUp(w, rig)) w.lowers = true;
 
     const bool turns = w.gait == Gait::kLeft || w.gait == Gait::kRight;
     // The gallop's slide lasts as long as its speed does: the clip's own is over in a third of that.

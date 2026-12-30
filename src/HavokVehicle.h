@@ -394,6 +394,36 @@ struct VehicleObjects {
     float parkedSeconds = 0.0F, parkedZ = 0.0F;
 };
 
+// What a vehicle built again on the move would lose: a new one starts in first gear, and its first step picks the gear by
+// the wheels' spin of the step before.
+struct Running {
+    std::int8_t gear = 0;
+    bool reversing = false;
+    float rpm = 0;
+    float spin[kMaxWheels]{}, noSlipSpin[kMaxWheels]{};
+};
+
+inline Running RunningOf(const VehicleObjects& o)
+{
+    Running r{o.instance.currentGear, o.instance.isReversing, o.instance.rpm};
+    for (std::size_t i = 0; i < kMaxWheels; ++i) {
+        r.spin[i] = o.wheelsInfo[i].spinVelocity;
+        r.noSlipSpin[i] = o.wheelsInfo[i].noSlipIdealSpinVelocity;
+    }
+    return r;
+}
+
+inline void KeepRunning(VehicleObjects& o, const Running& r)
+{
+    o.instance.currentGear = r.gear;
+    o.instance.isReversing = r.reversing;
+    o.instance.rpm = r.rpm;
+    for (std::size_t i = 0; i < kMaxWheels; ++i) {
+        o.wheelsInfo[i].spinVelocity = r.spin[i];
+        o.wheelsInfo[i].noSlipIdealSpinVelocity = r.noSlipSpin[i];
+    }
+}
+
 struct Vtables {
     const void *instance, *data, *driverInput, *status, *steering, *engine, *transmission, *brake, *suspension, *aerodynamics,
         *velocityDamper, *wheelCollide, *rayCastWheelCollide;

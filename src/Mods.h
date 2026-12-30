@@ -34,7 +34,7 @@ bool Pending(const RE::TESObjectREFR& vehicle);
 // The existing nearby-reference pass also sees scriptless poles, which can skip TESObjectLoadedEvent.
 void ObserveCloth(RE::TESObjectREFR& ref);
 // Each frame (main thread), before garage::Update paints: puts the mods' parts on vehicles whose 3D (re)loaded.
-void Update();
+void Update(float delta);
 void ResetModels();
 // Puts `ids`' parts on a model that has never been drawn (the garage's preview) of the vehicle `own` is the config of.
 void DressModel(RE::NiAVObject& model, const Config& own, const std::vector<std::string>& ids);

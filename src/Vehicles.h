@@ -61,6 +61,8 @@ struct Settings {
     float criticalFire = 0.25F;
     // The share of the rads a rider in an `enclosed` vehicle is spared (Shelter.h).
     float shelterRadiation = 0.5F;
+    // Alcohol makes the player steer worse (DrinkRules.h).
+    bool drunkDriving = false;
     // How loud a honk is to the AI: a kHornAlerts level (VehicleRules.h).
     std::string hornAlert = "loud";
     // Scales every catalog's rider.looseness: 0 holds the riders stiff (RiderRules.h Sway).
@@ -160,12 +162,16 @@ fusionframework::cosave::Handler FollowCoSave();
 void SetFollowVoice(bool on);
 // The raider gang about, and the time to the next.
 fusionframework::cosave::Handler GangCoSave();
+// The vehicles the player ordered companions into.
+fusionframework::cosave::Handler TeamOrdersCoSave();
 fusionframework::cosave::Handler TraderCoSave();
 
 // The aircraft docked to airships and carriers.
 fusionframework::cosave::Handler MooringsCoSave();
 // The ferries' ramps and the vehicles parked aboard them.
 fusionframework::cosave::Handler FerriesCoSave();
+// The vehicles tow trucks have on their hooks.
+fusionframework::cosave::Handler TowsCoSave();
 
 // --- The airship's shipyard (its terminal aboard; main thread) ---
 bool IsShipyard(const RE::TESObjectREFR& ref);
@@ -277,6 +283,8 @@ std::optional<UnstuckPlace> FindUnstuck(RE::TESObjectREFR& ref, Vec3 origin, flo
 // The same search for a `base` not yet placed, round `origin` in `cell`. `openSky`: nor any roof over it, as a hollow building is
 // room too when its walls stand clear of the box.
 std::optional<UnstuckPlace> FindRoom(RE::TESObjectCELL& cell, const RE::TESBoundObject& base, Vec3 origin, float heading, bool openSky = false);
+// Where a boat floats nearest to `origin`, within a reset's reach; none without water deep and clear enough there.
+std::optional<Vec3> NearestWater(RE::TESObjectCELL& cell, const RE::TESFurniture& boat, Vec3 origin, float heading);
 // Where a restored wreck's vehicle goes beside the precombined hulk at `origin`, round `player` first (ChooseRoomBeside);
 // `stats` says why not.
 std::optional<UnstuckPlace> FindRoomBeside(RE::TESObjectCELL& cell, const RE::TESFurniture& vehicle, Vec3 origin, float heading, Vec3 player, GroundSearch& stats);

@@ -220,8 +220,10 @@ private:
         rows_.SetVisibleRows(kPageRows);
         rows_.SetCount(count);
         if (nav.dy != 0) rows_.Move(nav.dy, true);
-        const float rows = static_cast<float>(rows_.Last() - rows_.First()) * kPitch;
-        const float x = PageX(), top = OpenBox(x, kPageW, view_.entries[static_cast<std::size_t>(entry)].label, rows);
+        const float rows = static_cast<float>(rows_.Last() - rows_.First()) * kPitch, note = view_.rowsNote.empty() ? 0.0F : kNeedPitch;
+        const float x = PageX(), top = OpenBox(x, kPageW, view_.entries[static_cast<std::size_t>(entry)].label, rows + note);
+        if (note > 0.0F)
+            draw::Text(x + kInset + 12.0F, top + rows + 4.0F, kNote, view_.rowsNote, draw::Fade(theme::MenuInk(), 0.8F), fo4::Align::Left, false, kPageW - 2 * kInset - 24.0F);
         for (int row = rows_.First(); row < rows_.Last(); ++row) {
             auto& r = view_.rows[static_cast<std::size_t>(row)];
             const Rect box{x + kInset, top + static_cast<float>(row - rows_.First()) * kPitch, kPageW - 2 * kInset, kRowH};

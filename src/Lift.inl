@@ -11,6 +11,18 @@ struct Resting {
     bool onVehicle = false, afloat = false;
 };
 
+// On a tow truck's hook (Tow.inl).
+struct TowState {
+    std::uint32_t truck = 0;
+    tow::Towed towed;
+    bool down = false;
+    float still = 0, fetchIn = 0;
+    std::optional<Vec3> lastTruck;
+    RE::NiPointer<RE::NiAVObject> truckRoot, root;
+    // Its rolling wheels and how they were turned.
+    std::vector<std::pair<RE::NiPointer<RE::NiAVObject>, Basis>> wheels;
+};
+
 struct Lifted {
     std::uint32_t vehicle = 0;
     // The saucer whose beam has it: it can only be left once it stands, which is on top of its load (Pinned).
@@ -35,8 +47,9 @@ struct Lifted {
     // A save set its bodies on the ground: the next move warps them back instead of sweeping them up there.
     bool warp = false;
     FallingWreck parts;
+    std::optional<TowState> tow;
 };
-// Main thread only, one held at most. Not saved: a save has them standing on the ground (StandLifted).
+// Main thread only, one held at most. A towed one is not `held`: it needs no driver. Not saved: a save has them standing on the ground (StandLifted).
 std::vector<Lifted> lifted;
 
 bool IsLifted(const RE::TESObjectREFR& ref) { return std::ranges::contains(lifted, ref.GetFormID(), &Lifted::vehicle); }
@@ -128,8 +141,8 @@ bool HoldsUp(const RE::TESObjectREFR& self, RE::TESObjectREFR* under)
     return vehicle != &self && !config->airship && !config->mech && !PlayerDrives(*vehicle) && !NpcDriven(*vehicle) && !MooringOf(*vehicle) && !IsLifted(*vehicle);
 }
 
-// Where `ref` would stand or float if it were let go at `at`.
-std::optional<Resting> RestOf(RE::TESObjectREFR& ref, const Config& config, Vec3 at, float heading)
+// Where `ref` would stand or float if it were let go at `at`; not on the truck that tows it.
+std::optional<Resting> RestOf(RE::TESObjectREFR& ref, const Config& config, Vec3 at, float heading, const RE::TESObjectREFR* towTruck = nullptr)
 {
     constexpr float kDeepest = 100000.0F;
     auto* cell = ref.GetParentCell();
@@ -140,7 +153,7 @@ std::optional<Resting> RestOf(RE::TESObjectREFR& ref, const Config& config, Vec3
     bool onVehicle = false;
     const auto ground = [&](float x, float y, float top) -> std::optional<float> {
         const Vec3 over = at + yaw.Apply({x, y, 0});
-        const auto hit = PickSolid(*cell, over + kUp * top, over - kUp * kDeepest, [&](RE::TESObjectREFR* under) { return !HoldsUp(ref, under); });
+        const auto hit = PickSolid(*cell, over + kUp * top, over - kUp * kDeepest, [&](RE::TESObjectREFR* under) { return !HoldsUp(ref, under) || (towTruck && VehicleOf(under) == towTruck); });
         if (!hit) return std::nullopt;
         // A ferry's deck is ground.
         auto* under = VehicleOf(hit->second);
@@ -455,11 +468,14 @@ bool StepLifted(Lifted& l, float delta)
     return false;
 }
 
+void StepTows(float delta);
+
 void StepLifts(float delta)
 {
+    StepTows(delta);
     // Moved out: a step that sets one down or lets a wreck fall looks in `lifted` itself.
     for (auto& l : std::exchange(lifted, {}))
-        if (!StepLifted(l, delta)) lifted.push_back(std::move(l));
+        if (l.tow || !StepLifted(l, delta)) lifted.push_back(std::move(l));
 }
 
 // Before a save: each stands in it where it would come to rest, so one saved in the air loads on the ground, whatever loads it.
@@ -470,7 +486,8 @@ void StandLifted()
     for (auto& l : kept) {
         auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(l.vehicle);
         if (!ref || ref->IsDeleted() || !ref->Get3D() || l.down) continue;
-        if (const auto rest = RestOf(*ref, *ConfigOf(ref), l.falling ? l.fall.at : l.stand.at, l.stand.heading)) l.rest = *rest;
+        if (const auto rest = RestOf(*ref, *ConfigOf(ref), l.falling ? l.fall.at : l.stand.at, l.stand.heading, l.tow ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(l.tow->truck) : nullptr))
+            l.rest = *rest;
         SetDown(l, *ref, *ConfigOf(ref));
         l.warp = true;
     }

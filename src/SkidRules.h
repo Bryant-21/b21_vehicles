@@ -424,6 +424,9 @@ inline std::uint16_t SquealAttenuation(float intensity)
 inline float SquealPitch(float intensity) { return 1.0F + 0.35F * std::clamp(intensity, 0.0F, 1.0F); }
 // Below this a skid is silent and throws no dirt.
 inline constexpr float kAudible = 0.1F;
+// The squeal plays on this long after the last skid: a wheel that hops crosses kAudible many times a second, and a loop
+// started again each time hammers.
+inline constexpr float kSquealSeconds = 0.4F;
 // Seconds between the dirt one skidding wheel throws on soft ground.
 inline constexpr float kDirtSeconds = 0.25F;
 }

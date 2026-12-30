@@ -86,22 +86,24 @@ struct AttachedCloth {
         }
     }
 
-    void Update(RE::TESObjectREFR& ref, bool active)
+    void Update(RE::TESObjectREFR& ref, bool active, float delta)
     {
         auto* cell = ref.GetParentCell();
         auto* physics = active && cell && cell->IsAttached() && model->parent && !ref.IsDisabled() ? cell->GetbhkWorld() : nullptr;
         if (auto* root = physics ? ref.Get3D() : nullptr) RefreshBounds(*root);
         auto* target = physics ? physics->m_clothWorld.get() : nullptr;
+        if (target && wind) wind->ride.Follow(cloth::Place(*model), delta);
         if (world == target) return;
         world = target;
         const bool canvas = path == kCanvasModel;
         const bool mane = model->name == kManeRoot;
         if (world && !data) {
-            // CreateInstance adds the game's wind action. It subtracts each particle's velocity from the air
-            // velocity, so the vehicle's moving anchors already supply the headwind and it dies away at rest.
+            // CreateInstance adds the game's wind action. A flag has its own in its place, a mane its rider's hair's on top.
             const RE::BSFixedString bone(mane ? "Cloth_BN_B21_Mane_A_001" : canvas ? "Cloth_BN_B21_Truck_A_001" : "Cloth_BN_B21_Flag_A_001");
             if (model->GetObjectByName(bone)) data = cloth::Create(*model, path.c_str());
             if (!data) return spdlog::warn("vehicles: {:08X} keeps {} static, missing or invalid cloth rig", ref.GetFormID(), path);
+            if (mane) wind = cloth::Own<cloth::HairWind>(*data, ref.GetFormID());
+            else if (!canvas) wind = cloth::Own<cloth::FlagWind>(*data, ref.GetFormID());
         }
         if (data) {
             cloth::SetWorld(data, world);
@@ -112,6 +114,7 @@ struct AttachedCloth {
     RE::NiPointer<RE::NiNode> model;
     std::string path;
     RE::BSClothExtraData* data = nullptr;
+    cloth::FlagWind* wind = nullptr;  // Owned by `data`.
     RE::hclBSWorld* world = nullptr;
 };
 
@@ -577,7 +580,7 @@ void ResetModels()
     dressed.clear();
 }
 
-void Update()
+void Update(float delta)
 {
     {
         const std::unique_lock guard(lock);
@@ -599,13 +602,13 @@ void Update()
         return !ref || ref->IsDeleted();
     });
     for (const auto& [vehicle, trailer] : Trailers()) DressTrailer(*vehicle, *trailer);
-    std::erase_if(embeddedCloth, [](const auto& entry) {
+    std::erase_if(embeddedCloth, [delta](const auto& entry) {
         auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(entry.first);
         auto* root = ref && !ref->IsDeleted() ? ref->Get3D() : nullptr;
         auto* parent = entry.second->model->parent;
         while (parent && parent != root) parent = parent->parent;
         if (!root || !parent) return true;
-        entry.second->Update(*ref, true);
+        entry.second->Update(*ref, true, delta);
         return false;
     });
     if (!any.load(std::memory_order_relaxed)) return;
@@ -647,7 +650,7 @@ void Update()
     for (const auto& [id, d] : dressed) {
         if (d.cloths.empty()) continue;
         if (auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id))
-            for (const auto& part : d.cloths) part->Update(*ref, !Wrecked(*ref));
+            for (const auto& part : d.cloths) part->Update(*ref, !Wrecked(*ref), delta);
     }
 }
 

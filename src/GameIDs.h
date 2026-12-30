@@ -36,12 +36,19 @@ inline constexpr REL::VariantID PhysicsStepCount{ 1163732, 2704764 };
 // bhkCharacterController::SetCollisionGroup(uint): the controller's filter group, on its body and its shape's
 // per-part filters. Actor::InitHavok calls it. OG 0x1D98E10, AE 0x18955E0; same body.
 inline constexpr REL::VariantID CharacterControllerSetCollisionGroup{ 801609, 2278192 };
+// NavMeshMovement::Move(Actor&, const NiPoint3& at, const NiPoint3& move, SIT_SLEEP_STATE), returns MOVE_RESULTS (1: not moved
+// here, and its only caller Actor::Move goes on to the character controller). OG 0xDC85A0, AE 0xCB4A10; same body.
+inline constexpr REL::VariantID NavMeshMovementMove{ 1226930, 2230573 };
 // TESObjectREFR::UpdateParentCell(): re-cells a reference from data.location (TESDataHandler::SelectCell ->
 // TESObjectCELL::AddReference). Same body.
 inline constexpr REL::VariantID UpdateParentCell{ 1080481, 2201170 };
 // TESObjectCELL::AddReference(TESObjectREFR*, bool onTop): takes the reference out of its own cell first. OG 0x3DF920,
 // AE 0x4E8AF0 (the call in the handle overload UpdateParentCell uses).
 inline constexpr REL::VariantID CellAddReference{ 128520, 2200618 };
+// TESObjectCELL::QueueAttachChild(TESObjectREFR*, NiNode* parent, bool multiBoundTest), static: hangs the reference's 3D
+// under `parent` at the next attach, in place of any attach still queued for it. OG 0x3E1000, AE 0x4EA820 (the call in
+// FOIslandActivationListener::ReferenceActivated).
+inline constexpr REL::VariantID CellQueueAttachChild{ 903730, 2200621 };
 // Projectile::Launch(BSPointerHandle<Projectile>* out, const ProjectileLaunchData&): every projectile (weapons,
 // spells, explosions) starts here. OG 0xFCA260, AE 0xE421E0 (the call in TESObjectWEAP::Fire after
 // AimModel::CalculateFireVecs). Same body: projectile-type switch on flags & 0x7F0000, ProjectileLaunchData offsets
@@ -73,6 +80,9 @@ inline constexpr REL::VariantID ActorSetRestrained{ 316742, 2229910 };
 // resetAI). OG 0xD7F980, AE 0xC695D0; AE matched by its callers (BGSRefAlias::ApplyToRef / RemoveFromRef,
 // Actor::SetCurrentScene, Actor::SetUnconscious, ClearArrestState).
 inline constexpr REL::VariantID ActorEvaluatePackage{ 1395257, 2229805 };
+// Actor::InitiateFavorPackage(TESObjectREFR* target, COMMAND_TYPE): the walk of the game's own companion commands.
+// OG 0xD81F50, NG 0xBE5D60, AE 1.11.240 0xC6BD30.
+inline constexpr REL::VariantID ActorInitiateFavorPackage{ 1020961, 2229824 };
 // Actor::StartCombat(Actor* target, 0) -> bool, as Actor::DoCommand starts a fight; a restrained actor (life state 6)
 // is refused. OG 0xDFED60, AE 0xCCFD30; AE matched by its callers (AIProcess::EnterCombat_Low / _MiddleHigh,
 // ProcessAmbushWait_High, ProcessTakeBackItem_High, Actor::DoCommand).
@@ -183,6 +193,9 @@ inline constexpr REL::VariantID ApplyMaterialSwap{ 708895, 2189271 };
 // TES::UpdateCurrentGridCell moves the grid without waiting for the middle cells' queued references. OG 0xEB9030,
 // AE 0xD76500 (AE PlayerCharacter::Update's call).
 inline constexpr REL::VariantID UpdateHighSpeedLoadingFlag{ 999772, 2233199 };
+// PlayerCharacter::UpdateFreeCamera(float delta, bool freezeTime): Main::OnIdle_UpdatePlayer calls it in place of
+// PlayerCharacter::Update while the free camera is on, in menus too. OG 0xE9E7A0, AE 0xD5A960; same body.
+inline constexpr REL::VariantID UpdateFreeCamera{ 1532163, 2232923 };
 // GetDesiredDegradeLevel(const NiPoint3& centre, float radius) -> 0 (full) .. 2 (lowest): the texture level the loaders
 // (QueuedReference::BackgroundClone, DoAttach3D) and the per-frame texture update (ProcessObjects::UpdateRec) give an
 // object. 2 for everything while useHighSpeedLoading is set; else one more per degrade distance its bound's near side
@@ -327,6 +340,15 @@ inline constexpr REL::VariantID SpawnExplosion{ 1013178, 2236642 };
 // BSSoundHandle::SetSoundCategory(const BSISoundCategory*, std::uint16_t fadeMs): the volume slider a sound goes by.
 // OG 0x1AC8310, AE 0x162E020, where TESAudio::CategorizeVoice puts an actor's voice on it.
 inline constexpr REL::VariantID SetSoundCategory{ 1140884, 2267052 };
+// BSSoundHandle::SetFollowsListener(bool): while on, the sound plays 70 units ahead of the listener, wherever they and it are.
+// OG 0x1AC8810, NG 0x1513EF0, AE 0x162E530; same body (posts message 38).
+inline constexpr REL::VariantID SoundSetFollowsListener{ 1431146, 2267070 };
+// BSSoundHandle::SetVolume(float): an amplitude, under which the sound's own attenuations go on; it ends a fade under way.
+// OG 0x1AC8450, NG 0x1513B20, AE 0x162E160; same body (posts message 13).
+inline constexpr REL::VariantID SoundSetVolume{ 422259, 2267057 };
+// BGSSoundOutput::DynamicAttenuationCharacteristics::GetVolumeFromDistance(float): an output model's fade, as an amplitude.
+// OG 0x4C05D0, NG 0x540DF0, AE 0x5950A0; same body.
+inline constexpr REL::VariantID SoundVolumeFromDistance{ 896183, 2203620 };
 // EquippedWeaponData::StopLoopingFireSounds(): stops the looping attack sound TESObjectWEAP::Fire's PlayFireSounds starts
 // for an automatic gun, which the engine stops only when the hand's attack state leaves its automatic fire (a rider's
 // shots never enter it). OG 0xE6F5D0, AE 0xD30A80 (B21_DualWield's, checked in game for its left gun).
@@ -371,6 +393,22 @@ inline constexpr REL::VariantID TempEffectParticleSpawn{ 1201446, 2212101 };
 // BSClothUtils::CreateClothFor3d and BSClothExtraData::SetWorld, as used by Fusion's ObjectCloth.
 inline constexpr REL::VariantID CreateClothFor3d{ 1322043, 2278338 };
 inline constexpr REL::VariantID ClothSetWorld{ 19064, 2278307 };
+// BSClothExtraData::SetTargetLODLevel(int): 1 simulated, 0 following the skeleton; ProcessLists::UpdateClothLOD alone calls it.
+// OG 0x1DA79F0, NG 0x1786850, AE 1.11.240 0x18A1B20; same body.
+inline constexpr REL::VariantID ClothSetTargetLod{ 26753, 2278313 };
 // AIProcess::RefreshClothExtraDataCache(const Actor&). OG 0xE78FB0, AE 0xD3B420.
 inline constexpr REL::VariantID RefreshClothCache{ 340568, 2232486 };
+// PowerArmor::IsExitLocationClear(const Actor&, TESObjectREFR**) and the bhkNPCollisionObject::IsBodyKeyframed() it asks of the
+// body the actor stands on. OG 0x9CCB90 / 0x1D80E10, NG 0x935BF0 / 0x17667B0, AE 1.11.240 0x989690 / 0x1881A80.
+inline constexpr REL::VariantID PowerArmorIsExitLocationClear{ 1414982, 2219439 };
+inline constexpr REL::VariantID IsBodyKeyframed{ 1277107, 2277960 };
+// TESObjectDOOR::AutoDoorCallback(NiAVObject* door, std::uint32_t threshold, bool entered): the player crossed one of an
+// automatic load door's two distances, 0 its name and 1 its teleport. OG 0x33DFC0, NG 0x417E30, AE 1.11.240 0x46BF80; same body.
+inline constexpr REL::VariantID AutoDoorCallback{ 797145, 2198702 };
+// PlayerCharacter::CheckInBorderRegion(bool* close) const: whether the player is inside the world's border, and whether
+// they are about to leave it. OG 0xEB0450, NG 0xCE7370, AE 1.11.240 0xD6D3B0; same body.
+inline constexpr REL::VariantID CheckInBorderRegion{ 73143, 2233055 };
+// PlayerCharacter::ReturnToLastKnownGoodPosition(bool queue): back to the last place inside the border, at once or, after a
+// loading screen or a change of cell, through a loading screen of its own. OG 0xEA0740, NG 0xCD69C0, AE 1.11.240 0xD5C9E0.
+inline constexpr REL::VariantID ReturnToLastKnownGoodPosition{ 441922, 2232943 };
 }

@@ -17,6 +17,7 @@
 #include "fusionframework/ActivateChoices.h"
 #include "fusionframework/FormLookup.h"
 #include "fusionframework/Hooks.h"
+#include "fusionui/Tasks.h"
 
 #include <algorithm>
 #include <array>
@@ -532,10 +533,10 @@ void AddMenuEntry(MenuEntry entry)
 
 void Install()
 {
-    menu::Register({.pick = [](int entry) { F4SE::GetTaskInterface()->AddTask([entry] { Pick(entry); }); },
-        .change = [](int row, int value) { F4SE::GetTaskInterface()->AddTask([row, value] { Change(row, value); }); },
-        .rename = [](std::string name) { F4SE::GetTaskInterface()->AddTask([name = std::move(name)] { Rename(name); }); },
-        .take = [](int entry, int option) { F4SE::GetTaskInterface()->AddTask([entry, option] { Take(entry, option); }); }});
+    menu::Register({.pick = [](int entry) { fusionui::QueueGameTask([entry] { Pick(entry); }); },
+        .change = [](int row, int value) { fusionui::QueueGameTask([row, value] { Change(row, value); }); },
+        .rename = [](std::string name) { fusionui::QueueGameTask([name = std::move(name)] { Rename(name); }); },
+        .take = [](int entry, int option) { fusionui::QueueGameTask([entry, option] { Take(entry, option); }); }});
     if (!fusionframework::hooks::Install(fusionframework::hooks::Hook{ids::ApplyMaterialSwap, reinterpret_cast<void*>(&SwapLands),
                                              reinterpret_cast<void**>(&originalApplySwap)},
             "vehicles: paints"))
@@ -657,6 +658,9 @@ void ShowMenu(RE::TESObjectREFR& vehicle)
         view.rows.push_back(std::move(r));
         open.rows.push_back(Row::kDrive);
     }
+    // Paint used to be a row here, and players look for it here still. With ModifyAnywhere, Modify is an entry of this menu.
+    if (!HasCoats(*config) && config->paints.size() > 1 && !settings::ModifyAnywhere())
+        view.rowsNote = i18n::Text("Paint is at a garage terminal, under Modify.");
     menu::Open(std::move(view));
 }
 

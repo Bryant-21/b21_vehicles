@@ -163,6 +163,9 @@ struct Seat {
     // A deck or cabin floor: a person stands there.
     bool stand = false;
     bool allowPowerArmor = false;
+    // `offset` lies on a flat cargo floor, not under a chair: a person sits on the floor there, `openTop` lets whoever
+    // fits no chair stand on it.
+    bool cargoFloor = false, openTop = false;
     // A pillion seat: a person sits astride behind the driver, hands on the driver's waist (PillionPose), the soles
     // over these points (chassis axes, game units, as Rider::feet).
     std::optional<std::array<Vec3, 2>> feet;
@@ -622,6 +625,12 @@ struct Hook {
     float maxWidth = std::numeric_limits<float>::infinity(), maxHeight = maxWidth;
     float maxMechHeight = 0.0F;
     std::vector<BuildClass> classes;
+    // A tow truck's (TowRules.h): it takes a vehicle's nearer end behind it, `maxMass` at most (kg), and drives the lift itself:
+    // `carry` is how far down that is while it tows.
+    struct Tow {
+        float carry = 0.6F, maxMass = 9000.0F;
+    };
+    std::optional<Tow> tow;
 };
 
 // A sweeper's vacuum (VacuumRules.h): its `mouth` (the vehicle's frame, game units) and how far that is wide to either
@@ -668,6 +677,8 @@ struct Propeller {
     std::vector<std::string> nodes;
     Vec3 axis{0, 1, 0};
     float rpm = 0;
+    // A cement mixer's drum: at `rpm` whenever the engine runs, and it stops where it is.
+    bool steady = false;
 };
 // Its handling (`plane.flight`, PlaneRules.h; m/s, m/s^2 and rad/s): the defaults are the StingRay's and the biplane's.
 struct PlaneFlight {
@@ -1301,6 +1312,8 @@ struct Trailer {
 };
 
 inline bool HasTrailerRamp(const Config& c) { return c.trailer && c.trailer->carry && c.trailer->carry->ramp; }
+// Its driver works the lift by its key; a tow truck's hook works its own.
+inline bool LiftsByHand(const Config& c) { return !c.lift.node.empty() && !c.hook.tow; }
 inline bool HasRamps(const Config& c) { return HasTrailerRamp(c) || (c.boat && c.boat->ferry && !c.boat->ferry->ramps.empty()); }
 
 struct VehicleData {
@@ -2003,6 +2016,10 @@ inline void ParseExtras(const Json& v, Config& out)
             if (ok) out.chains.push_back(std::move(chain));
         }
     }
+    if (auto drum = ParsePropeller(Group(v, "drum")); drum.rpm > 0) {
+        out.propeller = std::move(drum);
+        out.propeller.steady = true;
+    }
     const auto& lift = Group(v, "lift");
     Read(lift, "node", out.lift.node);
     Read(lift, "level_node", out.lift.levelNode);
@@ -2043,6 +2060,13 @@ inline void ParseExtras(const Json& v, Config& out)
     Read(load, "mech_height", out.hook.maxMechHeight);
     if (const auto it = load.find("classes"); it != load.end() && it->is_array())
         for (const auto& row : *it) out.hook.classes.push_back(row.is_string() ? ParseBuildClass(row.get<std::string>()) : BuildClass::kNone);
+    if (const auto it = hook.find("tow"); it != hook.end() && it->is_object()) {
+        auto& tow = out.hook.tow.emplace();
+        Read(*it, "carry", tow.carry);
+        Read(*it, "max_mass", tow.maxMass);
+        tow.carry = std::clamp(tow.carry, 0.0F, 1.0F);
+        if (out.lift.node.empty()) out.hook = {};
+    }
     // A misspelt class drops the hook, as one drops a mod (ParseMod).
     if (out.hook.reach <= 0 || std::ranges::find(out.hook.classes, BuildClass::kNone) != out.hook.classes.end()) out.hook = {};
     const auto& vacuum = Group(v, "vacuum");
@@ -2205,6 +2229,24 @@ inline std::optional<ShipCabin> ParseShipCabin(const Json& home)
         cabin.exits.push_back(*key);
     }
     return cabin;
+}
+
+// A converted Starfield seat is its marker alone. The robot's marker lies on the cargo floor; the front ones hang under the
+// footwell by about the same on every rover.
+inline void FitStarfieldSeat(Seat& seat)
+{
+    if (seat.floor || !seat.keyword.starts_with("Vehicle") || !seat.keyword.ends_with("Seat")) return;
+    constexpr float kFootwellOverMarker = 9.5F, kFeetAhead = 40.0F, kFeetApart = 10.0F, kDogBehindMarker = 26.0F;
+    const Vec3 at = seat.offset * kHavokToGame;
+    if (seat.keyword != "VehicleVascoSeat") {
+        seat.floor = at.z + kFootwellOverMarker;
+        return;
+    }
+    seat.cargoFloor = seat.openTop = true;
+    seat.floor = at.z;
+    const Basis faces = RotateZ(-seat.facingDeg * std::numbers::pi_v<float> / 180.0F);
+    if (!seat.footrest) seat.footrest = {at + faces.Apply({-kFeetApart, kFeetAhead, 0}), at + faces.Apply({kFeetApart, kFeetAhead, 0})};
+    if (!seat.dog) seat.dog = at + faces.Apply({0, kDogBehindMarker, 0});
 }
 
 inline std::optional<Config> ParseVehicle(const Json& v)
@@ -2598,7 +2640,9 @@ inline std::optional<Config> ParseVehicle(const Json& v)
             Read(s, "floor", seat.floor);
             bool back = false;
             Read(s, "faces_back", back);
-            seat.facingDeg = back ? 180.0F : 0.0F;
+            float turn = 0;
+            Read(s, "rotation_z", turn);
+            seat.facingDeg = back ? 180.0F : turn * 180.0F / std::numbers::pi_v<float>;
             Read(s, "facing_deg", seat.facingDeg);
             Read(s, "dog_facing_deg", seat.dogFacingDeg);
             if (s.contains("dog")) Read(s, "dog", seat.dog.emplace());
@@ -2618,8 +2662,14 @@ inline std::optional<Config> ParseVehicle(const Json& v)
             Read(tiller, "grip_radius", t.gripRadius);
             Read(tiller, "deg", t.deg);
             if (!t.node.empty()) seat.tiller = std::move(t);
+            FitStarfieldSeat(seat);
             out.seats.push_back(std::move(seat));
         }
+    }
+    // The Moon Jumper's cargo floor is in a closed cabin too low to stand in.
+    if (out.editorId == "MoonJumper") {
+        out.back = true;
+        for (auto& seat : out.seats) seat.openTop = false;
     }
     Read(v, "back", out.back);
     if (const auto it = v.find("interior"); it != v.end()) {
@@ -3115,7 +3165,7 @@ inline Control MapTriggerButton(Device device, std::uint32_t code, Control mappe
 inline Control MapLiftButton(Device device, std::uint32_t code, Control mapped, const Config& c)
 {
     const bool sideways = device == Device::kGamepad && (code == codes::kDpadLeft || code == codes::kDpadRight);
-    return sideways && (!c.lift.node.empty() || HasRamps(c)) ? Control::kLift : mapped;
+    return sideways && (LiftsByHand(c) || HasRamps(c)) ? Control::kLift : mapped;
 }
 
 // The gamepad key of `control` in `layout`; `standard` is the standard layout's.
@@ -3130,8 +3180,14 @@ inline const char* PadKeyFor(PadLayout layout, std::span<const PadBind> binds, C
 // --- The driving HUD -------------------------------------------------------------------------------------
 
 // It draws only while the game's own HUD would (fusionui::fo4::hud::Visible), and not under the console either, where
-// FO4 keeps its own HUD up.
-inline constexpr std::array<std::string_view, 1> kHudAlsoHiddenBy{"Console"};
+// FO4 keeps its own HUD up. Nor in Tales from Appalachia's photo mode, which has its panel where the dials are.
+inline constexpr std::array<std::string_view, 2> kHudAlsoHiddenBy{"Console", "B21_TFAPhotoMode"};
+
+// The user events that walk the player, which also fly the engine's free camera.
+constexpr bool MovementKey(std::string_view event)
+{
+    return event == "Forward" || event == "Back" || event == "StrafeLeft" || event == "StrafeRight";
+}
 
 // Fusion HUD's [Status] sDistanceUnits ("metric", its default, "imperial" or "generic"): imperial reads the speedometer
 // in MPH; metric and generic (raw game units, which give no speed to read) in KM/H.
@@ -3411,7 +3467,7 @@ inline std::vector<KeyHint> DriveHints(const Config& c, bool gamepad, PadLayout 
     }
     if (!c.saws.nodes.empty()) hints.push_back({key("Left click", pad(Control::kFire, "RT")), "Saw blades (hold)"});
     if (holdToLook) hints.push_back({key("Right click", pad(Control::kAimDownSights, "LT")), "Look around (hold)"});
-    if (!c.lift.node.empty()) hints.push_back({key("Z", "Hold D-pad left / right"), "Lift (hold to move)"});
+    if (LiftsByHand(c)) hints.push_back({key("Z", "Hold D-pad left / right"), "Lift (hold to move)"});
     if (HasRamps(c)) hints.push_back({key("Z", "D-pad left / right"), "Ramps"});
     if (hookUp) hints.push_back({key("Left click", pad(Control::kFire, "RT")), c.hook.beam ? "Beam: grab / drop" : "Hook: grab / drop"});
     if (c.vacuum.reach > 0) hints.push_back({key("Left click", pad(Control::kFire, "RT")), "Vacuum on / off"});
@@ -3980,7 +4036,7 @@ inline std::optional<std::size_t> RideOf(const Config& config, std::size_t taken
     if (fits && taken + 1 < config.seats.size()) return taken + 1;
     if (!fits)
         for (std::size_t i = 1; i < config.seats.size(); ++i)
-            if ((config.seats[i].stand || (powerArmor && config.seats[i].allowPowerArmor && !config.seats[i].feet)) && !(full && full(i))) return i;
+            if ((config.seats[i].stand || config.seats[i].openTop || (powerArmor && config.seats[i].allowPowerArmor && !config.seats[i].feet)) && !(full && full(i))) return i;
     return config.back ? std::optional(kInBack) : std::nullopt;
 }
 
@@ -3991,6 +4047,9 @@ inline std::optional<std::size_t> DogSeat(const Config& config)
         if (config.seats[i].dog) return i;
     return std::nullopt;
 }
+
+// How far the underside of the passengers' sit is over their origin.
+inline constexpr float kSitHeight = 28.0F;
 
 // The way a rider of the seat faces, given the chassis'.
 inline Basis SeatFacing(const Basis& chassis, float facingDeg) { return Compose(chassis, RotateZ(-facingDeg * std::numbers::pi_v<float> / 180.0F)); }

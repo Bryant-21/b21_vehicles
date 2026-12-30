@@ -23,6 +23,10 @@ void Drive(const RE::TESObjectREFR& vehicle);
 bool Owns(const RE::TESObjectREFR& vehicle);
 // Main thread: no longer the player's (Scrap vehicle): off the list, its map marker cleared, the compass refreshed.
 void Forget(RE::TESObjectREFR& vehicle);
+// A temporary reference (a console spawn, one a plugin placed) leaves memory with its cell, where nothing can find or move
+// it. The engine's own promotion keeps it, as it does a linked reference, and is saved with it; the base as its owner, since
+// SetLinkedRef takes back one owned by the reference itself.
+void Keep(RE::TESObjectREFR& vehicle);
 // The player's vehicles, by FormID (ascending).
 std::vector<std::uint32_t> Ids();
 // How many of them are temporary references the engine unloaded: out of the form table until their cell loads, so nothing

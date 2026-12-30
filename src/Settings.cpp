@@ -21,6 +21,7 @@
 #include "fusionui/GameStyle.h"
 #include "fusionui/Keybindings.h"
 #include "fusionui/Settings.h"
+#include "fusionui/Tasks.h"
 #include "fusionui/modern/AppearanceCodec.h"
 #include "fusionui/modern/SkinWidgets.h"
 #include "fusionui/modern/Theme.h"
@@ -44,6 +45,7 @@ constexpr unsigned char kShipped[] = {
 #include "B21_Vehicles.toml.h"
 };
 const std::string_view kShippedText{ reinterpret_cast<const char*>(kShipped), sizeof(kShipped) };
+}
 
 fusionframework::config::Store& Store()
 {
@@ -51,10 +53,11 @@ fusionframework::config::Store& Store()
     return store;
 }
 
+namespace {
 // Health and shielding install their hooks at the start of the game; the rest changes at once, on the main thread that reads it.
 void ApplyLive()
 {
-    F4SE::GetTaskInterface()->AddTask([] {
+    fusionui::QueueGameTask([] {
         const auto document = Store().Load();
         Apply(Read(document));
         SetLogLevel(document);
@@ -123,6 +126,7 @@ std::vector<Category> BuildCategories()
             {"bDonuts", i18n::Text("Donuts"), i18n::Text("In a car or truck, hold the accelerator and brake and steer hard below 10 km/h to spin in a circle.")},
             {"bDrifting", i18n::Text("Drifting"), i18n::Text("In a car or truck, tap the handbrake while turning at 21 km/h or more. Hold the throttle and countersteer to keep sliding.")},
             {"fDriftAssist", i18n::Text("Drift assist"), i18n::Text("Helps countersteer and limit spin during a drift. Set to zero for manual control."), Range{0, 100, "%.0f%%", 100}},
+            {"bDrunkDriving", i18n::Text("Drunk driving"), i18n::Text("Alcohol makes you steer worse: your hands react late, turn too far and drift. Each drink still in effect makes it worse, up to six.")},
             // Fusion Framework's own switches (Fusion Settings > Features), shown here too.
             {"", i18n::Text("Disable Height Limits"), i18n::Text("Outdoors, you and your vehicle can fly high above the land instead of being sent back to the ground. A Fusion Framework setting, shared with its Features page."),
                 fusionframework::worldlimits::Limit::Height},
@@ -135,7 +139,7 @@ std::vector<Category> BuildCategories()
             {"bTurretLock", i18n::Text("Turret lock key"), i18n::Text("X holds a vehicle's turret and guns where they point, so you can look around freely while they keep firing along that line. Press it again to let them follow your aim. Keyboard only.")},
             {"bCompanionShooting", i18n::Text("Companion shooting"), i18n::Text("Companions on open seats, including sidecars, can fire their equipped pistols and two-handed guns at enemies.")},
             {"bFollowerVoice", i18n::Text("Liberty Prime's voice"), i18n::Text("Liberty Prime says his lines now and then while he follows you: on spotting enemies, in a fight and when idle.")},
-            {"bRaiderEncounters", i18n::Text("Raider encounters"), i18n::Text("Raider gangs can ride in on motorcycles and armed monowheels in the Commonwealth. Turn this off to make active riders dismount.")},
+            {"bRaiderEncounters", i18n::Text("Raider encounters"), i18n::Text("On: raider gangs come after you outdoors on motorcycles and armed monowheels, or in boats, and raiders in a fight take parked vehicles nobody owns. Off: raiders never drive, and any already driving get off and fight on foot. The installer sets how this starts.")},
             {"bVehiclePartDamage", i18n::Text("Vehicle part damage"), i18n::Text("Shots can knock off wheels, wings and rotors, including yours, and shells can break a tank's tracks. VATS can target driven vehicles and their parts. Repair the vehicle to restore parts. Requires vehicle health.")},
             {"sTrackRepair", i18n::Text("Track repair"), i18n::Text("How a tank's broken track is fixed. By hand: get out and choose Repair track in the vehicle menu, for 5 steel. Automatic: it is whole again after a minute. Requires vehicle part damage."),
                 Choices{{"both", i18n::Text("Both")}, {"hand", i18n::Text("By hand")}, {"timed", i18n::Text("Automatic")}}},
@@ -314,7 +318,7 @@ void DrawRow(const Document& d, const Row& row)
         w::BeginRow(row.label);
         if (*action == Action::kGang) {
             if (w::Button(i18n::Text("Spawn").c_str(), d.GetBool("Vehicles", "bRaiderEncounters", kRaiderBikersDefault)))
-                F4SE::GetTaskInterface()->AddTask([] { SpawnGang(); });
+                fusionui::QueueGameTask([] { SpawnGang(); });
         } else if (w::Button(i18n::Text("Move").c_str())) {
             if (*action == Action::kGauge) ui::MoveSpeedometer();
             else ui::MoveControls();
@@ -634,6 +638,7 @@ Settings Read(const Document& document)
     settings.groundEffects = within("fGroundEffects", 1.0, 0.0, 2.0);
     settings.criticalFire = within("fCriticalFire", 0.25, 0.0, 1.0);
     settings.shelterRadiation = within("fShelterRadiation", 0.5, 0.0, 1.0);
+    settings.drunkDriving = document.GetBool("Vehicles", "bDrunkDriving", false);
     settings.hornAlert = document.GetString("Vehicles", "sHornAlert", "loud");
     settings.riderLooseness = within("fRiderLooseness", 1.0, 0.0, 2.0);
     settings.headSway = document.GetBool("Vehicles", "bHeadSway", true);

@@ -1,6 +1,10 @@
 {
   "coolant_pumps": {
     "Fallout4.esm|0FFB8A": "RedR_SmBldg01_PumpMeterFREE01",
-    "Fallout4.esm|0FFB8B": "RedR_SmBldg01_PumpMeterFREE02"
+    "Fallout4.esm|0FFB8B": "RedR_SmBldg01_PumpMeterFREE02",
+    "Fallout4.esm|0211BF": {"name": "RedRExtAll01", "parts": [[-294, -29, 8, -218, 23, 119], [218, -23, 8, 294, 23, 119]]},
+    "Fallout4.esm|001B5E": {"name": "RedRocketFillStation01", "parts": [[95, -405, 76, 205, -240, 310]]},
+    "Fallout4.esm|1D8102": {"name": "RedRocketFillStattionSC01", "parts": [[-352, -538, 75, -160, -340, 309]]},
+    "DLCCoast.esm|009168": {"name": "DLC03_RedRocketGasPumpsStaticCollection", "parts": [[-37, -28, 0, 37, 22, 110], [-149, -22, 0, -75, 22, 110]]}
   }
 }

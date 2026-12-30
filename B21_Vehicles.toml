@@ -114,6 +114,10 @@ sGamepadLayout = "triggers"
 # vehicle's own (lively on the motorcycle and dirt bike, subtle in cars), 0 holds riders stiff. Third person, and the
 # first-person head with bHeadSway.
 fRiderLooseness = 1.0
+# While alcohol is still working on you, you steer worse: your hands react late, turn too far and drift from side to
+# side. Every drink still in effect makes it worse, up to six. It wears off with the drinks. Changes at once from the
+# settings page.
+bDrunkDriving = false
 # Running someone over, 0 to 5: 1 is a car taking some health from about 15 km/h and all of it at 70 km/h; the
 # vehicle's mass scales it (a motorcycle half, a bus twice). 0: struck actors are only knocked down.
 fRamDamage = 1.0
@@ -193,8 +197,9 @@ bTurretLock = false
 bCompanionShooting = true
 # Liberty Prime says his lines now and then while he follows you (the vehicle menu's Follow me).
 bFollowerVoice = true
-# Raider gangs ride in on motorcycles and armed monowheels in the Commonwealth, or come by boat where there is open water.
-# Turning this off makes active raiders dismount and fight on foot.
+# On unless you chose otherwise in the installer: raider gangs come after you outdoors on motorcycles and armed monowheels, or by
+# boat where there is open water, and raiders in a fight take parked vehicles nobody owns.
+# Off: raiders never drive, and any already driving get off and fight on foot.
 bRaiderEncounters = true
 # Experimental. Raiders fighting you can fire a flare to call in a pair of bikes. Requires bRaiderEncounters.
 devRaiderFlares = false

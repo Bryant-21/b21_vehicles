@@ -139,12 +139,14 @@ void SetRadiation(float share) { spared.store(std::clamp(share, 0.0F, 1.0F), std
 
 fusionframework::cosave::Handler CoSave() { return {.save = Save, .load = Load, .revert = Revert}; }
 
+bool Heats(const Config& config) { return heatMarker && config.heater; }
+
 void Frame(RE::PlayerCharacter& player, RE::TESObjectREFR* seated, const Config* config, bool engineRunning)
 {
     const bool shelter = seated && config && config->enclosed;
     sheltered.store(shelter, std::memory_order_relaxed);
     SpareRadiation(player, shelter);
-    const bool heating = heatMarker && seated && config && config->heater && engineRunning;
+    const bool heating = seated && config && Heats(*config) && engineRunning;
     const std::scoped_lock guard(lock);
     auto* placed = marker ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(marker) : nullptr;
     // Never another reference that came to have its id.

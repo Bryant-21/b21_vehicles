@@ -237,10 +237,7 @@ bool CallTrader(RE::PlayerCharacter& player, RE::TESObjectREFR& post)
         return false;
     }
     mods::Set(*truck, {"b21_suspension_offroad", "b21_wheels_offroad", "b21_luggage_rack", "b21_trader_load"});
-    std::vector<std::size_t> rusty;
-    for (std::size_t i = 0; i < config->paints.size(); ++i)
-        if (config->paints[i].name.starts_with("Rusty")) rusty.push_back(i);
-    if (!rusty.empty()) garage::SetPaint(*truck, rusty[std::min(rusty.size() - 1, static_cast<std::size_t>(Roll() * static_cast<float>(rusty.size())))]);
+    PaintRusty(*truck, *config);
     traderLane = 0;
     spdlog::info("vehicles: trader {:08X} bringing pickup {:08X} to post {:08X} from {:.0f} away", visit.driver, visit.truck, visit.post,
         (start->at - ToVec(post.data.location)).Length());
@@ -287,8 +284,7 @@ void StepVehicleTrader(RE::PlayerCharacter& player, float delta)
     }
     if (visit.phase == Visit::kOpen) {
         StockTrader(player, *driver);
-        const auto* ui = RE::UI::GetSingleton();
-        if ((deliveryWait -= traderScan) <= 0 && truck->Get3D() && ui && !ui->GetMenuOpen(RE::BarterMenu::MENU_NAME))
+        if ((deliveryWait -= traderScan) <= 0 && truck->Get3D() && !fusionui::fo4::menurefs::IsOpen<RE::BarterMenu>())
             deliveryWait = repair::DeliverFromTrader(*truck) ? 0.0F : 10.0F;
         if (today < visit.closes || player.IsInCombat() || driver->IsInCombat() || truck->data.location.GetDistance(player.data.location) < 550.0F) return;
         visit.phase = Visit::kLeaving;

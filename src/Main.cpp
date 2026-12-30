@@ -1,6 +1,7 @@
 #include "pch.h"
 
 #include "Ammo.h"
+#include "Drink.h"
 #include "Fire.h"
 #include "Fuel.h"
 #include "Garage.h"
@@ -18,7 +19,6 @@
 
 #include "fusionframework/CoSave.h"
 #include "fusionframework/Log.h"
-#include "fusionframework/PluginToml.h"
 #include "fusionframework/Require.h"
 #include "fusionframework/Translations.h"
 #include "fusionframework/WorkshopMenu.h"
@@ -35,7 +35,7 @@ namespace
     {
         // The level comes from the file itself, so its load is logged at info first.
         fusionframework::log::Init(kName);
-        const auto document = fusionframework::config::LoadPluginToml(kName);
+        const auto document = vehicles::settings::Store().Load();
         settings = vehicles::settings::Read(document);
         vehicles::settings::SetLogLevel(document);
     }
@@ -49,6 +49,7 @@ namespace
                 vehicles::settings::RegisterControls();
                 vehicles::Load(settings);
                 vehicles::shelter::Install();
+                vehicles::drink::Install();
                 if (!fusionframework::workshop::AddTab(0xC14, "B21_Vehicles.esp"))
                     spdlog::error("vehicles: no WorkshopMenuMain or Vehicles tab keyword; the workshop items have no tab");
                 vehicles::settings::RegisterPage();
@@ -57,6 +58,7 @@ namespace
                 vehicles::pump::Register();
                 vehicles::loot::Register();
                 vehicles::ammo::StockVendors();
+                vehicles::pump::StockVendors();
             }
             break;
         case F4SE::MessagingInterface::kPreSaveGame:
@@ -108,9 +110,11 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
     fusionframework::cosave::Add(vehicles::InsideCoSave());
     fusionframework::cosave::Add(vehicles::FollowCoSave());
     fusionframework::cosave::Add(vehicles::GangCoSave());
+    fusionframework::cosave::Add(vehicles::TeamOrdersCoSave());
     fusionframework::cosave::Add(vehicles::TraderCoSave());
     fusionframework::cosave::Add(vehicles::MooringsCoSave());
     fusionframework::cosave::Add(vehicles::FerriesCoSave());
+    fusionframework::cosave::Add(vehicles::TowsCoSave());
     fusionframework::cosave::Add(vehicles::BerthsCoSave());
     fusionframework::cosave::Add(vehicles::owned::CoSave());
     fusionframework::cosave::Add(vehicles::garage::CoSave());

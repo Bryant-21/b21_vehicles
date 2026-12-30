@@ -36,7 +36,7 @@ inline const char* Noun(Type type) { return type == Type::kCoolant ? "coolant" :
 
 // A full core lasts this long at full load in a vehicle whose catalog `fuel_rate` is 1 (a car).
 inline constexpr float kCoreSeconds = 24.0F * 60.0F;
-// The share of full load an idling engine draws.
+// The share of full load an idling engine draws. A stopped one draws nothing (AutoStopped).
 inline constexpr float kIdleLoad = 0.05F;
 // The HUD meter turns red, and the driver is told once, from here.
 inline constexpr float kLowCharge = 0.10F;
@@ -50,6 +50,17 @@ inline double Drain(double charge, float rate, float load, float seconds)
     const double draw = kIdleLoad + (1.0 - kIdleLoad) * std::clamp(load, 0.0F, 1.0F);
     return std::max(0.0, charge - rate * draw * seconds / kCoreSeconds);
 }
+
+// An engine with nothing to do stops by itself after this long, short of a stop at a crossing, and the next touch of a
+// control starts it.
+inline constexpr float kAutoStopSeconds = 10.0F;
+
+// Whether it has something to do: a control is held, the vehicle still rolls, or the engine holds it up (in the air, on
+// a hover car's cushion).
+inline bool EngineWorks(bool controlled, bool heldUp, float speedKmh) { return controlled || heldUp || speedKmh >= kCoastKmh; }
+// The seconds it has had nothing to do, a frame later.
+inline float StillSeconds(float still, bool works, float seconds) { return works ? 0.0F : still + seconds; }
+inline bool AutoStopped(float still) { return still >= kAutoStopSeconds; }
 
 // The HUD's burn rate (charge a second), eased over kRateSeconds so a blip of throttle does not swing the time left. A
 // rise is a refill, which says nothing about the burn, so it keeps the rate.

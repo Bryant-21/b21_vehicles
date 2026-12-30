@@ -56,10 +56,7 @@ void StepCoasting(float delta)
     if (d.trailer) Tow(d, b, *ref, axes, origin);
     ref->SetLocationOnReference(ToNi(origin));
     ref->SetAngleOnReference({0, 0, Heading(axes.c1)});
-    if (const auto grid = ExteriorCell(origin); cell->IsExterior() && grid != d.grid) {
-        d.grid = grid;
-        UpdateParentCell(ref.get());
-    }
+    FollowCells(*ref, d.grid, origin);
     UpdateWheels(b, axes, *d.config, {}, delta);
     if (d.config->skidSteer) UpdateTracks(d, b, axes, velocity, BodySpin(b), delta);
     MoveHeadlight(*ref, *d.config, *d.assets, axes, origin);

@@ -202,6 +202,8 @@ inline void HoldTiller(Pose& asked, const Basis& chassis, Vec3 seat, Vec3 pivot,
 
 // Load time.
 void Install();
+// Raised, or on its way up or down, whichever view it was opened from.
+bool PipboyUp();
 // Slot 0 is the driver. A passenger in seat 1 and a gunner at mount 0 can both require hand or foot IK.
 inline constexpr std::size_t kMaxRiders = 16, kMaxGunners = 6;
 inline constexpr std::size_t kGunnerSlot = 1 + kMaxRiders, kNpcSlot = kGunnerSlot + kMaxGunners, kSlots = kNpcSlot + 8;

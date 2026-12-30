@@ -68,6 +68,8 @@ struct View {
     std::string ownName, name;
     std::vector<Entry> entries;
     std::vector<Row> rows;
+    // Under Customize's rows; empty: none.
+    std::string rowsNote;
     // Fusion HUD's style and colours (settings::HudLook).
     ui::Look look;
 };

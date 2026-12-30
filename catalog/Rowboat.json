@@ -3,7 +3,9 @@
   "vehicles": {
     "B21_Vehicles.esp|000930": {
       "editor_id": "B21_Veh_Rowboat",
+      "hulk_frames": {"Fallout4.esm|0A0F1D": [180, 0.6, 0.3], "SeventySix.esm|0A0F1D": [180, 0.6, 0.3]},
       "build_class": "pedal",
+      "hulks": ["Fallout4.esm|0A0F1D", "SeventySix.esm|0A0F1D"],
       "trunk": 50,
       "health": 300, "armor": 0.1, "explosion": "Fallout4.esm|0C32DA", "wreck": "B21_Vehicles.esp|000BE5",
       "repair": { "steel": 4, "rubber": 0, "oil": 1, "gears": 0, "screws": 6, "circuitry": 0 },

@@ -37,6 +37,11 @@ void PlaySoundAt(RE::BGSSoundDescriptorForm* sound, const RE::NiPoint3& at, bool
 // `output` for such a sound: itself when it places nothing, else a copy that fades as it does.
 const RE::BSISoundOutputModel* RiddenModel(const RE::BSISoundOutputModel* output);
 RE::BSSoundHandle StartSound(RE::BGSSoundDescriptorForm* sound, RE::NiAVObject* follow, bool ridden = false, std::uint16_t fadeInMs = 0);
+// For a vehicle changing worlds: the engine ends the sounds that follow its old 3D, and the listener jumps to other
+// coordinates. HoldSound plays `voice`, a playing `sound`, at the listener as loud as it was `distance` away, and returns
+// that share of its full volume. It is heard everywhere until FollowSound gives it a place again, or it stops.
+float HoldSound(RE::BSSoundHandle& voice, const RE::BGSSoundDescriptorForm* sound, float distance);
+void FollowSound(RE::BSSoundHandle& voice, const RE::NiAVObject& node);
 // Any loop flag (a compound sound: any of its layers').
 bool Loops(const RE::BGSSoundDescriptorForm* sound);
 }

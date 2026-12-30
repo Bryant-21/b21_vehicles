@@ -7,7 +7,6 @@
 
 #include <cstdint>
 #include <string>
-#include <vector>
 
 namespace RE { class TESObjectREFR; class TESBoundObject; }
 namespace vehicles { struct Config; }
@@ -33,14 +32,13 @@ void Board(RE::TESObjectREFR& vehicle, const Config& config);
 void FillNew(const RE::TESObjectREFR& vehicle);
 // One frame at `load` (0..1) in a vehicle burning `rate` cores per half hour at full load: the charge left, 0 when
 // the engine is dead. A core that runs dry is used up and the player's next one goes in; a dry tank fills again.
-// Always 1 with fuel off. Without `refill` (nobody aboard) a spent core or tank stays spent.
-float Burn(RE::TESObjectREFR& vehicle, float rate, float load, float seconds, const Config& config, float* retrySeconds = nullptr, bool refill = true);
-// The engine as the player left it, running or off. Kept in the co-save.
-void LeaveEngine(const RE::TESObjectREFR& vehicle, bool running);
-// Ran dry with nobody aboard, or was bailed out of: as if never left.
+// Always 1 with fuel off.
+float Burn(RE::TESObjectREFR& vehicle, float rate, float load, float seconds, const Config& config, float* retrySeconds = nullptr);
+// Getting out stops the engine. `on`: it was not switched off, so it starts again when boarded. Kept in the co-save.
+void LeaveEngine(const RE::TESObjectREFR& vehicle, bool on);
+// Bailed out of: as if never left.
 void ForgetEngine(std::uint32_t vehicle);
-// The vehicles left running.
-std::vector<std::uint32_t> Running();
+bool LeftOn(const RE::TESObjectREFR& vehicle);
 // What the HUD meter says it burns: MeterName, or an item fuel's name in capitals.
 std::string MeterName(const Config& config);
 // The HUD meter's charge, a double for the burn rate's frame-to-frame steps; none with fuel off.

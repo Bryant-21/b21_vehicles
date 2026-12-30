@@ -606,7 +606,8 @@ typedef struct FUSIONHUD_PipboyTabListSink {
 /* A row of a provider tab's list. `id` is the provider's and stable between calls: the cursor follows it. `indent` steps it
    right; `header` makes it a group row (accept sends "toggle" instead of "accept"). On an ITEM tab, `equipped` marks the
    row as an equipped item does (FUSIONHUD_PIPBOY_ROW_RIGHT: the equipped box, FUSIONHUD_PIPBOY_ROW_LEFT: the left hand's
-   mark) and `icon` names its icon: "spell". */
+   mark), `icon` names its icon ("spell") and `model` is the form ID of the object whose model turns in the item preview
+   (a spell's tome; 0 none). */
 enum { FUSIONHUD_PIPBOY_ROW_LEFT = 1u, FUSIONHUD_PIPBOY_ROW_RIGHT = 2u };
 typedef struct FUSIONHUD_PipboyTabRow {
     uint32_t size;
@@ -616,6 +617,7 @@ typedef struct FUSIONHUD_PipboyTabRow {
     int32_t header;
     uint32_t equipped;
     const char* icon;
+    uint32_t model;
 } FUSIONHUD_PipboyTabRow;
 /* A detail line of the selected row: wrapped text, and a meter under it while `meter` >= 0 (0..1) with a tick at `marker`
    (0..1, < 0 none). On an ITEM tab a line with a `value` is a stat row of the item card (`text` its label), one without is
@@ -772,6 +774,25 @@ typedef struct FUSIONHUD_RepairFrame {
 
 /* ---- Inspect card (UI thread: ExamineMenu's frame) ---- */
 
+/* Optional inspectItem output for inspect, workbench, container and barter cards. Each provider
+   may submit one localized row, in provider order. The host copies all strings during add.
+   Check FUSIONHUD_HAS on requirementSink and the tag before dereferencing it. If unavailable
+   or add returns zero, the provider may supply an ordinary effect instead. */
+#define FUSIONHUD_REQUIREMENT_ROWS_V1 UINT64_C(0x4655484452455101)
+typedef struct FUSIONHUD_RequirementCell {
+    uint32_t size;
+    const char* text;         /* Required fallback, e.g. "Strength 6". */
+    const char* value;        /* Compact value beside the icon, e.g. "6". */
+    const char* icon;         /* Optional HUD key, e.g. "fhg:fist". */
+    int32_t unmet;            /* Nonzero uses the negative colour. */
+    const char* fallbackIcon; /* Optional second key if icon has no runs. */
+} FUSIONHUD_RequirementCell;
+typedef struct FUSIONHUD_RequirementSink {
+    void* host;
+    int32_t (*add)(void* host, const char* label, const FUSIONHUD_RequirementCell* first,
+                   const FUSIONHUD_RequirementCell* second);  /* second may be NULL */
+} FUSIONHUD_RequirementSink;
+
 /* The item on Fusion HUD's inspect / workbench card. `menu` is RE::ExamineMenu*, `object` its current
    RE::TESBoundObject*, `extra` the inventory stack's RE::ExtraDataList* (NULL for none). `workbench` != 0: the
    workbench stats card, which previews the menu's current mod set. The transfer window's card (`transfer` != 0) has
@@ -786,6 +807,9 @@ typedef struct FUSIONHUD_InspectSubject {
     uint32_t stackIndex;
     int32_t transfer;
     int32_t workbenchHints; /* != 0: this host draws hints with FUSIONHUD_InspectHint::workbench set; an older one has no field */
+    uint64_t requirementTag;
+    const FUSIONHUD_RequirementSink* requirementSink; /* borrowed during inspectItem only */
+    const void* previewInstance; /* Borrowed RE::TBO_InstanceData* during inspectItem for weapon mod previews, otherwise NULL. */
 } FUSIONHUD_InspectSubject;
 
 /* An effect line over the card (legendary effects). Lines sort by stars, keeping provider order within a tier. A
@@ -821,7 +845,8 @@ typedef struct FUSIONHUD_InspectItem {
 /* A hint on the Inspect card, drawn before the stock Exit hint. `key` is the keycap text, `gamepad` a BSButtonHintData
    name ("Xenon_Y", "Xenon_L3"), `label` text or a $ translation key. The host calls inspectHint(id) on a click.
    At a workbench (the subject's `workbench`) only hints with `workbench` != 0 are drawn, after the game's own in the hint
-   bar. Keys the benches leave free: K, and RB ("Xenon_R1") on a pad.
+   bar. Keys the benches leave free: K, and RB ("Xenon_R1") on a pad; at the weapon, armor and recipe benches also the
+   triggers ("Xenon_L2", "Xenon_R2").
    `keyboard` is a Windows virtual key code: the host then reads that key and the `gamepad` button itself and calls
    inspectHint(id), but not while the player types or under another window. 0, as in a shorter struct: the provider reads its
    own. Who gets a key or button that several want: as for FUSIONHUD_HOTKEY_KEYBOARD. */
@@ -907,6 +932,8 @@ typedef struct FUSIONHUD_ItemRow {
     int32_t unique;
     uint32_t reservedV1; /* original tail padding */
     float conditionThreshold; /* optional, claimed with condition */
+    /* Optional, claimed with condition: the Pip-Boy ITEM card's CND bar, 40..160 wide and 14..30 tall. 0 keeps 80 x 18. */
+    float conditionBarWidth, conditionBarHeight;
 } FUSIONHUD_ItemRow;
 
 /* [ItemLists] in FusionHUD.toml (and each list's own switch): the list tools' switches (host API listOptions). `sort` 0 game, 1 name, 2 unit
@@ -1373,6 +1400,13 @@ typedef struct FUSIONHUD_Provider {
        barter): a line the window shows after the container's name, such as how fast food spoils in it. The first
        provider in priority order returning a nonempty string wins; the host copies it. */
     const char* (*transferNotice)(void* user, const void* container);
+    /* UI thread, every frame of a workbench: hints that belong to the bench and not to its selected item, so its lists
+       without one (the recipe categories) show them too. `menu` is the RE::ExamineMenu*. The rules of a `workbench` hint
+       apply; inspectHint(id) is the call on a press or click. */
+    void (*benchHints)(void* user, const void* menu, FUSIONHUD_InspectHintSink* sink);
+    /* Main thread, once each time the transfer window opens on `container` (as transferNotice): the most weight it takes,
+       which the window shows beside the weight it holds. The first provider in priority order returning more than 0 wins. */
+    float (*containerCapacity)(void* user, const void* container);
 } FUSIONHUD_Provider;
 
 /* ---- The host ---- */

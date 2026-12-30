@@ -258,6 +258,8 @@ void AfterPass(RE::BSFlattenedBoneTree& tree, RE::NiUpdateData& data, std::uint3
     auto* rider = Find(tree);
     if (!rider) return;
     auto& [rig, asked, _, gunOf, parts, drawnPose, heldPose] = *rider;
+    // The raised Pip-Boy is on the first-person arm: hands kept on the controls would hold it out of view.
+    if (asked.firstPerson && PipboyUp()) return;
     const bool keeps = rig.kept.size() == static_cast<std::size_t>(tree.boneCount);
     for (std::int32_t index = 0; keeps && index < tree.boneCount; ++index) rig.kept[index].before = tree.bone[index].world;
     if (asked.mounting) ApplyMount(tree, rig, asked);
@@ -283,6 +285,14 @@ void AfterPass(RE::BSFlattenedBoneTree& tree, RE::NiUpdateData& data, std::uint3
 }
 
 }  // namespace
+
+bool PipboyUp()
+{
+    // The camera's own flag is only set when the Pip-Boy took it out of third person.
+    const auto* camera = RE::PlayerCamera::GetSingleton();
+    auto* pipboy = RE::PipboyManager::GetSingleton();
+    return (camera && camera->pipboyMode) || (pipboy && (pipboy->pipboyOpening || pipboy->pipboyClosing || pipboy->QPipboyActive()));
+}
 
 void Install()
 {

@@ -17,6 +17,8 @@ void Install();
 fusionframework::cosave::Handler CoSave();
 // The share of the rads spared, 0 to 1.
 void SetRadiation(float share);
+// `config`'s Heater warms its riders, so its engine runs on for it.
+bool Heats(const Config& config);
 // Every frame: `seated`, the vehicle the player sits in (its fitted config), and whether its engine runs.
 void Frame(RE::PlayerCharacter& player, RE::TESObjectREFR* seated, const Config* config, bool engineRunning);
 }

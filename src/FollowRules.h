@@ -147,8 +147,14 @@ struct Candidate {
 
 inline bool Targetable(const Candidate& c) { return c.hostile && !c.friendly && !c.settler && !c.dead && c.seen && c.distance <= kFightRange; }
 
-inline std::optional<std::size_t> Choose(std::span<const Candidate> candidates, std::optional<std::size_t> current)
+// `throwing`: it winds up a bomb for `current`, and keeps it even while something hides it.
+inline std::optional<std::size_t> Choose(std::span<const Candidate> candidates, std::optional<std::size_t> current, bool throwing = false)
 {
+    if (throwing && current && *current < candidates.size()) {
+        auto mark = candidates[*current];
+        mark.seen = true;
+        if (Targetable(mark)) return current;
+    }
     std::optional<std::size_t> nearest;
     for (std::size_t i = 0; i < candidates.size(); ++i)
         if (Targetable(candidates[i]) && (!nearest || candidates[i].distance < candidates[*nearest].distance)) nearest = i;

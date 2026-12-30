@@ -122,16 +122,6 @@ void UpdateMap(const std::vector<std::uint32_t>& ids)
     }
 }
 
-// A temporary reference (a console spawn, one a plugin placed) leaves memory with its cell, where nothing can find or move
-// it. The engine's own promotion keeps it, as it does a linked reference, and is saved with it; the base as its owner, since
-// SetLinkedRef takes back one owned by the reference itself.
-void Keep(RE::TESObjectREFR& vehicle)
-{
-    constexpr std::uint32_t kPersistent = 1U << 10;
-    auto* manager = (vehicle.GetFormFlags() & kPersistent) ? nullptr : RE::BGSDynamicPersistenceManager::GetSingleton();
-    if (manager && manager->PromoteReference(&vehicle, vehicle.GetObjectReference())) spdlog::info("vehicles: {:08X} stays in memory", vehicle.GetFormID());
-}
-
 void Save(const F4SE::SerializationInterface* serial)
 {
     const std::scoped_lock guard(lock);
@@ -170,6 +160,13 @@ bool SameSpace(const RE::TESObjectCELL& a, const RE::TESObjectCELL& b)
 }
 }
 
+void Keep(RE::TESObjectREFR& vehicle)
+{
+    constexpr std::uint32_t kPersistent = 1U << 10;
+    auto* manager = (vehicle.GetFormFlags() & kPersistent) ? nullptr : RE::BGSDynamicPersistenceManager::GetSingleton();
+    if (manager && manager->PromoteReference(&vehicle, vehicle.GetObjectReference())) spdlog::info("vehicles: {:08X} stays in memory", vehicle.GetFormID());
+}
+
 fusionframework::cosave::Handler CoSave() { return {.save = Save, .load = Load, .revert = Revert}; }
 
 void Register()
@@ -192,6 +189,10 @@ void Register()
             const FUSIONHUD_CompassPoint point{sizeof(point), at.x, at.y, at.z, at.icon.c_str(), at.label.c_str()};
             sink->add(sink->host, &point);
         }
+    };
+    provider.containerCapacity = [](void*, const void* container) {
+        const auto* config = container ? VehicleConfig(*static_cast<const RE::TESObjectREFR*>(container)) : nullptr;
+        return config ? config->trunk : 0.0F;
     };
     if (host->registerProvider(&provider)) spdlog::info("vehicles: owned vehicles go on Fusion HUD's compass");
     else spdlog::error("vehicles: Fusion HUD refused the B21_Vehicles provider; owned vehicles are not on the compass");

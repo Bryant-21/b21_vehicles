@@ -54,5 +54,5 @@ void ReleaseNpcDoorCrew(NpcDrive& n, bool wake, std::optional<Vec3> ashore = std
         if (auto* controller = ControllerOf(*actor)) controller->fakeSupport = false;
     if (wake)
         for (const auto& actor : actors)
-            if (actor->Get3D() && !actor->IsDisabled() && !actor->IsDeleted()) WakeRider(*actor, false);
+            if (!n.onLine && actor->Get3D() && !actor->IsDisabled() && !actor->IsDeleted()) WakeRider(*actor, false);
 }

@@ -450,10 +450,10 @@ void SailFerry(Drive& d, RE::TESObjectREFR& ref, RE::NiAVObject& root, Basis& ch
         } else Notify(i18n::Text("No open water nearby to move the boat to.").c_str());
     }
     d.helm = f.root.get() == &root ? std::optional(f.helm) : std::nullopt;
-    auto controls = boat::ControlsOf(Analog(d.keys));
+    auto controls = boat::ControlsOf(Steered(d));
     StepSteer(d.steer, d.steerRate, controls.rudder, config.physics.steerSeconds, delta);
     const float load = std::max(std::abs(controls.throttle), std::abs(f.motion.speed) / ferry::TopSpeed(*config.boat));
-    d.powered = !d.engineOff && (!config.fuel || fuel::Burn(ref, config.fuelRate, load, delta, config, &d.refuelDelay) > 0.0F);
+    StepEngine(d, ref, config.fuelRate, load, delta, fuel::EngineWorks(Controlled(d), false, std::abs(f.motion.speed) * 3.6F));
     if (!d.powered) SetHeadlights(d, false, &root);
     if (controls.throttle != 0 && (f.ramps[0].down || f.ramps[1].down)) RaiseRamps(f, ref, *config.boat->ferry);
     else if (controls.throttle == 0) f.toldBlocked = false;
@@ -461,7 +461,7 @@ void SailFerry(Drive& d, RE::TESObjectREFR& ref, RE::NiAVObject& root, Basis& ch
     MoveFerry(f, ref, root, config, {controls.throttle, d.steer, d.powered, f.npcAboard}, frame, delta, false);
     chassis = frame.axes;
     origin = frame.at;
-    FerrySounds(f, ref, config, load, d.powered, delta);
+    FerrySounds(f, ref, config, load, EngineRuns(d), delta);
     d.throttle = load;
     d.wet = true;
     speedKmh = std::abs(f.motion.speed) * 3.6F;

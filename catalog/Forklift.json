@@ -3,7 +3,9 @@
   "vehicles": {
     "B21_Vehicles.esp|000823": {
       "editor_id": "B21_Veh_Forklift",
+      "hulk_frames": {"Fallout4.esm|1A6DE0": [-90, -0.0, 0.0], "DLCRobot.esm|00B24A": [-90, -0.0, 0.0], "SeventySix.esm|1A6DE0": [-90, -0.0, 0.0], "SeventySix.esm|112557": [-90, -0.0, 0.0], "SeventySix.esm|10F52D": [-90, -0.0, 0.0], "SeventySix.esm|3DCCAF": [180, 0.1, -115.2]},
       "build_class": "heavy",
+      "hulks": ["Fallout4.esm|1A6DE0", "DLCRobot.esm|00B24A", "SeventySix.esm|1A6DE0", "SeventySix.esm|112557", "SeventySix.esm|10F52D", "SeventySix.esm|3DCCAF"],
       "reorient": { "strength": 10.0, "damping": 4.0 },
       "trunk": 30,
       "health": 900, "armor": 0.5, "explosion": "Fallout4.esm|248435", "wreck": "B21_Vehicles.esp|000BE3", "fuel_rate": 0.8, "fuel_type": "oil",

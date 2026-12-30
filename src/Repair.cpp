@@ -33,6 +33,7 @@
 #include "fusionframework/Hooks.h"
 #include "fusionframework/InputHandlers.h"
 #include "fusionframework/Precombined.h"
+#include "fusionui/Tasks.h"
 
 #include <chrono>
 #include <cstring>
@@ -90,7 +91,7 @@ const std::array<RE::BGSComponent*, kParts>& Parts()
 }
 
 // Who a page counts and takes from, in order (TakeSplit): the settlement's workbench, those its supply lines reach, the
-// player, then B21_Stash's shared stash; the player alone outside a settlement. Scrap given back goes to the first.
+// player, then the shared stash; outside a settlement only the last two. Scrap given back goes to the first.
 struct Stores {
     std::vector<RE::TESObjectREFR*> holders;
     Stores(RE::TESObjectREFR& holder) : holders{&holder} {}
@@ -143,7 +144,7 @@ const B21Stash_Api* StashApi()
     return api;
 }
 
-Stores AtWorkshopItem(RE::TESObjectREFR& item, RE::PlayerCharacter& player)
+Stores StoresAt(RE::TESObjectREFR& ref, RE::PlayerCharacter& player)
 {
     Stores stores{player};
     const auto* stash = StashApi();
@@ -154,19 +155,13 @@ Stores AtWorkshopItem(RE::TESObjectREFR& item, RE::PlayerCharacter& player)
         if (home && (&storage == home || (FUSIONFRAMEWORK_API_HAS(stash, isStashMember) && stash->isStashMember(&storage)))) return;
         if (!std::ranges::contains(benches, &storage)) benches.push_back(&storage);
     };
-    if (auto* bench = Workbench(item)) {
+    if (auto* bench = Workbench(ref)) {
         if (auto* storage = StorageOf(*bench)) add(*storage);
         ForSupplyLines(*bench, add);
     }
     stores.holders.insert(stores.holders.begin(), benches.begin(), benches.end());
     if (home) stores.holders.push_back(home);
     return stores;
-}
-
-// The same for what no workshop placed: a vehicle, a wreck, a ship's terminal.
-Stores StoresAt(RE::TESObjectREFR& ref, RE::PlayerCharacter& player)
-{
-    return Workbench(ref) ? AtWorkshopItem(ref, player) : Stores{player};
 }
 
 // How many of each inventory object `holder` holds outside quest stacks.
@@ -603,6 +598,9 @@ bool RestoreWreck(RE::TESObjectREFR& wreck, std::size_t option)
             return false;
         }
         create.location = ToNi(room->origin);
+    } else if (VehicleConfig(*vehicle)->boat) {
+        // In place, a wreck on a beach would be a boat nobody can launch.
+        if (const auto afloat = NearestWater(*cell, *vehicle, pose.origin, pose.heading)) create.location = ToNi(*afloat);
     }
     create.object = vehicle;
     if (cell->IsInterior()) create.interior = cell;
@@ -635,6 +633,7 @@ bool RestoreWreck(RE::TESObjectREFR& wreck, std::size_t option)
             if (!placed->inventoryList) placed->CreateInventoryList(nullptr);
             placed->AddObjectToContainer(bottle, {}, 1, nullptr, RE::ITEM_REMOVE_REASON::kNone);
         }
+    owned::Drive(*placed);
     // The hulk's origin is not the vehicle's rest height (a hulk tipped on its side stands it in the air).
     Park(*placed, wreck);
     spdlog::info("vehicles: restored wreck {:08X} ({:08X}) into {:08X} ({}){}", wreck.GetFormID(), wreck.GetObjectReference()->GetFormID(),
@@ -906,7 +905,7 @@ menu::Page BayPage(RE::TESObjectREFR& bay)
 {
     auto* player = RE::PlayerCharacter::GetSingleton();
     if (!player) return {};
-    const auto stores = AtWorkshopItem(bay, *player);
+    const auto stores = StoresAt(bay, *player);
     const auto scrap = ScrapHeld(stores);
     menu::Page out;
     for (const auto* vehicle : BayBuilds(bay)) {
@@ -982,7 +981,7 @@ std::optional<std::string> BuildAtBayChosen(RE::TESObjectREFR& bay, std::size_t 
     };
     if (!player || option >= builds.size()) return refuse(i18n::Text("The terminal could not build that."));
     auto& vehicle = *builds[option];
-    const auto stores = AtWorkshopItem(bay, *player);
+    const auto stores = StoresAt(bay, *player);
     const bool free = GodMode();
     const auto cost = RestoreCost(vehicle);
     const auto ingredients = ItemsOf(VehicleConfig(vehicle)->dockBuild, stores);
@@ -1124,6 +1123,7 @@ menu::Page ModPage(const RE::TESObjectREFR& vehicle, const mods::Slot& slot, con
             const auto loose = LooseParts(*fitted, own, stores);
             if (const auto back = loose.items.empty() ? BillText(mods::CostOf(*fitted, own)) : PartsText(loose); !back.empty()) add(i18n::Format("Gives back {}.", back));
         }
+        if (mod && mod->trunk > 0) add(i18n::Format("Raises the storage limit by {:.0f}.", mod->trunk));
         row.note = std::move(note);
         row.stats = Compared(mods::ModStats(mods::With(mods::With(mods::All(), ids, slot.id, mod ? mod->id : ""), own)), now);
         out.options.push_back(std::move(row));
@@ -1191,7 +1191,7 @@ std::optional<std::string> FitChosen(RE::TESObjectREFR& terminal, RE::TESObjectR
     auto* player = RE::PlayerCharacter::GetSingleton();
     const auto parked = ModifiableNow(terminal);
     if (!player || !std::ranges::contains(parked, &vehicle)) return i18n::Text("The vehicle is no longer here.");
-    const auto stores = AtWorkshopItem(terminal, *player);
+    const auto stores = StoresAt(terminal, *player);
     if (slot.kind != GarageSlot::Kind::kMod) {
         const bool trailer = slot.kind == GarageSlot::Kind::kTrailerPaint;
         if (index == (trailer ? garage::TrailerPaintIndex(vehicle) : garage::PaintIndex(vehicle))) return std::nullopt;
@@ -1303,7 +1303,7 @@ menu::Page AirshipPage(RE::TESObjectREFR& tower)
         out.options.push_back({.label = i18n::Text("No airship for sale"), .cost = i18n::Text("You own all available airships."), .enabled = false});
         return out;
     }
-    const auto stores = AtWorkshopItem(tower, *player);
+    const auto stores = StoresAt(tower, *player);
     const auto scrap = ScrapHeld(stores);
     const bool busy = TowerBusy(tower);
     for (const auto* airship : openBuilds) {
@@ -1324,7 +1324,7 @@ bool BuyAirshipChosen(RE::TESObjectREFR& tower, std::size_t option)
     auto* player = RE::PlayerCharacter::GetSingleton();
     if (!player || option >= openBuilds.size()) return false;
     auto* airship = openBuilds[option];
-    const auto stores = AtWorkshopItem(tower, *player);
+    const auto stores = StoresAt(tower, *player);
     const bool free = GodMode();
     const auto cost = RestoreCost(*airship);
     const auto ingredients = ItemsOf(VehicleConfig(*airship)->dockBuild, stores);
@@ -1456,7 +1456,7 @@ void Picked(const baymenu::Pick& pick)
             std::swap(openParked[at], openParked[row]);
             std::swap(pages.parked.options[at], pages.parked.options[row]);
         }
-        pages.vehicle = ModifyPage(*vehicle, AtWorkshopItem(*terminal, *player));
+        pages.vehicle = ModifyPage(*vehicle, StoresAt(*terminal, *player));
         if (note && static_cast<std::size_t>(pick.slot) < pages.vehicle->slots.size())
             if (auto& options = pages.vehicle->slots[static_cast<std::size_t>(pick.slot)].page.options; static_cast<std::size_t>(pick.option) < options.size()) options[static_cast<std::size_t>(pick.option)].note = *note;
     }
@@ -1474,7 +1474,9 @@ bool IsActivatable(void* caster, const RE::TESObjectREFR* ref)
     if (originalIsActivatable(caster, ref)) return true;
     if (const auto* config = ref && Wrecked(*ref) ? VehicleConfig(*ref) : nullptr; config && IsCreature(*config)) return true;
     auto* picked = const_cast<RE::TESObjectREFR*>(ref);
-    return picked && (Restorable(*picked) || loot::Lootable(*picked) || pump::Collectable(*picked));
+    return picked && (Restorable(*picked) || loot::Lootable(*picked) ||
+                      // A building with pumps in it is offered by their bounds alone (AimedPrecombinedWreck).
+                      (pump::Collectable(*picked) && pump::Parts(*picked).empty()));
 }
 
 // --- Aiming at a precombined wreck ----------------------------------------------------------------------------
@@ -1570,11 +1572,17 @@ RE::TESObjectREFR* AimedPrecombinedWreck()
         const Box box{corner(base->boundData.boundMin), corner(base->boundData.boundMax)};
         const Basis rotation = RefRotation(ToVec(ref->data.angle));
         const Vec3 at = ToVec(ref->data.location);
-        const auto enters = AimEnters(box, rotation.ApplyInverse(eye - at), rotation.ApplyInverse(look), rotation.ApplyInverse(waist - at));
-        if (enters && *enters < nearest) {
+        const auto aim = [&](const Box& bounds) {
+            const auto enters = AimEnters(bounds, rotation.ApplyInverse(eye - at), rotation.ApplyInverse(look), rotation.ApplyInverse(waist - at));
+            if (!enters || *enters >= nearest) return false;
             nearest = *enters;
             aimed = ref.get();
-        }
+            return true;
+        };
+        const auto parts = pump::Parts(*ref);
+        if (parts.empty()) aim(box);
+        for (std::size_t i = 0; i < parts.size(); ++i)
+            if (aim({parts[i].min * scale, parts[i].max * scale})) pump::Aim(*ref, i);
     }
     // Logged once per new target.
     static std::uint32_t lastAimed = 0;
@@ -1891,7 +1899,7 @@ void Register()
             return settings::ModifyAnywhere() && VehicleConfig(vehicle) && owned::Owns(vehicle) && !Wrecked(vehicle) && !SlotsFor(vehicle).empty();
         },
         .chosen = &OpenModifyHere});
-    baymenu::Register([](baymenu::Pick pick) { F4SE::GetTaskInterface()->AddTask([pick] { Picked(pick); }); });
+    baymenu::Register([](baymenu::Pick pick) { fusionui::QueueGameTask([pick] { Picked(pick); }); });
     if (!fusionframework::hooks::Install(fusionframework::hooks::Hook{ids::IsActivatable, reinterpret_cast<void*>(&IsActivatable),
                                              reinterpret_cast<void**>(&originalIsActivatable)},
             "vehicles: static wrecks"))

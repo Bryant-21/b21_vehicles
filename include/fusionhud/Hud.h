@@ -106,6 +106,8 @@ namespace fusionui::screens::hud {
         std::optional<std::pair<int, int>> leftAmmo;
         // [Status] bShowAmmoName: the rounds the guns now load (both hands' when they differ), beside the ammo counter.
         std::string ammoName;
+        std::string weaponLabel;
+        bool chambered = false;
         int explosives = -1;
         std::string explosiveIcon = "hud.explosive.grenade";
         std::vector<IconRun> explosiveRuns;  // the equipped grenade or mine drawn at runtime; replaces explosiveIcon when set
@@ -173,6 +175,7 @@ namespace fusionui::screens::hud {
         if (!right.ammo) return {};
         const auto gun = [&](const std::pair<int, int>& counts, bool reserve) {
             auto clip = std::format("{:0{}}", std::max(0, counts.first), pad);
+            if (right.chambered && &counts == &*right.ammo) clip += "+1";
             return reserve ? std::format("{}{}{}", clip, slash, counts.second) : clip;
         };
         if (!right.leftAmmo) return gun(*right.ammo, true);

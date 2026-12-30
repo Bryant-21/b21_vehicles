@@ -3,7 +3,9 @@
   "vehicles": {
     "B21_Vehicles76.esp|000870": {
       "editor_id": "B21_Veh76_DirtBike",
+      "hulk_frames": {"SeventySix.esm|2A90F5": [180, -0.0, -0.1], "SeventySix.esm|2A91EB": [180, -0.0, -0.1]},
       "build_class": "small_motor",
+      "hulks": ["SeventySix.esm|2A90F5", "SeventySix.esm|2A91EB"],
       "paints": [{ "name": "Red" }, { "name": "Blue", "swap": "B21_Vehicles76.esp|0008E3" }, { "name": "Orange", "swap": "B21_Vehicles76.esp|0008E4" }],
       "reorient": { "strength": 10.0, "damping": 4.0 },
       "trunk": 15,

@@ -30,7 +30,7 @@ bool autoScrapOil = true;
 float use = 1.0F;
 // Vehicle reference -> its core's charge. No entry: it never had one.
 std::unordered_map<std::uint32_t, double> charges;
-// Vehicle reference -> its engine runs, as the player got out. No entry: never left, so it runs when boarded.
+// Vehicle reference -> its engine was not switched off as the player got out. It burns nothing until boarded.
 std::unordered_map<std::uint32_t, bool> engines;
 // Vehicle reference -> its anti-freeze level. No entry: full, as a vehicle comes.
 std::unordered_map<std::uint32_t, double> antifreeze;
@@ -173,7 +173,7 @@ bool Fill(RE::TESObjectREFR& vehicle, double charge, const Tank& tank)
     if (!tank.oil && !tank.food) supplies::Take(vehicle, *tank.item, units);
     const double filled = std::min(1.0, charge + static_cast<double>(units) / tank.size);
     SetCharge(vehicle, filled);
-    Notify(i18n::Format("Filled up with {} {} ({:.0f}%)", units, tank.noun, std::ceil(filled * 100.0)));
+    Notify(i18n::Format("Added {} {} ({:.0f}% to {:.0f}%)", units, tank.noun, std::ceil(charge * 100.0), std::ceil(filled * 100.0)));
     spdlog::info("vehicles: {} {} into {:08X} ({:.3f})", units, tank.noun, vehicle.GetFormID(), filled);
     return true;
 }
@@ -226,17 +226,17 @@ bool PourAntifreeze(RE::TESObjectREFR& vehicle)
 }
 
 // One frame of a running engine under the anti-freeze rule. False while it is seized.
-bool Cool(RE::TESObjectREFR& vehicle, float seconds, float* retrySeconds, bool refill)
+bool Cool(RE::TESObjectREFR& vehicle, float seconds, float* retrySeconds)
 {
     double level = AntifreezeOf(vehicle);
-    if (level <= 0.0 && refill && retrySeconds && (*retrySeconds -= seconds) <= 0.0F) {
+    if (level <= 0.0 && retrySeconds && (*retrySeconds -= seconds) <= 0.0F) {
         *retrySeconds = 1.0F;
         if (PourAntifreeze(vehicle)) level = 1.0;
     }
     const double before = level;
-    if (level > 0.0 && !(refill && InWarmLocation())) level = DrainAntifreeze(level, seconds);
+    if (level > 0.0 && !InWarmLocation()) level = DrainAntifreeze(level, seconds);
     if (level != before) SetAntifreezeLevel(vehicle, level);
-    if (before > 0.0 && level <= 0.0 && !(refill && PourAntifreeze(vehicle))) Notify(i18n::Text("Out of anti-freeze: the engine is overheating"));
+    if (before > 0.0 && level <= 0.0 && !PourAntifreeze(vehicle)) Notify(i18n::Text("Out of anti-freeze: the engine is overheating"));
     else if (TurnedLow(before, level)) Notify(i18n::Text("Anti-freeze low (10%)"));
     level = AntifreezeOf(vehicle);
     float heat = kRunningHeat;
@@ -252,6 +252,19 @@ bool Cool(RE::TESObjectREFR& vehicle, float seconds, float* retrySeconds, bool r
     }
     if (!Seized(level, heat) && Seized(level, after)) Notify(i18n::Text("The engine has seized. It needs anti-freeze."));
     return !Seized(level, after);
+}
+
+// Whether the player is on board: a ferry or airship under way by itself burns wherever they are.
+bool PlayerAboard(const RE::TESObjectREFR& vehicle)
+{
+    const auto* player = RE::PlayerCharacter::GetSingleton();
+    const auto* base = vehicle.GetObjectReference();
+    if (!player || !base || !player->GetParentCell() || !vehicle.GetParentCell() || player->GetParentCell()->IsInterior() ||
+        player->GetParentCell()->worldSpace != vehicle.GetParentCell()->worldSpace) return false;
+    const auto& low = base->boundData.boundMin;
+    const auto& high = base->boundData.boundMax;
+    const float reach = std::hypot(static_cast<float>(high.x - low.x), static_cast<float>(high.y - low.y), static_cast<float>(high.z - low.z)) * 0.5F;
+    return (player->data.location - vehicle.data.location).Length() <= reach;
 }
 
 void Save(const F4SE::SerializationInterface* serial)
@@ -354,15 +367,14 @@ void Board(RE::TESObjectREFR& vehicle, const Config& config)
 
 void FillNew(const RE::TESObjectREFR& vehicle) { SetCharge(vehicle, 1.0); }
 
-float Burn(RE::TESObjectREFR& vehicle, float rate, float load, float seconds, const Config& config, float* retrySeconds, bool refill)
+float Burn(RE::TESObjectREFR& vehicle, float rate, float load, float seconds, const Config& config, float* retrySeconds)
 {
     const auto type = config.fuelType;
     const bool tank = type != Type::kCore;
     if (!enabled || GodMode()) return 1.0F;
-    if (AntifreezeApplies(config) && !Cool(vehicle, seconds, retrySeconds, refill)) return 0.0F;
+    if (AntifreezeApplies(config) && !Cool(vehicle, seconds, retrySeconds)) return 0.0F;
     const auto before = ChargeOf(vehicle);
     const auto next = [&] {
-        if (!refill) return 0.0F;
         if (!(tank ? Fill(vehicle, 0.0, TankOf(config)) : Insert(vehicle))) return 0.0F;
         return static_cast<float>(ChargeOf(vehicle).value_or(0.0));
     };
@@ -374,7 +386,9 @@ float Burn(RE::TESObjectREFR& vehicle, float rate, float load, float seconds, co
     }
     const double after = Drain(*before, rate * use, load, seconds);
     SetCharge(vehicle, after);
-    if (TurnedLow(*before, after))
+    // The messages name no vehicle, so they are only about the one the player is using.
+    const bool told = retrySeconds || PlayerAboard(vehicle);
+    if (told && TurnedLow(*before, after))
         Notify(type == Type::kItem      ? i18n::Format("{} low (10%)", TankOf(config).noun)
                : type == Type::kFood    ? i18n::Text("Hungry (10%)")
                : type == Type::kCoolant ? i18n::Text("Coolant low (10%)")
@@ -382,18 +396,19 @@ float Burn(RE::TESObjectREFR& vehicle, float rate, float load, float seconds, co
                                         : i18n::Text("Fusion core low (10%)"));
     if (after > 0.0) return static_cast<float>(after);
     // Spent, it is used up, as in power armor.
-    Notify(type == Type::kItem      ? i18n::Format("Out of {}", TankOf(config).noun)
-           : type == Type::kFood    ? i18n::Text("Out of food")
-           : type == Type::kCoolant ? i18n::Text("Out of coolant")
-           : tank                   ? i18n::Text("Out of oil")
-                                    : i18n::Text("Fusion core depleted"));
+    if (told)
+        Notify(type == Type::kItem      ? i18n::Format("Out of {}", TankOf(config).noun)
+               : type == Type::kFood    ? i18n::Text("Out of food")
+               : type == Type::kCoolant ? i18n::Text("Out of coolant")
+               : tank                   ? i18n::Text("Out of oil")
+                                        : i18n::Text("Fusion core depleted"));
     return next();
 }
 
-void LeaveEngine(const RE::TESObjectREFR& vehicle, bool running)
+void LeaveEngine(const RE::TESObjectREFR& vehicle, bool on)
 {
     const std::scoped_lock guard(lock);
-    engines[vehicle.GetFormID()] = running;
+    engines[vehicle.GetFormID()] = on;
 }
 
 void ForgetEngine(std::uint32_t vehicle)
@@ -402,13 +417,11 @@ void ForgetEngine(std::uint32_t vehicle)
     engines.erase(vehicle);
 }
 
-std::vector<std::uint32_t> Running()
+bool LeftOn(const RE::TESObjectREFR& vehicle)
 {
     const std::scoped_lock guard(lock);
-    std::vector<std::uint32_t> out;
-    for (const auto& [id, running] : engines)
-        if (running) out.push_back(id);
-    return out;
+    const auto found = engines.find(vehicle.GetFormID());
+    return found != engines.end() && found->second;
 }
 
 std::string MeterName(const Config& config)

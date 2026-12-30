@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -83,6 +84,74 @@ inline bool GroundCrew(const Config& c, bool assigned = false)
         !c.mech && !c.trailer && !c.wheels.empty() && (c.skidSteer ? c.pivotDegPerS > 0 : c.tracks.empty());
 }
 
+// What the player may order a companion to drive (TeamOrder.inl): what they drive when told to follow, and tanks.
+inline bool TeamDrivable(const Config& c) { return Rideable(c) || GroundCrew(c, true); }
+
+enum class OrderSeat { kNone, kDriver, kGunner, kRider };
+
+// The place aboard for a companion ordered into a vehicle: the wheel, else a gun, else a seat.
+inline OrderSeat SeatFor(bool wheelFree, bool gunFree, bool seatFree)
+{
+    return wheelFree ? OrderSeat::kDriver : gunFree ? OrderSeat::kGunner : seatFree ? OrderSeat::kRider : OrderSeat::kNone;
+}
+
+struct OrderFacts {
+    bool away = false, wreck = false, theirs = false, locked = false, flooded = false, drivable = true, dry = false;
+    OrderSeat seat = OrderSeat::kDriver;
+};
+enum class OrderRefusal { kNone, kAway, kWreck, kTheirs, kLocked, kFlooded, kKind, kDry, kFull };
+
+// What it needs to be driven counts only for whoever takes the wheel.
+inline OrderRefusal RefusalOf(const OrderFacts& f)
+{
+    // A wreck has no chassis, which reads as away too.
+    if (f.wreck) return OrderRefusal::kWreck;
+    if (f.away) return OrderRefusal::kAway;
+    if (f.theirs) return OrderRefusal::kTheirs;
+    if (f.locked) return OrderRefusal::kLocked;
+    if (f.seat == OrderSeat::kNone) return OrderRefusal::kFull;
+    if (f.seat != OrderSeat::kDriver) return OrderRefusal::kNone;
+    if (f.flooded) return OrderRefusal::kFlooded;
+    if (!f.drivable) return OrderRefusal::kKind;
+    return f.dry ? OrderRefusal::kDry : OrderRefusal::kNone;
+}
+
+// How far a point (vehicle axes) is from the hull, level.
+inline float FromHull(const Box& hull, Vec3 at)
+{
+    const Vec3 nearest{std::clamp(at.x, hull.min.x, hull.max.x), std::clamp(at.y, hull.min.y, hull.max.y), at.z};
+    return (at - nearest).Length();
+}
+
+// The walk to an ordered vehicle. A step does not always end at the hull, so one who comes no closer for a moment boards
+// from kOrderReach; one who comes no closer at all gives up, except in a fight.
+inline constexpr float kOrderBeside = 120.0F, kOrderReach = 350.0F, kOrderCloser = 16.0F;
+inline constexpr float kOrderStillSeconds = 2.0F, kOrderGiveUpSeconds = 10.0F;
+enum class OrderStep { kWalk, kBoard, kGiveUp };
+struct OrderWalk {
+    float nearest = 1e9F, still = 0;
+};
+inline OrderStep StepWalk(OrderWalk& w, float away, bool fighting, float dt)
+{
+    if (away <= kOrderBeside) return OrderStep::kBoard;
+    if (away < w.nearest - kOrderCloser) w = {away, 0};
+    else if (!fighting) w.still += dt;
+    if (w.still >= kOrderStillSeconds && away <= kOrderReach) return OrderStep::kBoard;
+    return w.still >= kOrderGiveUpSeconds ? OrderStep::kGiveUp : OrderStep::kWalk;
+}
+
+struct Foe {
+    float distance = 0;
+    bool clear = false;
+};
+
+// Whom a crew fights: the nearest it can hit from here, else the nearest.
+inline std::optional<std::size_t> PickFoe(std::span<const Foe> foes)
+{
+    const auto best = std::ranges::min_element(foes, {}, [](const Foe& f) { return std::pair{!f.clear, f.distance}; });
+    return best == foes.end() ? std::nullopt : std::optional(static_cast<std::size_t>(best - foes.begin()));
+}
+
 // Unassigned drivers use hull mounts only.
 inline bool HullGun(const Weapon& w) { return !w.muzzles.empty() && !w.drop && !w.lob && !w.broadside; }
 
@@ -136,6 +205,7 @@ struct Situation {
     bool crew = false, skidSteer = false;
     bool retreat = false;
     bool delivery = false;
+    float deliveryKmh = 20;
 };
 
 struct Controls {
@@ -440,7 +510,7 @@ inline Aim FollowAim(const Situation& s)
 {
     if (s.delivery) {
         const float distance = Level(s.target - s.origin).Length();
-        return {s.target, distance < kFollowArrive ? 0.0F : std::min(20.0F, distance * kFollowCatchUp)};
+        return {s.target, distance < kFollowArrive ? 0.0F : std::min(s.deliveryKmh, distance * kFollowCatchUp)};
     }
     const Vec3 forward = Unit(Level(s.targetForward));
     const Vec3 right{forward.y, -forward.x, 0};
@@ -539,6 +609,8 @@ inline bool GivesUp(const Brain& b) { return b.reverses >= kReversesOnFoot; }
 
 // Raiders have shorter windows to fire as they turn. Keep passengers' longer aim and rest times.
 inline constexpr float kAimSeconds = 0.6F, kRaiderAimSeconds = 0.25F, kPullSeconds = 0.4F, kBurstSeconds = 1.6F;
+// The guns are made for fights with the player's vehicles. People on foot would fall in seconds.
+inline constexpr float kGuestRestSeconds = 5.0F;
 
 inline bool InBurst(float& clock, std::size_t slot, float dt, bool raider)
 {

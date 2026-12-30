@@ -18,7 +18,7 @@ here, you can [add your own](docs/adding-vehicles.md) without scripting.
 - Fallout 4 Old Gen 1.10.163, Next Gen 1.10.984 or the latest Anniversary Edition (1.11.x). Next Gen 1.10.980 is not
   supported.
 - F4SE and Address Library, for your version of the game.
-- [Fusion Framework](https://github.com/Bryant-21/fusion-framework-fo4) 4.0.0 or later.
+- [Fusion Framework](https://github.com/Bryant-21/fusion-framework-fo4) 4.1.0 or later.
 
 You can also use these, but don't have to:
 
@@ -30,7 +30,7 @@ You can also use these, but don't have to:
 
 1. Install the requirements above.
 2. Install Fusion Vehicles with your mod manager. Its installer asks whether you want the ship interiors
-   (`B21_VehiclesPrydwen.esp`, a load order slot). `B21_Vehicles.esp` is a light plugin, so it doesn't use one up.
+   (`B21_VehiclesPrydwen.esp`, a load order slot) and whether raiders use vehicles. `B21_Vehicles.esp` is a light plugin, so it doesn't use one up.
 3. Start the game through F4SE.
 
 The mod's files are all named `B21_Vehicles`. That's normal.
@@ -70,7 +70,7 @@ takes a lot of scrap: about 40 steel and 15 rubber for a coupe, plus some oil, g
 | Ctrl | LB | Descend, or nose down in a plane |
 | Z / C | D-pad left / right | A plane's rudder |
 | Shift | RB | Fly fast in a vertibird; boost in the hover car or with jet boosters |
-| Left click | RT | Fire the selected weapon; grab or drop a loose object or a parked vehicle with the crane's hook, the Heavy Lift's winch or the UFO's beam; switch the street cleaner's vacuum on or off |
+| Left click | RT | Fire the selected weapon; grab or drop a loose object or a parked vehicle with the crane's hook, the Heavy Lift's winch or the UFO's beam; hook or set down a vehicle with the tow truck; switch the street cleaner's vacuum on or off |
 | Q | D-pad | Switch weapon |
 | Z | D-pad left or right (hold) | Work the lift, tipping bed or crane boom (hold); lower or raise the Car Ferry's ramps |
 | L | A, tapped | Land the vertibird or the Airship; switch the hover car to flight mode, and land it again; dock an aircraft near the Airship; park in a free bay of a garage, carport or other workshop item, or moor the Airship at its tower (shown when one is near) |
@@ -119,7 +119,7 @@ BACUP installs the plugins for them, `B21_Vehicles76.esp` and `B21_VehiclesNV.es
 those and won't see these vehicles.
 
 - Fallout 76:
-  - cars and trucks: police car, the Pegasus, limousine, raider limousine, raider truck with its trailer, fire truck, ambulance, GNN news van, shuttle bus, airport tram, golf cart, hover car, camper truck
+  - cars and trucks: police car, off-road vehicle, the Pegasus, limousine, raider limousine, raider truck with its trailer, fire truck, cement mixer (its drum turns), tow truck (it tows other vehicles), ambulance, GNN news van, shuttle bus, airport tram, golf cart, hover car, camper truck
   - bikes: dirt bike, classic motorcycle, bicycle
   - work vehicles: dump truck, haul truck, skid loader, wheel loader, industrial tractor, shop vac
   - military: Army APC (tracked, with a turret)
@@ -145,12 +145,16 @@ You can pilot the Airship, the Pocket Carrier and the submarines in power armor.
 - Getting in fills the tank from your inventory, up to 10 units; a fusion-core vehicle takes your most charged core.
   An empty tank refills itself the same way. With nothing left, the engine dies.
 - A full tank lasts a car about 24 minutes flat out, and idling uses very little.
-- Get out with the engine running and it keeps idling, burning fuel, until you switch it off with the Engine key
-  or the tank runs dry; nothing is refilled while you are away.
+- Only a running engine burns fuel. It stops by itself after 10 seconds at a standstill with no control touched, and starts
+  again as soon as you touch one. Getting out stops it too, so a parked vehicle keeps its fuel.
+  A hover car or an aircraft in the air needs its engine to stay up, and a fitted Heater needs it for the warmth, so those
+  keep burning while you sit in them.
   The engine starts when you get in. With Turn Vehicles On Automatically off (`bAutoEngine`) you start it with the Engine key,
   which you bind in Vehicles > Controls; a message tells you when you try to move with the engine off.
 - Coolant comes from coolant pumps: look at a pump and press R (Collect). Each pump gives 1 to 25 Coolant once a game
-  day.
+  day. The hanging arm of a Red Rocket "Fast Coolant Recharge" arch counts as a pump too.
+- You can also make Coolant at a Chemistry Workbench under **Utility** from 2 acid and 1 plastic, or buy it: general stores
+  always have 10 after they restock.
 
 ### Health
 
@@ -184,6 +188,8 @@ You can pilot the Airship, the Pocket Carrier and the submarines in power armor.
   default), then Restore.
 - It costs two full repairs' scrap at once, plus fusion cores for the tank, APC, vertibird and Flea.
 - The wreck becomes that working vehicle where it stood, in a matching paint, else a rusty one.
+- That goes for the forklifts, farm tractors and rowboats standing around too, and for the vehicles standing in a converted
+  Appalachia, New Vegas or Capital Wasteland. A boat goes on the nearest water.
 - Hulks built into the game's precombined meshes (most of the static ones along the roads) can't be hidden: the hulk
   stays, and the vehicle is set down on clear ground beside it.
 - World placement, an option of the installer (ticked unless you clear it), stands 74 wrecks of this mod's own vehicles around
@@ -215,7 +221,7 @@ You can pilot the Airship, the Pocket Carrier and the submarines in power armor.
 - At any garage terminal (bike rack, carport, garage, motor pool, helipad, landing strip, pier, or a terminal on its own) the **Modify** tab lists your vehicles parked
   there (near it, at a terminal on its own). Pick one, then a slot, then an option: its model turns beside the list with the option on it, and the numbers show what changes.
   The Airship is bought, modified and recalled at its mooring tower's terminal, and the aircraft in its docks at its Vertibird Terminal: the same menu, without Store. A recalled Airship flies to the tower.
-- Parts are paid in materials from the settlement's workbench and those its supply lines reach first, then from what you carry; the better ones need a perk: Gun Nut 1 for the saw blades,
+- Parts are paid in materials from the settlement's workbench and those its supply lines reach first, then from what you carry, then from Fusion Framework's shared stash if it is on (outside a settlement: what you carry, then the stash; repairs and restores count the same way); the better ones need a perk: Gun Nut 1 for the saw blades,
   2 for machine guns and wing bombs, 3 for flamethrowers, 4 for miniguns, rockets, door guns, the APC's turrets, the gun trailer and the gun cart; Armorer 1, 2 and 3 for
   light, medium and heavy armor; Science! 2 for boosters and the racing engine, 4 for jump jets; Blacksmith 1 for oil engines, off-road suspension and the other
   trailers and carts (not the motorcycle trailer), 2 for the tuned engine and sport suspension.
@@ -266,7 +272,7 @@ You can pilot the Airship, the Pocket Carrier and the submarines in power armor.
 
 ### Your vehicles
 
-- A vehicle is yours from the first time you drive it.
+- A vehicle is yours from the first time you drive it, one you build or restore at once.
 - With Fusion HUD it shows on the compass within about 500 m. With Fusion Map it shows on the map.
   Each vehicle has its own outline there.
 - With Fusion HUD's Pip-Boy tabs on, STAT > FLEET shows where each one is, its condition, fuel, cargo and crew.
@@ -281,7 +287,7 @@ You can pilot the Airship, the Pocket Carrier and the submarines in power armor.
 - At any garage terminal, the **Store** tab puts a vehicle parked near it away, with its trunk, mods and paint, and takes it out again. The **Recall**
   tab brings any vehicle of yours that the place can build there, stored or not, from wherever it is: helicopters come to a helipad or landing strip, planes to a
   landing strip, boats to a pier, cars to a carport or garage, bikes to a bike rack too, anything on the ground to a motor pool. A vehicle's trailer comes with it.
-- Your companions, Dogmeat and Fusion Teams members included, ride along in vehicles with room for them. In vans, tanks, ships and the like the whole team fits: whoever has no seat rides in the back, out of sight. Fusion Teams members left behind come to you when you get out. Companions told to wait stay put.
+- Your companions, Dogmeat and Fusion Teams members included, ride along in vehicles with room for them. In vans, tanks, ships and the like the whole team fits: whoever has no seat rides in the back, out of sight. Fusion Teams members left behind come to you when you get out. With Fusion Teams you can also order a companion into one vehicle, a tank for example: they drive it, man its gun or take a seat, and stay in it. Companions told to wait stay put.
 - In the vertibird gunship, or a vertibird with door guns, up to two humanlike companions (humans, ghouls, Nick Valentine) near you man the door miniguns and shoot enemies on their side.
   With Fusion Teams, team members do too.
 
@@ -302,6 +308,10 @@ You can pilot the Airship, the Pocket Carrier and the submarines in power armor.
   - Let go, it comes down and stands upright on the ground, or floats if it is a boat in deep water. The drop does it no damage. You can't drop it onto another vehicle.
   - The crane takes cars, vans, bikes and small boats: nothing wider than about 3.8 m or higher than 3.5 m. The Heavy Lift takes loads up to about 12.9 m wide and 5.4 m tall, including a parked UFO. The UFO takes any size.
   - None of them can pick up the Airship, the Car Ferry, the USS Constitution, the submarines, a vehicle with someone in it, an aircraft docked at the Airship, or one under a roof (a carport's or garage's too).
+- **Towing** (the Fallout 76 tow truck): back up to the front or rear of a parked vehicle, stop close to it and left click (RB, or RT on the standard layout). The boom comes down, hooks it and lifts that end; the other wheels roll along. Left click again sets it down.
+  - It tows cars, vans and trucks up to 9 tonnes: broken-down, out of fuel, wrecked or your own. They keep their owner, fuel, damage, trunk, mods and paint.
+  - It stays hooked when you get out, save and load, fast travel or drive to another area. Storing, parking at a garage or losing the truck lets it go.
+  - It can't tow aircraft, boats, bikes, hover cars, a vehicle with its own trailer, or one with someone in it. Old wrecks have to be restored first.
 - Planes (StingRay, biplane, bomber, jet): W taxis, slowly. Hold W and Space together to take off (gamepad: throttle and Y, or RT with the stick pulled back); A/D bank. The landing gear
   goes up and down by itself. The flaps come down at low speed or with the air brake (S).
   - Place one in the air with Fusion Tools (hold Alt to raise it), look at it and press E: you start in flight.
@@ -428,6 +438,7 @@ under **Combat** and **Camera & HUD**.
 * Horns alert enemies (`[Vehicles] sHornAlert = "loud"`) - How loud a honk is to enemies, as a gunshot or an explosion is: `off`, `quiet`, `normal`, `loud` or `very_loud`. Hostiles near enough hear it and come looking: `loud` is most guns' level, and `very_loud` is heard from further off.
 * Gamepad layout (`[Vehicles] sGamepadLayout = "triggers"`) - `triggers`, a racing game's: RT accelerates and LT brakes, or in a rotorcraft or the Airship climbs and descends; fire moves to RB, aim to LB, the handbrake to Y. `standard`: the left stick drives, RT fires, LT aims, RB is the handbrake. Keyboard and mouse are the same in both.
 * Rider looseness (`[Vehicles] fRiderLooseness = 1.0`) - How loosely riders sit, 0 to 2: their upper body lags the vehicle's speeding up, braking and turns, leans past and settles back, and bounces over bumps, while the hands stay on the steering and the feet on the pegs. 1 is each vehicle's own (lively on the motorcycle and dirt bike, subtle in cars), 0 holds riders stiff. Third person, and the first-person head with `bHeadSway`.
+* Drunk driving (`[Vehicles] bDrunkDriving`, off by default) - While alcohol is still working on you, your hands react late, turn too far and drift, more with every drink still in effect, up to six. It wears off with the drinks.
 * Ram damage (`[Vehicles] fRamDamage = 1.0`) - Running someone over, 0 to 5: 1 is a car taking some health from about 15 km/h and all of it at 70 km/h; the vehicle's mass scales it (a motorcycle half, a bus twice). 0: struck actors are only knocked down.
 * First-person head sway (`[Vehicles] bHeadSway = true`) - In first person your head lags, nods and leans a little with the vehicle (pushed back as it speeds up, forward as it brakes, away from a turn) and bounces over bumps. `fRiderLooseness` sets how lively it is. Off: the view rides rigidly with the seat.
 * First-person camera (`[Vehicles] sCamera = "free_look"`) - `free_cam` stays level and looks around freely. `fixed_cam` tilts with the vehicle and faces the way you sit; hold aim or fire to look around. `free_look` tilts with the vehicle and looks around freely.

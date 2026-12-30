@@ -73,6 +73,55 @@ private:
     const RE::BSISoundDescriptor& sound;
 };
 
+// The output models of a sound's layers, resolved as the engine does. It resolves to nothing, so no sound is made.
+class LayerModels final : public RE::BSISoundDescriptor {
+public:
+    explicit LayerModels(const RE::BSISoundDescriptor& sound) : sound(sound) {}
+
+    bool DoResolve(Resolution& resolution, float distance, ExtraResolutionData* data) const override
+    {
+        if (sound.DoResolve(resolution, distance, data)) models.push_back(resolution.output);
+        return false;
+    }
+    bool DoMultiResolve(RE::BSScrapArray<Resolution>& resolutions, ExtraResolutionData* data) const override
+    {
+        if (sound.DoMultiResolve(resolutions, data))
+            for (const auto& resolution : resolutions) models.push_back(resolution.output);
+        return false;
+    }
+    bool DoAudibilityTest(float distance) const override { return sound.DoAudibilityTest(distance); }
+    bool DoGetMultiResolves() const override { return sound.DoGetMultiResolves(); }
+
+    // The loudest layer's volume: a layer can be one for far away alone, and the engine keeps them in no order.
+    float VolumeAt(float distance) const
+    {
+        using Fn = float (*)(const RE::BSISoundOutputModel::BSIAttenuationCharacteristics*, float);
+        static REL::Relocation<Fn> volume{ids::SoundVolumeFromDistance};
+        float loudest = 0.0F;
+        for (const auto* model : models) {
+            const auto* fade = model && model->DoGetAttenuatesWithDistance() ? model->DoGetAttenuation() : nullptr;
+            loudest = std::max(loudest, fade ? volume(fade, distance) : 1.0F);
+        }
+        return loudest;
+    }
+
+private:
+    const RE::BSISoundDescriptor& sound;
+    mutable std::vector<const RE::BSISoundOutputModel*> models;
+};
+
+void SetVolume(RE::BSSoundHandle& voice, float volume)
+{
+    static REL::Relocation<bool (*)(RE::BSSoundHandle*, float)> set{ids::SoundSetVolume};
+    set(&voice, volume);
+}
+
+void SetFollowsListener(RE::BSSoundHandle& voice, bool on)
+{
+    static REL::Relocation<void (*)(RE::BSSoundHandle*, bool)> set{ids::SoundSetFollowsListener};
+    set(&voice, on);
+}
+
 bool HandleFor(RE::BSSoundHandle& handle, RE::BGSSoundDescriptorForm* sound, bool ridden)
 {
     auto* audio = RE::BSAudioManager::GetSingleton();
@@ -275,6 +324,32 @@ RE::BSSoundHandle StartSound(RE::BGSSoundDescriptorForm* sound, RE::NiAVObject* 
     if (fadeInMs) handle.FadeInPlay(fadeInMs);
     else handle.Play();
     return handle;
+}
+
+float HoldSound(RE::BSSoundHandle& voice, const RE::BGSSoundDescriptorForm* sound, float distance)
+{
+    // How far from the listener the engine plays a sound that follows them.
+    constexpr float kAtListener = 70.0F;
+    float share = 1.0F;
+    if (auto* audio = RE::BSAudioManager::GetSingleton(); audio && sound) {
+        const LayerModels layers{*sound};
+        RE::BSSoundHandle none;
+        audio->GetSoundHandle(none, &layers, 0.0F, 0x10);
+        if (const float there = layers.VolumeAt(kAtListener); there > 0.0F) share = std::min(1.0F, layers.VolumeAt(distance) / there);
+    }
+    voice.ClearFollowedObject();
+    // The audio thread may take these calls in two parts: a moment too quiet is not heard, one at full volume is.
+    SetVolume(voice, share);
+    SetFollowsListener(voice, true);
+    return share;
+}
+
+void FollowSound(RE::BSSoundHandle& voice, const RE::NiAVObject& node)
+{
+    voice.SetPosition(node.world.translate);
+    voice.SetObjectToFollow(&node);
+    SetFollowsListener(voice, false);
+    SetVolume(voice, 1.0F);
 }
 
 // BGSSoundDescriptor::DoGetIsLoop, vfunc 9 of the standard, compound and auto-weapon sound defs on OG and AE.

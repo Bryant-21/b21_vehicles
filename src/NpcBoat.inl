@@ -75,14 +75,22 @@ std::optional<npcdrive::Controls> SteerBoat(NpcDrive& n, RE::TESObjectCELL& cell
     return controls;
 }
 
-// A raider takes the next free deck gun, else a deck to walk, else the next seat of the boat that lets them shoot.
-void JoinBoat(NpcDrive& n, RE::Actor& actor, std::size_t slot)
+// The first gun aboard nobody mans.
+std::optional<std::size_t> FreeStation(const Drive& d, RE::TESObjectREFR& ref)
+{
+    for (std::size_t i = 0; i < d.config->gunners.size(); ++i)
+        if (d.assets->doorGuns[i].form && !std::ranges::contains(d.gunners, i, &Drive::Gunner::index) && NodesOf(ref, d.config->gunners[i])) return i;
+    return std::nullopt;
+}
+
+// A raider takes the next free deck gun, else a deck to walk, else the next seat of the boat or car that lets them shoot.
+void JoinCrew(NpcDrive& n, RE::Actor& actor, std::size_t slot)
 {
     auto& d = n.d;
     const auto ref = d.handle.get();
     if (!ref || mods::Pending(*ref)) return;
-    for (std::size_t i = 0; i < d.config->gunners.size(); ++i) {
-        if (!d.assets->doorGuns[i].form || std::ranges::contains(d.gunners, i, &Drive::Gunner::index) || !NodesOf(*ref, d.config->gunners[i])) continue;
+    if (const auto station = FreeStation(d, *ref)) {
+        const auto i = *station;
         Drive::Gunner gunner{i, actor.GetHandle()};
         gunner.poseSlot = slot;
         gunner.idle = GunnerStance();
@@ -93,7 +101,8 @@ void JoinBoat(NpcDrive& n, RE::Actor& actor, std::size_t slot)
         d.gunners.push_back(std::move(gunner));
         return;
     }
-    const auto& walks = d.config->boat->walks;
+    static const decltype(Boat::walks) none;
+    const auto& walks = d.config->boat ? d.config->boat->walks : none;
     const auto on = [&](std::size_t path) { return std::ranges::count_if(d.passengers, [&](const auto& p) { return p.deck && p.deck->path == path; }); };
     const auto paths = std::views::iota(std::size_t{0}, walks.size());
     if (const auto path = std::ranges::min_element(paths, {}, on); path != paths.end() && on(*path) < static_cast<std::ptrdiff_t>(deckwalk::kPerPath)) {

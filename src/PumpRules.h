@@ -4,6 +4,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <optional>
 #include <random>
 #include <vector>
@@ -29,14 +30,37 @@ int Yield(Rng& rng)
     return std::uniform_int_distribution<int>(kMinYield, kMaxYield)(rng);
 }
 
-// A pump catalog: {"coolant_pumps": {"Plugin|ObjectID": "EditorID", ...}}. A malformed key is skipped.
-inline std::vector<FormKey> ParseBases(const nlohmann::json& document)
+// A base that is a pump, or whose model has pumps in it: each one's bounds in the model's frame, in `parts`.
+struct PumpBase {
+    FormKey key;
+    std::vector<Box> parts;
+};
+
+inline std::optional<Box> ParsePart(const nlohmann::json& bounds)
 {
-    std::vector<FormKey> out;
+    if (!bounds.is_array() || bounds.size() != 6 || !std::ranges::all_of(bounds, [](const auto& n) { return n.is_number(); })) return std::nullopt;
+    const auto at = [&](std::size_t i) { return bounds[i].template get<float>(); };
+    return Box{{at(0), at(1), at(2)}, {at(3), at(4), at(5)}};
+}
+
+// A pump catalog: {"coolant_pumps": {"Plugin|ObjectID": "EditorID", ...}}, or {"parts": [[min x, y, z, max x, y, z], ...]}
+// for a model with pumps in it. A malformed entry is skipped: without its parts a whole building would be a pump.
+inline std::vector<PumpBase> ParseBases(const nlohmann::json& document)
+{
+    std::vector<PumpBase> out;
     const auto pumps = document.is_object() ? document.find("coolant_pumps") : document.end();
     if (pumps == document.end() || !pumps->is_object()) return out;
-    for (const auto& [key, _] : pumps->items())
-        if (auto parsed = ParseKey(key)) out.push_back(std::move(*parsed));
+    for (const auto& [key, value] : pumps->items()) {
+        auto parsed = ParseKey(key);
+        if (!parsed) continue;
+        PumpBase base{std::move(*parsed), {}};
+        if (value.is_object()) {
+            for (const auto& bounds : value.value("parts", nlohmann::json::array()))
+                if (const auto part = ParsePart(bounds)) base.parts.push_back(*part);
+            if (base.parts.empty()) continue;
+        }
+        out.push_back(std::move(base));
+    }
     return out;
 }
 

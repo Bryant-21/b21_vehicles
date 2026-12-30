@@ -3,7 +3,9 @@
   "vehicles": {
     "B21_Vehicles76.esp|00087B": {
       "editor_id": "B21_Veh76_Bicycle",
+      "hulk_frames": {"SeventySix.esm|2E6651": [-90, -0.0, -0.0], "SeventySix.esm|2E665F": [-90, -0.0, -0.0], "SeventySix.esm|2E6652": [-90, 0.5, 0.0], "SeventySix.esm|2E6660": [-90, 0.5, 0.0], "SeventySix.esm|2E6653": [-90, -0.0, -0.1], "SeventySix.esm|2E6661": [-90, -0.0, -0.1], "SeventySix.esm|2E6654": [-90, 0.6, -0.1], "SeventySix.esm|2E6662": [-90, 0.6, -0.1]},
       "build_class": "pedal",
+      "hulks": ["SeventySix.esm|2E6651", "SeventySix.esm|2E665F", "SeventySix.esm|2E6652", "SeventySix.esm|2E6660", "SeventySix.esm|2E6653", "SeventySix.esm|2E6661", "SeventySix.esm|2E6654", "SeventySix.esm|2E6662"],
       "paints": [{ "name": "Rusty" }, { "name": "Green", "swap": "SeventySix.esm|2E6665" }, { "name": "Red", "swap": "SeventySix.esm|2E6666" }, { "name": "Blue", "swap": "SeventySix.esm|2E6667" }, { "name": "Yellow", "swap": "SeventySix.esm|2E6668" }],
       "reorient": { "strength": 10.0, "damping": 4.0 },
       "health": 150, "armor": 0.1, "explosion": "Fallout4.esm|0C32DA", "fuel": false,

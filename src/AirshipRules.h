@@ -294,4 +294,18 @@ inline Course Pilot(Leg leg, Vec3 offset, bool here, float heading, float height
     }
     return {Leg::kArrived, {}, 0.0F};
 }
+
+// The height the player is drawn at on deck, game units: it follows their controller's over kEase, never farther off than
+// kMost. Off the deck what is left of that fades.
+struct Footing {
+    static constexpr float kEase = 0.25F, kMost = 3.0F;
+    float last = 0, off = 0;
+    float Drawn(float height, bool onDeck, float delta)
+    {
+        if (onDeck) off = std::clamp(last + off - height, -kMost, kMost);
+        off *= 1.0F - std::min(delta / kEase, 1.0F);
+        last = height;
+        return height + off;
+    }
+};
 }
